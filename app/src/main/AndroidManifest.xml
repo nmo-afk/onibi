@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.faketouch" android:required="false" />
+
+    <application
+        android:allowBackup="false"
+        android:banner="@drawable/tv_banner"
+        android:enableOnBackInvokedCallback="false"
+        android:icon="@drawable/onibi_icon"
+        android:label="@string/app_name"
+        android:usesCleartextTraffic="true"
+        android:theme="@style/Theme.Onibi">
+        <activity android:name=".SettingsActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".TorBoxActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".TraktActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".TmdbActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".AniListActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".XtreamActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".TitleSourcesActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".SourceProvidersActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity
+            android:name=".PreviewActivity"
+            android:exported="false"
+            android:screenOrientation="landscape" />
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

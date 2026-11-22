@@ -1,0 +1,52 @@
+package tv.onibi.app
+
+import android.content.Intent
+import android.widget.LinearLayout
+
+internal class SettingsActivity : ServiceScreen() {
+    private val settings by lazy { getSharedPreferences("onibi_settings", MODE_PRIVATE) }
+
+    override fun onResume() {
+        super.onResume()
+        showSettings()
+    }
+
+    private fun showSettings() {
+        screen("Settings", "Accounts, stream providers and playback preferences") {
+            destination("TorBox  ·  ${connection(TorBoxClient(this@SettingsActivity).connected)}", "torbox", TorBoxActivity::class.java)
+            destination("Trakt  ·  ${connection(TraktClient(this@SettingsActivity).connected)}", "trakt", TraktActivity::class.java)
+            val metadata = TmdbClient(this@SettingsActivity)
+            val metadataStatus = if (metadata.usingBackend) "Backend configured" else connection(metadata.connected)
+            destination("TMDb metadata  ·  $metadataStatus", "tmdb", TmdbActivity::class.java)
+            destination("AniList  ·  ${connection(AniListClient(this@SettingsActivity).connected)}", "anilist", AniListActivity::class.java)
+            destination(
+                "Xtream Codes  ·  ${connection(OnibiSecrets(this@SettingsActivity).read(XtreamActivity.KEY) != null)}",
+                "xtream", XtreamActivity::class.java
+            )
+            destination("Stream providers", "providers", SourceProvidersActivity::class.java)
+            toggle("Play movies automatically", "autoplay_movie")
+            toggle("Play episodes automatically", "autoplay_episode")
+            toggle("Try another source if resolution fails", "autoplay_fallback", true)
+            val resolution = settings.getInt("max_resolution", 0)
+            action("Maximum resolution  ·  ${if (resolution == 0) "Any" else "${resolution}p"}", "resolution") {
+                val choices = listOf(0, 2160, 1080, 720)
+                settings.edit().putInt("max_resolution", choices[(choices.indexOf(resolution) + 1) % choices.size]).apply()
+                showSettings()
+            }
+        }
+    }
+
+    private fun LinearLayout.destination(title: String, key: String, activity: Class<*>) {
+        action(title, key) { startActivity(Intent(this@SettingsActivity, activity)) }
+    }
+
+    private fun LinearLayout.toggle(title: String, name: String, default: Boolean = false) {
+        val value = settings.getBoolean(name, default)
+        action("$title  ·  ${if (value) "On" else "Off"}", name) {
+            settings.edit().putBoolean(name, !value).apply()
+            showSettings()
+        }
+    }
+
+    private fun connection(saved: Boolean) = if (saved) "Connected" else "Connect"
+}

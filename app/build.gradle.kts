@@ -1,0 +1,69 @@
+import java.net.URI
+import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val onibiProperties = providers.fileContents(rootProject.layout.projectDirectory.file(".onibi-local.properties"))
+    .asText.orElse("").map { contents ->
+        Properties().apply { load(contents.reader()) }
+    }.get()
+val traktClientId = onibiProperties.getProperty("traktClientId", "").trim()
+require(traktClientId.isEmpty() || traktClientId.matches(Regex("[A-Za-z0-9_-]{16,128}"))) {
+    "Set traktClientId in .onibi-local.properties to a valid public Trakt client ID."
+}
+val tmdbBackendUrl = onibiProperties.getProperty("tmdbBackendUrl", "").trim()
+if (tmdbBackendUrl.isNotEmpty()) {
+    val uri = runCatching { URI(tmdbBackendUrl) }.getOrNull()
+    require(uri != null && uri.scheme == "https" && uri.host != null && uri.port in listOf(-1, 443) &&
+        uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null && uri.rawPath == "/api/tmdb"
+    ) { "Set tmdbBackendUrl in .onibi-local.properties to the HTTPS /api/tmdb endpoint." }
+}
+
+android {
+    namespace = "tv.onibi.app"
+    compileSdk = 35
+    buildToolsVersion = "35.0.0"
+
+    defaultConfig {
+        applicationId = "tv.onibi.app"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 2
+        versionName = "0.2.0"
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"\"")
+        buildConfigField("String", "TMDB_BACKEND_URL", "\"\"")
+    }
+
+    buildFeatures { buildConfig = true }
+
+    buildTypes {
+        debug {
+            buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
+            buildConfigField("String", "TMDB_BACKEND_URL", "\"$tmdbBackendUrl\"")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    val media3Version = "1.8.1"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+}

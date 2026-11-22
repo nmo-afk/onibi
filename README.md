@@ -1,2 +1,58 @@
-# onibi
-firestick app to replace kodi setup and iptv
+# Onibi
+
+Onibi is a native, remote-first media app for Fire TV. It keeps the TV, movie, and Otaku-derived anime layouts with 23 saved widget rows. The connected preview uses supported Trakt and AniList feeds and marks rows still backed by the sample catalogue.
+
+## Connect your services
+
+Open **Settings** from Onibi’s top bar. Connections are encrypted on the Fire TV with Android Keystore. Enter credentials on the device.
+
+1. **TMDb metadata.** If your build has a configured backend, choose **Verify read access** in TMDb settings. For a direct connection, enter your **API Read Access Token** from [TMDb API settings](https://www.themoviedb.org/settings/api). Onibi adds available posters, backdrops, summaries, ratings, and genres to titles from Trakt. The first visible titles are enriched in the rows. Other titles can load their metadata when opened. Episode cards retain their own episode details. **Search Movies** and **Search TV Shows** also look up titles in TMDb once connected.
+2. **Trakt.** Register a Development app at [Trakt’s developer settings](https://app.trakt.tv/settings/apps/api/new). Use `urn:ietf:wg:oauth:2.0:oob` as the redirect URI. Enter the public client ID and the exact registered URI in Onibi, then authorise the device code on your phone. Watchlist, recommendations, trending and in-progress lists are available from **Browse Trakt**. Play tracks progress in Trakt once the stream starts. In-progress entries can resume their saved position.
+3. **TorBox.** For a paid plan, choose **Get a device code**, enter the code on your phone, then select **Check authorisation** on the TV. You can also enter your existing API key for features included in your plan. You can browse and play available video files in your TorBox torrent library.
+4. **Stream providers.** Add the HTTPS manifest URL for each compatible Stremio stream provider you use. You can enable, disable, or reorder providers. Choose **Play** to use your movie or episode autoplay preference, or **Choose a source** for manual selection. Playback preferences also cover a resolution cap and a fallback when a source cannot be resolved. HTTPS streams go to the player directly. Magnet or hash results need an available cached file through TorBox.
+5. **Xtream Codes.** Enter your provider’s server URL, username, and password in Onibi. The **Live TV** tab then opens real channel groups, favourites, and per-channel programme listings when supplied. Choose an HTTPS server URL when the provider offers one.
+6. **AniList.** The single **Anime** section follows the saved Otaku layout. Seasonal, trending, popularity, ratings, favourites, and genre discovery are public. Enter an OAuth access token from your registered AniList app for **Next Up**, **Current**, **Rewatching**, and **Plan to Watch**. AniList items need a verified episode and source match before they can play.
+
+Trakt device codes and token refresh use `auth.trakt.tv`. Watchlists and viewing progress use `api.trakt.tv`. The TV flow needs your device approval and public client ID.
+
+Media3 plays the bundled preview, resolved HTTPS media, and compatible live Xtream streams. Use **Select** to pause or resume, left and right to seek in on-demand media, and **Back** to return.
+
+## Build locally on Windows
+
+Install Android Studio and use SDK Manager to install Android 15 (API 35), Android SDK Build-Tools 35.0.0, and Android SDK Platform-Tools. Use JDK 17 for Gradle. Open this checkout in Android Studio or set `ANDROID_HOME` and `JAVA_HOME` in your terminal.
+
+From the repository root, run this command in PowerShell.
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+```
+
+On Linux or macOS, run `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`. The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`.
+
+To prefill a public Trakt client ID in your debug APK, add `traktClientId=YOUR_PUBLIC_CLIENT_ID` to `.onibi-local.properties` at the repository root. The file is ignored by Git and the ID is included in the debug APK.
+
+Add `tmdbBackendUrl=https://YOUR-SITE.netlify.app/api/tmdb` to the same file to configure a Mokumokuren-compatible metadata backend for your debug APK. The backend reads its `TMDB_READ_TOKEN` from its server environment. Onibi needs the HTTPS URL and uses the backend for movie and TV details by TMDb ID and catalogue search. Saving a token on the Fire TV selects direct TMDb access, which also supports lookups by IMDb ID.
+
+## Try it on Fire TV
+
+Enable ADB debugging on the Fire TV Stick. Connect to the device on your local network, accept the prompt on the TV, then install the APK.
+
+```powershell
+adb connect FIRE_TV_IP:5555
+adb install -r .\app\build\outputs\apk\debug\app-debug.apk
+```
+
+Open Onibi from the Apps list and try this with the remote:
+
+1. Select Spotlight, then **Play preview**. Press **Select** to pause and resume. Press **Back** twice and check that focus returns to Spotlight.
+2. Enter a widget row, move to another card, open it, and press **Back**. Check that focus returns to that card.
+3. Open **Anime** and check the Otaku-derived **Airing This Season**, **Next Up**, and AniList list rows.
+4. Open **Live TV**, select a group, star a channel, and find it in **Favourites**. Open the channel’s preview and check that **Back** returns to the channel.
+
+## Current scope and remaining work
+
+Configure the stream providers you use after installing Onibi. This build implements the configurable title search, ranking, source selection, and TorBox handoff through the supported provider interface. Native equivalents for Gears’ individual scrapers and its provider catalogue are still open.
+
+To check metadata on the Fire Stick, connect TMDb and Trakt, open a title from **Movies Watchlist**, and check its artwork and details. To verify the same title through playback, use a configured provider with a matching source and authorise TorBox if it returns a cached file. The independent **TorBox library** screen can verify playback of an available file in your account.
+
+Live account sign-in and playback still need a check on the Fire Stick. Additional Kodi-derived discovery rows, AniList device pairing and playback matching, a full IPTV timeline guide and catch-up, and deeper playback compatibility remain open. Fire TV Home replacement is a separate project track.

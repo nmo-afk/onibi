@@ -1,0 +1,153 @@
+package tv.onibi.app
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+internal data class PlaybackTitle(
+    val title: String,
+    val subtitle: String,
+    val imdbId: String,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val progressPercent: Double? = null
+) {
+    val series: Boolean get() = season != null && episode != null
+    val providerType: String get() = if (series) "series" else "movie"
+    val providerId: String get() = if (series) "$imdbId:$season:$episode" else imdbId
+}
+
+internal class SourceProvider(
+    val id: String,
+    val name: String,
+    val manifest: String,
+    val enabled: Boolean
+)
+
+internal data class StreamChoice(
+    val provider: String,
+    val label: String,
+    val resolution: Int?,
+    val url: String?,
+    val magnet: String?
+)
+
+internal class SourceProviders(context: Context) {
+    private val secrets = OnibiSecrets(context)
+
+    fun read(): List<SourceProvider> = runCatching {
+        val payload = JSONArray(secrets.read(KEY) ?: "[]")
+        (0 until payload.length()).map { i ->
+            val item = payload.getJSONObject(i)
+            SourceProvider(item.getString("id"), item.getString("name"), item.getString("manifest"), item.getBoolean("enabled"))
+        }
+    }.getOrDefault(emptyList())
+
+    fun add(address: String): SourceProvider {
+        val url = OnibiHttp.parseUrl(address.trim())
+        if (url.scheme != "https" || !url.rawPath.endsWith("/manifest.json")) {
+            throw ServiceError("Enter an HTTPS provider URL ending in /manifest.json.")
+        }
+        val existing = read()
+        if (existing.any { it.manifest == url.toString() }) throw ServiceError("This provider is already saved.")
+        if (existing.size >= MAX_PROVIDERS) throw ServiceError("Onibi can save up to $MAX_PROVIDERS providers.")
+        val response = OnibiHttp.request(url.toString())
+        val manifest = runCatching { JSONObject(response.body) }.getOrNull()
+        if (response.code !in 200..299 || manifest == null) {
+            throw ServiceError("Onibi couldn’t read the provider’s manifest.")
+        }
+        val resources = manifest.optJSONArray("resources")
+        if (resources == null || (0 until resources.length()).none { index ->
+                val resource = resources.opt(index)
+                resource == "stream" || (resource is JSONObject && resource.optString("name") == "stream")
+            }
+        ) throw ServiceError("This provider doesn’t advertise a stream interface.")
+        val name = manifest.optString("name").cleanLabel().ifBlank { "Stream provider ${existing.size + 1}" }
+        val new = SourceProvider(UUID.randomUUID().toString(), name, url.toString(), true)
+        save(existing + new)
+        return new
+    }
+
+    fun save(providers: List<SourceProvider>) {
+        val result = JSONArray()
+        providers.forEach {
+            result.put(JSONObject().put("id", it.id).put("name", it.name)
+                .put("manifest", it.manifest).put("enabled", it.enabled))
+        }
+        secrets.write(KEY, result.toString())
+    }
+
+    companion object {
+        private const val KEY = "stream_provider_manifests"
+        private const val MAX_PROVIDERS = 8
+    }
+}
+
+internal class StreamSources(private val providers: List<SourceProvider>) {
+    fun search(title: PlaybackTitle, maxResolution: Int): List<StreamChoice> {
+        if (!title.imdbId.matches(Regex("tt[0-9]{6,12}"))) {
+            throw ServiceError("This title doesn’t have a matching IMDb ID.")
+        }
+        val enabled = providers.filter(SourceProvider::enabled)
+        if (enabled.isEmpty()) throw ServiceError("Enable at least one stream provider in Onibi Settings.")
+        val pool = Executors.newFixedThreadPool(minOf(3, enabled.size))
+        try {
+            val futures = pool.invokeAll(enabled.map { provider ->
+                Callable { find(provider, title) }
+            }, 20, TimeUnit.SECONDS)
+            var responded = false
+            val result = futures.flatMap { future ->
+                runCatching { future.get() }.getOrNull()?.also { responded = true }.orEmpty()
+                    .filter { maxResolution == 0 || (it.resolution ?: 0) <= maxResolution }
+                    .sortedByDescending { it.resolution ?: 0 }
+            }.distinctBy { source -> source.url ?: source.magnet?.substringBefore("&") }
+            if (!responded) throw ServiceError("None of the enabled providers responded. Check their settings.")
+            return result
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun find(provider: SourceProvider, title: PlaybackTitle): List<StreamChoice> {
+        val parts = OnibiHttp.parseUrl(provider.manifest)
+        val endpoint = "${parts.scheme}://${parts.rawAuthority}${parts.rawPath.removeSuffix("/manifest.json")}" +
+            "/stream/${title.providerType}/${OnibiHttp.encode(title.providerId)}.json" +
+            parts.rawQuery?.let { "?$it" }.orEmpty()
+        val response = OnibiHttp.request(endpoint)
+        if (response.code !in 200..299) throw ServiceError("This stream provider returned an error.")
+        return parse(provider.name, response.body)
+    }
+
+    companion object {
+        private val hash = Regex("(?i)([0-9a-f]{40}|[a-z2-7]{32})")
+        private val magnetPrefix = Regex("(?i)^magnet:\\?xt=urn:btih:([0-9a-f]{40}|[a-z2-7]{32})(?:&.*)?$")
+        private val quality = Regex("(?i)\\b(2160p?|4k|1080p?|720p?|480p?)\\b")
+
+        internal fun parse(provider: String, body: String): List<StreamChoice> {
+            val streams = JSONObject(body).optJSONArray("streams") ?: JSONArray()
+            return (0 until minOf(streams.length(), 60)).mapNotNull { index ->
+                val item = streams.optJSONObject(index) ?: return@mapNotNull null
+                val raw = item.optString("url").takeIf { !it.equals("null", true) }.orEmpty()
+                val uri = runCatching { OnibiHttp.parseUrl(raw) }.getOrNull()
+                val direct = uri?.takeIf { it.scheme == "https" }?.toString()
+                val magnet = raw.takeIf { it.matches(magnetPrefix) } ?: item.optString("infoHash")
+                    .takeIf { it.matches(hash) }?.let { "magnet:?xt=urn:btih:${it.lowercase()}" }
+                if (direct == null && magnet == null) return@mapNotNull null
+                val label = (item.optString("description").ifBlank {
+                    item.optString("title").ifBlank { item.optString("name") }
+                }).cleanLabel().ifBlank { "Stream ${index + 1}" }
+                val qualityLabel = quality.find("${item.optString("name")} $label")?.value?.lowercase()
+                val resolution = if (qualityLabel == "4k") 2160 else qualityLabel?.removeSuffix("p")?.toIntOrNull()
+                StreamChoice(provider, label, resolution, direct, magnet)
+            }
+        }
+    }
+}
+
+private fun String.cleanLabel(): String = take(350)
+    .replace(Regex("(?:https?|magnet)://\\S+", RegexOption.IGNORE_CASE), "")
+    .replace(Regex("[\\p{Cc}\\s]+"), " ").trim().take(130)

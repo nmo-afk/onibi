@@ -1,0 +1,7 @@
+.gradle/
+.idea/
+.kotlin/
+*.iml
+**/build/
+/local.properties
+/.onibi-local.properties

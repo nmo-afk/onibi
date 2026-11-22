@@ -1,0 +1,177 @@
+package tv.onibi.app
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+
+internal class TraktActivity : ServiceScreen() {
+    private val client by lazy { TraktClient(this) }
+    private var selection: List<TraktEntry>? = null
+    private var listTitle = "Trakt"
+    private var selected: TraktEntry? = null
+    private var season: Int? = null
+    private var grant: DeviceGrant? = null
+    private var lastCheck = 0L
+    private var selectedSeasons = emptyList<Int>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val imdb = intent.getStringExtra("show_imdb")
+        val title = intent.getStringExtra("show_title")
+        if (client.connected && imdb?.matches(Regex("tt[0-9]{6,12}")) == true && !title.isNullOrBlank()) {
+            val entry = TraktEntry(PlaybackTitle(title, "", imdb), true, "")
+            showTitle(entry)
+            load("Loading seasons…", { client.seasons(entry.title) }) {
+                selectedSeasons = it
+                showSeasons(entry)
+            }
+        } else showAccount()
+    }
+
+    private fun showAccount() {
+        selection = null
+        grant = null
+        selected = null
+        season = null
+        if (client.connected) {
+            screen("Trakt", "Watchlists, recommendations and viewing progress") {
+                catalogue("Movie watchlist", "watchlist", false)
+                catalogue("TV watchlist", "watchlist", true)
+                catalogue("Movie recommendations", "recommended", false)
+                catalogue("TV recommendations", "recommended", true)
+                catalogue("In-progress films", "progress", false)
+                catalogue("In-progress episodes", "progress", true)
+                catalogue("Trending films", "trending", false)
+                catalogue("Trending shows", "trending", true)
+                action("Disconnect Trakt") { load("Disconnecting…", client::disconnect) { showAccount() } }
+            }
+        } else {
+            val hasDefault = BuildConfig.TRAKT_CLIENT_ID.isNotEmpty()
+            val instructions = if (hasDefault) "Get a device code, then approve it on your phone."
+                else "Register a Development app at app.trakt.tv/settings/apps/api/new and enter its public details."
+            screen("Connect Trakt", instructions, if (hasDefault) GET_DEVICE_CODE else null) {
+                val id = field("Trakt client ID", BuildConfig.TRAKT_CLIENT_ID)
+                val redirect = field("Registered redirect URI", "urn:ietf:wg:oauth:2.0:oob", url = true)
+                action("Get a device code", GET_DEVICE_CODE) {
+                    val clientId = id.text.toString()
+                    val uri = redirect.text.toString()
+                    load("Requesting a Trakt code…", { client.start(clientId, uri) }) {
+                        grant = it
+                        lastCheck = SystemClock.elapsedRealtime()
+                        showGrant(it)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showGrant(value: DeviceGrant) {
+        val expiresAt = value.expiresInSeconds?.let { lastCheck + it * 1_000L }
+        screen("Authorise Trakt", "On your phone, open ${value.url} and enter ${value.code}.") {
+            action("Check authorisation") {
+                val now = SystemClock.elapsedRealtime()
+                when {
+                    expiresAt != null && now >= expiresAt -> {
+                        showAccount()
+                        message("That Trakt code expired. Get a new device code.")
+                    }
+                    now - lastCheck < value.interval * 1_000L -> message("Wait a moment before checking again.")
+                    else -> {
+                        lastCheck = now
+                        load("Checking authorisation…", { client.complete(value) }) {
+                            if (it) showAccount() else message("Trakt is waiting for approval.")
+                        }
+                    }
+                }
+            }
+            action("Cancel") { showAccount() }
+        }
+    }
+
+    private fun android.widget.LinearLayout.catalogue(label: String, list: String, shows: Boolean) {
+        action(label) {
+            load("Loading Trakt…", { if (shows) client.shows(list) else client.movies(list) }) {
+                selection = it
+                listTitle = label
+                showCatalogue()
+            }
+        }
+    }
+
+    private fun showCatalogue(restore: String? = null) {
+        selected = null
+        season = null
+        screen(listTitle, "Trakt", restore) {
+            if (selection.orEmpty().isEmpty()) note("Trakt didn’t return any titles for this list.")
+            for (entry in selection.orEmpty()) {
+                action(entry.title.title, entry.title.providerId) { showTitle(entry) }
+            }
+            action("Back to Trakt") { showAccount() }
+        }
+    }
+
+    private fun showTitle(entry: TraktEntry) {
+        selected = entry
+        season = null
+        screen(entry.title.title, entry.summary.ifBlank { entry.title.subtitle }) {
+            if (entry.isShow) action("Browse seasons") {
+                load("Loading seasons…", { client.seasons(entry.title) }) {
+                    selectedSeasons = it
+                    showSeasons(entry)
+                }
+            } else playbackButtons(entry.title)
+            action("Back") { if (selection == null) finish() else showCatalogue(entry.title.providerId) }
+        }
+    }
+
+    private fun showSeasons(entry: TraktEntry, restore: String? = null) {
+        season = null
+        screen(entry.title.title, "Seasons", restore) {
+            for (number in selectedSeasons) {
+                action(if (number == 0) "Specials" else "Season $number", "season:$number") {
+                    load("Loading episodes…", { client.episodes(entry.title, number) }) {
+                        showEpisodes(entry, number, it)
+                    }
+                }
+            }
+            action("Back to title") { showTitle(entry) }
+        }
+    }
+
+    private fun showEpisodes(entry: TraktEntry, number: Int, episodes: List<PlaybackTitle>) {
+        season = number
+        screen(entry.title.title, "Season $number") {
+            for (episode in episodes) {
+                action("${episode.episode}. ${episode.title}", episode.providerId) {
+                    startActivity(TitleSourcesActivity.intent(this@TraktActivity, episode))
+                }
+            }
+            action("Back to seasons") { showSeasons(entry, "season:$number") }
+        }
+    }
+
+    private fun android.widget.LinearLayout.playbackButtons(title: PlaybackTitle) {
+        action("Play") { startActivity(TitleSourcesActivity.intent(this@TraktActivity, title)) }
+        action("Choose a source") { startActivity(TitleSourcesActivity.intent(this@TraktActivity, title, manual = true)) }
+    }
+
+    @Deprecated("The app uses the standard Back action.")
+    override fun onBackPressed() {
+        cancelRequest()
+        val entry = selected
+        when {
+            season != null && entry != null -> showSeasons(entry, "season:$season")
+            entry != null -> if (selection == null) finish() else showCatalogue(entry.title.providerId)
+            selection != null || grant != null -> showAccount()
+            else -> finish()
+        }
+    }
+
+    companion object {
+        private const val GET_DEVICE_CODE = "trakt:get-code"
+
+        fun showIntent(context: Context, title: PlaybackTitle) = Intent(context, TraktActivity::class.java)
+            .putExtra("show_title", title.title).putExtra("show_imdb", title.imdbId)
+    }
+}
