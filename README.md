@@ -1,6 +1,45 @@
 # Onibi
 
-Onibi is a native, remote-first media app for Fire TV. It keeps the TV, movie, and Otaku-derived anime layouts with 23 saved widget rows. The connected preview uses supported Trakt and AniList feeds and marks rows still backed by the sample catalogue.
+**A native, remote-first media application for Fire TV.**
+
+![Status](https://img.shields.io/badge/Status-Connected_preview-orange)
+![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
+![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
+![Media3](https://img.shields.io/badge/Playback-AndroidX_Media3-555555)
+![Gradle](https://img.shields.io/badge/Build-Gradle-02303A?logo=gradle&logoColor=white)
+
+## About the Project
+
+Onibi is a personal media application for Fire TV with an interface designed around using a television remote rather than a touchscreen. The current connected preview brings movies, television, anime and live TV into a single application, with 23 saved widget rows and an Otaku-derived anime layout.
+
+Onibi integrates with external media services for discovery, metadata, watchlists and viewing progress. It also provides configurable playback through AndroidX Media3 for compatible media sources. Rows that still use the sample catalogue are identified within the connected preview.
+
+## Features
+
+| Area | Functionality |
+| --- | --- |
+| Movies and television | Trakt watchlists, recommendations, trending titles and viewing progress |
+| Anime | AniList discovery and account-connected lists |
+| Metadata | TMDb artwork, summaries, ratings, genres and title search |
+| Live TV | Compatible provider channel groups, favourites and programme listings |
+| Playback | Media3 player, source selection, resolution preferences and resume |
+| TV navigation | Remote-first interface and focus restoration |
+| Account configuration | Device-based connections with Android Keystore encryption |
+
+## Current Development Status
+
+**Connected preview / in development.** Live account sign-in and playback still need verification on a physical Fire TV device. Further discovery rows, anime episode matching, a full IPTV timeline guide, catch-up and additional playback compatibility remain open.
+
+## Getting Started
+
+- [Connect your services](#connect-your-services)
+- [Build locally on Windows](#build-locally-on-windows)
+- [Try it on Fire TV](#try-it-on-fire-tv)
+- [Current scope and remaining work](#current-scope-and-remaining-work)
+
+Only configure services and media sources you are authorised to access. Enter credentials on the device rather than committing them to the repository.
+
+---
 
 ## Connect your services
 
