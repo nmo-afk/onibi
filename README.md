@@ -1,8 +1,12 @@
 # Onibi
 
+<img src="app/src/main/res/drawable-nodpi/onibi_icon.png" alt="Onibi application icon" width="100">
+
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Connected_preview-orange)
+![Version](https://img.shields.io/badge/Version-0.2.0-blue)
+![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
 ![Media3](https://img.shields.io/badge/Playback-AndroidX_Media3-555555)
@@ -28,7 +32,11 @@ Onibi integrates with external media services for discovery, metadata, watchlist
 
 ## Current Development Status
 
-**Connected preview / in development.** Live account sign-in and playback still need verification on a physical Fire TV device. Further discovery rows, anime episode matching, a full IPTV timeline guide, catch-up and additional playback compatibility remain open.
+**Connected preview / in development (0.2.0).** Live account sign-in and playback still need verification on a physical Fire TV device. Further discovery rows, anime episode matching, a full IPTV timeline guide, catch-up and additional playback compatibility remain open.
+
+## Project Documentation
+
+[Roadmap](docs/ROADMAP.md) · [Changelog](docs/CHANGELOG.md)
 
 ## Getting Started
 
