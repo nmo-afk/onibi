@@ -40,6 +40,18 @@ class MainActivity : Activity() {
 
     private data class BackEntry(val page: Page, val focusKey: String?, val shelf: ShelfFocus? = null)
 
+    // At most one detached home screen. Image views shed their bitmaps and listeners on detach.
+    private data class HomeView(
+        val screen: LinearLayout,
+        val spotlight: HomeSpotlight,
+        val update: () -> Unit,
+        val cards: List<List<View>>,
+        val focus: Map<String, View>,
+        val artwork: Runnable?,
+        val connection: String?
+    )
+
+    private var savedHome: HomeView? = null
     private val backStack = ArrayDeque<BackEntry>()
     private val focusViews = mutableMapOf<String, View>()
     private lateinit var tv: TvStyle
@@ -124,7 +136,9 @@ class MainActivity : Activity() {
             finish()
         } else {
             page = previous.page
-            render(previous.focusKey, previous.shelf)
+            if (previous.page != Page.Home || !restoreHome(previous)) {
+                render(previous.focusKey, previous.shelf)
+            }
             if (previous.page is Page.Detail && !previous.page.checked) loadDetailArtwork(previous.page)
             refreshShelves()
         }
@@ -133,9 +147,34 @@ class MainActivity : Activity() {
     private fun open(destination: Page) {
         pageRequest?.cancel(true)
         backStack.addLast(BackEntry(page, currentFocus?.tag as? String, shelfFocus()))
+        val spotlight = homeSpotlight
+        val update = updateHome
+        if (page == Page.Home && spotlight != null && update != null) {
+            savedHome = HomeView(screen, spotlight, update, homeCards, focusViews.toMap(),
+                checkArtwork, currentConnection)
+        }
         page = destination
         render()
         if (destination is Page.Detail) loadDetailArtwork(destination)
+    }
+
+    private fun restoreHome(previous: BackEntry): Boolean {
+        val saved = savedHome ?: return false
+        savedHome = null
+        if (saved.connection != shelfLoader.connectionKey(section.id)) return false
+        screen = saved.screen
+        homeSpotlight = saved.spotlight
+        homeCards = saved.cards
+        focusViews.clear()
+        focusViews.putAll(saved.focus)
+        checkArtwork = saved.artwork
+        updateHome = saved.update
+        setContentView(screen)
+        val target = focusViews[previous.focusKey] ?: resolveFocus(previous.shelf) ?: saved.spotlight.action
+        target.requestFocus()
+        // Reconcile any rows that finished while a detail or search screen was open.
+        saved.update()
+        return true
     }
 
     private fun loadDetailArtwork(destination: Page.Detail) {
@@ -168,6 +207,7 @@ class MainActivity : Activity() {
         clearArtworkRequests()
         pageRequest?.cancel(true)
         backStack.clear()
+        savedHome = null
         page = Page.Home
         render()
         refreshShelves()
@@ -577,7 +617,10 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION") // Fire OS 8 still sends running low memory notifications.
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) TmdbArtworkView.trimCache()
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            savedHome = null
+            TmdbArtworkView.trimCache()
+        }
     }
 
 
