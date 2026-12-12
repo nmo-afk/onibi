@@ -1,0 +1,99 @@
+package tv.onibi.app
+
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import java.util.Locale
+
+/** Keep the same button and labels attached when art or metadata arrives. */
+internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
+    val shell = tv.artwork("spotlight", background)
+    val action = tv.control("Details", primary = true)
+    private val text = tv.column()
+    private val kicker = tv.label("", 14, tv.accent, true)
+    private val title = tv.label("", 41, bold = true)
+    private val subtitle = tv.label("", 15, tv.muted, true)
+    private val summary = tv.label("", 15)
+    private val sampleArt = shell.getChildAt(0)
+    private val images = FrameLayout(shell.context)
+    private val panelColor = 0xff100d16.toInt()
+    private val sampleScrim = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(0xfa100d16.toInt(), 0xd8100d16.toInt(), 0x10100d16))
+    private val backdropScrim = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(panelColor, panelColor, panelColor, 0xb8100d16.toInt(), 0x10100d16))
+    private val scrim = View(shell.context)
+    private var address: String? = null
+    private var compact: Boolean? = null
+    private var pending: Runnable? = null
+    var displayed: MediaItem? = null
+        private set
+
+    init {
+        tv.outlineClip(shell, 20)
+        // Fill the right half to avoid cropping almost all of a 16:9 backdrop on a short TV panel.
+        val imageWidth = (shell.resources.configuration.screenWidthDp - 68).coerceAtLeast(2) / 2
+        shell.addView(images, FrameLayout.LayoutParams(tv.dp(imageWidth), MATCH_PARENT, Gravity.END))
+        shell.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        for (label in listOf(kicker, title, subtitle, summary, action)) {
+            label.ellipsize = TextUtils.TruncateAt.END
+            label.maxLines = 1
+            text.addView(label, tv.wrap())
+        }
+        val width = minOf(550, (shell.resources.configuration.screenWidthDp - 68).coerceAtLeast(1))
+        shell.addView(text, FrameLayout.LayoutParams(tv.dp(width), WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
+    }
+
+    fun show(item: MediaItem, source: String, browsing: Boolean) {
+        pending?.let(shell::removeCallbacks)
+        if (compact != browsing) {
+            compact = browsing
+            val lp = shell.layoutParams
+            val height = shell.resources.configuration.screenHeightDp
+            val small = height < 590
+            lp.height = tv.dp(if (browsing) (height - 402).coerceIn(130, 195)
+                else (height - 338).coerceIn(202, 285))
+            shell.layoutParams = lp
+            title.textSize = if (browsing) 27f else if (small) 32f else 39f
+            title.maxLines = if (browsing) 1 else 2
+            summary.maxLines = if (browsing || small) 2 else 3
+            summary.textSize = if (browsing || small) 14f else 15f
+            action.visibility = if (browsing) View.GONE else View.VISIBLE
+            subtitle.visibility = if (browsing) View.GONE else View.VISIBLE
+            text.setPadding(tv.dp(24), tv.dp(5), tv.dp(15), tv.dp(5))
+            for (label in listOf(title, subtitle, summary, action)) {
+                label.layoutParams = (label.layoutParams as LinearLayout.LayoutParams).apply {
+                    topMargin = tv.dp(if (browsing || small) 4 else 7)
+                }
+            }
+        }
+        val update = Runnable {
+            displayed = item
+            sampleArt.visibility = if (item.fromAccount) View.GONE else View.VISIBLE
+            scrim.background = if (item.fromAccount) backdropScrim else sampleScrim
+            kicker.text = source
+            title.text = item.title
+            val rating = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }
+            subtitle.text = listOfNotNull(item.subtitle.takeIf(String::isNotBlank), rating).joinToString("  ·  ")
+            summary.text = item.description
+            val url = item.backdropUrl ?: item.posterUrl
+            if (url != address) {
+                address = url
+                images.removeAllViews()
+                if (url != null) images.addView(TmdbArtworkView(shell.context, url),
+                    FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            }
+        }
+        pending = update
+        if (browsing && displayed?.id != item.id) shell.postDelayed(update, 145) else update.run()
+    }
+
+    fun detach() {
+        pending?.let(shell::removeCallbacks)
+        pending = null
+    }
+}

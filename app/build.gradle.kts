@@ -32,16 +32,22 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        resValue("string", "app_name", "Onibi")
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"\"")
         buildConfigField("String", "TMDB_BACKEND_URL", "\"\"")
     }
 
     buildFeatures { buildConfig = true }
 
+    val sideBySide = providers.gradleProperty("onibiSideBySide").orNull == "true"
     buildTypes {
         debug {
+            if (sideBySide) {
+                applicationIdSuffix = ".test"
+                resValue("string", "app_name", "Onibi Test")
+            }
             buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
             buildConfigField("String", "TMDB_BACKEND_URL", "\"$tmdbBackendUrl\"")
         }

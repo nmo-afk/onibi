@@ -31,6 +31,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
         search(preferAutoplay)
     }
 
+    override fun onStop() {
+        // A provider completing in the background must not launch a player over Fire TV Home.
+        if (cancelRequest()) message("Search stopped. Select Search again to retry.")
+        super.onStop()
+    }
+
     private fun search(autoplay: Boolean) {
         val providers = SourceProviders(this).read()
         if (providers.none(SourceProvider::enabled)) {

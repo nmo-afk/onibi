@@ -7,6 +7,8 @@ import android.os.SystemClock
 
 internal class TraktActivity : ServiceScreen() {
     private val client by lazy { TraktClient(this) }
+    private val tmdb by lazy { TmdbClient(this) }
+    private var catalogueId: Int? = null
     private var selection: List<TraktEntry>? = null
     private var listTitle = "Trakt"
     private var selected: TraktEntry? = null
@@ -19,10 +21,11 @@ internal class TraktActivity : ServiceScreen() {
         super.onCreate(savedInstanceState)
         val imdb = intent.getStringExtra("show_imdb")
         val title = intent.getStringExtra("show_title")
-        if (client.connected && imdb?.matches(Regex("tt[0-9]{6,12}")) == true && !title.isNullOrBlank()) {
+        catalogueId = intent.getIntExtra("tmdb_id", 0).takeIf { it > 0 && tmdb.connected && !client.connected }
+        if ((client.connected || catalogueId != null) && imdb?.matches(Regex("tt[0-9]{6,12}")) == true && !title.isNullOrBlank()) {
             val entry = TraktEntry(PlaybackTitle(title, "", imdb), true, "")
             showTitle(entry)
-            load("Loading seasons…", { client.seasons(entry.title) }) {
+            load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasons(id) } ?: client.seasons(entry.title) }) {
                 selectedSeasons = it
                 showSeasons(entry)
             }
@@ -116,7 +119,7 @@ internal class TraktActivity : ServiceScreen() {
         season = null
         screen(entry.title.title, entry.summary.ifBlank { entry.title.subtitle }) {
             if (entry.isShow) action("Browse seasons") {
-                load("Loading seasons…", { client.seasons(entry.title) }) {
+                load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasons(id) } ?: client.seasons(entry.title) }) {
                     selectedSeasons = it
                     showSeasons(entry)
                 }
@@ -128,9 +131,10 @@ internal class TraktActivity : ServiceScreen() {
     private fun showSeasons(entry: TraktEntry, restore: String? = null) {
         season = null
         screen(entry.title.title, "Seasons", restore) {
+            if (selectedSeasons.isEmpty()) note("No seasons are available.")
             for (number in selectedSeasons) {
                 action(if (number == 0) "Specials" else "Season $number", "season:$number") {
-                    load("Loading episodes…", { client.episodes(entry.title, number) }) {
+                    load("Loading episodes…", { catalogueId?.let { id -> tmdb.episodes(id, entry.title, number) } ?: client.episodes(entry.title, number) }) {
                         showEpisodes(entry, number, it)
                     }
                 }
@@ -171,7 +175,7 @@ internal class TraktActivity : ServiceScreen() {
     companion object {
         private const val GET_DEVICE_CODE = "trakt:get-code"
 
-        fun showIntent(context: Context, title: PlaybackTitle) = Intent(context, TraktActivity::class.java)
-            .putExtra("show_title", title.title).putExtra("show_imdb", title.imdbId)
+        fun showIntent(context: Context, title: PlaybackTitle, tmdbId: Int? = null) = Intent(context, TraktActivity::class.java)
+            .putExtra("tmdb_id", tmdbId ?: 0).putExtra("show_title", title.title).putExtra("show_imdb", title.imdbId)
     }
 }

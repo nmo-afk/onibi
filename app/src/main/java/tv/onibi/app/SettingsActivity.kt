@@ -24,6 +24,9 @@ internal class SettingsActivity : ServiceScreen() {
                 "xtream", XtreamActivity::class.java
             )
             destination("Stream providers", "providers", SourceProvidersActivity::class.java)
+            action("Play test clip  ·  Offline", "preview") {
+                startActivity(Intent(this@SettingsActivity, PreviewActivity::class.java))
+            }
             toggle("Play movies automatically", "autoplay_movie")
             toggle("Play episodes automatically", "autoplay_episode")
             toggle("Try another source if resolution fails", "autoplay_fallback", true)

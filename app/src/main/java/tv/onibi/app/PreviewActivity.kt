@@ -1,6 +1,10 @@
 package tv.onibi.app
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.res.ColorStateList
+import android.os.SystemClock
+import android.widget.ProgressBar
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -23,6 +27,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -38,7 +45,40 @@ class PreviewActivity : Activity() {
     private var player: ExoPlayer? = null
     private var position = 0L
     private var playWhenReady = true
-    private var failed = false
+    private lateinit var panel: LinearLayout
+    private lateinit var progress: ProgressBar
+    private lateinit var time: TextView
+    private lateinit var details: TextView
+    private var menu: AlertDialog? = null
+    private var issue: PlaybackIssue? = null
+    private var retryCount = 0
+    private var selectedTracks: TrackSelectionParameters? = null
+    private val seek = SeekSteps()
+    private var stats = PlaybackStats(0)
+    private val hidePanel = Runnable {
+        if (player?.isPlaying == true && issue == null) {
+            panel.visibility = View.GONE
+            details.visibility = View.GONE
+            panel.removeCallbacks(tick)
+        }
+    }
+    private val tick = object : Runnable {
+        override fun run() {
+            val active = player ?: return
+            if (panel.visibility != View.VISIBLE) return
+            val duration = active.duration
+            val timed = !live && duration > 0 && issue == null
+            time.visibility = if (timed) View.VISIBLE else View.GONE
+            progress.visibility = time.visibility
+            if (timed) {
+                val now = active.currentPosition.coerceIn(0L, duration)
+                time.text = listOf(playbackTime(now), playbackTime(duration)).joinToString("  /  ")
+                progress.progress = (now * progress.max / duration).toInt()
+            }
+            if (details.visibility == View.VISIBLE) details.text = stats.summary()
+            if (active.isPlaying) panel.postDelayed(this, 500)
+        }
+    }
     private var reportedStart = false
     private var resumeApplied = false
     private val streamUrl by lazy { intent.getStringExtra(EXTRA_STREAM_URL) }
@@ -57,7 +97,6 @@ class PreviewActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         position = savedInstanceState?.getLong("position") ?: 0L
         playWhenReady = savedInstanceState?.getBoolean("resume") ?: true
         resumeApplied = savedInstanceState?.getBoolean("resumeApplied") ?: false
@@ -65,7 +104,7 @@ class PreviewActivity : Activity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         playerView = PlayerView(this).apply { useController = false }
         root.addView(playerView, FrameLayout.LayoutParams(-1, -1))
-        val panel = LinearLayout(this).apply {
+        panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(46), dp(44), dp(46), dp(28))
             background = GradientDrawable(
@@ -82,6 +121,16 @@ class PreviewActivity : Activity() {
         intent.getStringExtra(EXTRA_SUBTITLE)?.takeIf(String::isNotBlank)?.let {
             panel.addView(caption(it, 16, 0xffd9dde5.toInt()))
         }
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1_000
+            progressTintList = ColorStateList.valueOf(0xffcfbcff.toInt())
+            visibility = View.GONE
+        }
+        panel.addView(progress, LinearLayout.LayoutParams(-1, dp(12)).apply { topMargin = dp(8) })
+        time = caption("", 14, Color.WHITE).apply { visibility = View.GONE }
+        panel.addView(time)
+        details = caption("", 14, 0xffcfbcff.toInt()).apply { visibility = View.GONE }
+        panel.addView(details)
         status = caption("", 15, 0xffe8eaf2.toInt()).apply {
             setPadding(0, dp(10), 0, 0)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -98,11 +147,11 @@ class PreviewActivity : Activity() {
         val uri = if (localClip) Uri.parse("android.resource://$packageName/${R.raw.onibi_preview}")
             else runCatching { Uri.parse(OnibiHttp.parseUrl(streamUrl.orEmpty()).toString()) }.getOrNull()
         if (uri == null) {
-            failed = true
-            refreshStatus()
+            issue = PlaybackIssue.UNAVAILABLE
+            showPanel()
             return
         }
-        failed = false
+        issue = null
         val transport = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10_000).setReadTimeoutMs(15_000)
         val sources = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, transport))
@@ -113,11 +162,20 @@ class PreviewActivity : Activity() {
         player = session
         playerView.player = session
         session.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        selectedTracks?.let { session.trackSelectionParameters = it }
         if (localClip) session.repeatMode = Player.REPEAT_MODE_ONE
         val resume = resumePercent
         val shouldSeek = !live && !localClip && !resumeApplied && resume != null
         session.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) = refreshStatus()
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (player !== this@PreviewActivity.player) return
+                stats.state(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, player.playWhenReady)
+                if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
+                        Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYER_ERROR)) showPanel()
+            }
+
+            override fun onRenderedFirstFrame() = stats.firstFrame(SystemClock.elapsedRealtime())
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState != Player.STATE_READY || !shouldSeek || resumeApplied) return
                 resumeApplied = true
@@ -132,17 +190,30 @@ class PreviewActivity : Activity() {
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
-                failed = true
-                refreshStatus()
+                val response = generateSequence<Throwable>(error) { it.cause }.take(10)
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                issue = PlaybackIssue.classify(error.errorCode, response?.responseCode)
+                showPanel()
             }
         })
         session.setMediaItem(media, if (live) C.TIME_UNSET else position)
         session.playWhenReady = playWhenReady && !shouldSeek
+        stats = PlaybackStats(SystemClock.elapsedRealtime())
         session.prepare()
+        showPanel()
     }
 
     override fun onStop() {
-        player?.let {
+        menu?.dismiss()
+        menu = null
+        panel.removeCallbacks(hidePanel)
+        panel.removeCallbacks(tick)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val active = player
+        playerView.player = null
+        player = null
+        active?.let {
+            selectedTracks = it.trackSelectionParameters
             position = it.currentPosition
             if (resumeApplied || resumePercent == null) playWhenReady = it.playWhenReady
             if (reportedStart) {
@@ -151,8 +222,6 @@ class PreviewActivity : Activity() {
             }
             it.release()
         }
-        playerView.player = null
-        player = null
         super.onStop()
     }
 
@@ -196,33 +265,117 @@ class PreviewActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (code !in playbackKeys) return super.dispatchKeyEvent(event)
-        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return true
+        if (event.action != KeyEvent.ACTION_DOWN) return true
         val active = player ?: return true
-        if (failed) return true
-        when (code) {
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> if (!live && active.isCurrentMediaItemSeekable) active.seekBack()
-            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> if (!live && active.isCurrentMediaItemSeekable) active.seekForward()
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> active.pause()
-            KeyEvent.KEYCODE_MEDIA_PLAY -> active.play()
-            else -> if (active.playWhenReady && active.playbackState != Player.STATE_ENDED) active.pause()
-                else {
-                    if (active.playbackState == Player.STATE_ENDED) active.seekToDefaultPosition()
+        val forward = code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+        val rewind = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_MEDIA_REWIND
+        if (event.repeatCount != 0 && !(forward || rewind)) return true
+        val error = issue
+        when {
+            code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_INFO ->
+                details.visibility = if (details.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            error != null -> {
+                if (error.transient && retryCount < MAX_RETRIES && code in retryKeys) {
+                    retryCount++
+                    issue = null
+                    stats = PlaybackStats(SystemClock.elapsedRealtime())
+                    if (live) active.seekToDefaultPosition()
+                    active.prepare()
                     active.play()
                 }
+            }
+            code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_MENU -> chooseTracks(active)
+            forward || rewind -> {
+                val target = seek.position(event.eventTime, event.repeatCount > 0, forward,
+                    active.currentPosition, active.duration, active.isCurrentMediaItemSeekable, live, streamUrl == null)
+                if (target != null) {
+                    stats.seek()
+                    active.seekTo(target)
+                }
+            }
+            code == KeyEvent.KEYCODE_MEDIA_PAUSE -> active.pause()
+            code != KeyEvent.KEYCODE_MEDIA_PLAY && active.playWhenReady &&
+                active.playbackState != Player.STATE_ENDED -> active.pause()
+            else -> {
+                if (active.playbackState == Player.STATE_ENDED) active.seekToDefaultPosition()
+                active.play()
+            }
         }
+        showPanel()
         return true
     }
 
-    private fun refreshStatus() {
+    private fun showPanel() {
         val active = player
-        status.text = when {
-            failed -> "Playback couldn’t start. Press Back to choose another stream."
+        val error = issue
+        val playing = active?.isPlaying == true
+        val ending = active?.playbackState == Player.STATE_ENDED
+        panel.removeCallbacks(hidePanel)
+        panel.removeCallbacks(tick)
+        panel.visibility = View.VISIBLE
+        if (error == null && active?.playWhenReady == true && !ending) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        val state = when {
+            error != null -> if (error.transient && retryCount < MAX_RETRIES)
+                "${error.message}  ·  Select to retry  ·  Back for other sources"
+                else "${error.message}  ·  Press Back to return"
             active == null || active.playbackState == Player.STATE_IDLE -> "Opening video…"
             active.playbackState == Player.STATE_BUFFERING -> "Buffering…"
-            active.playbackState == Player.STATE_ENDED -> "Finished  ·  Select to replay"
-            active.isPlaying -> if (live) "Live  ·  Select to pause" else "Playing  ·  Select to pause"
+            ending -> "Finished  ·  Select to replay"
+            playing -> if (live) "Live  ·  Select to pause" else "Playing  ·  Select to pause"
             else -> "Paused  ·  Select to resume"
         }
+        status.text = if (error == null && active?.playbackState == Player.STATE_READY)
+            listOf(state, "↑ Info", "↓ Audio & subtitles").joinToString("  ·  ") else state
+        tick.run()
+        if (playing && error == null && menu == null) panel.postDelayed(hidePanel, 3_200)
+    }
+
+    private fun chooseTracks(active: Player) {
+        if (menu != null) return
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        fun add(type: Int, name: String, override: TrackSelectionOverride? = null, disabled: Boolean = false) {
+            options += name to {
+                val parameters = active.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(type)
+                    .setTrackTypeDisabled(type, disabled)
+                if (override != null) parameters.setOverrideForType(override)
+                active.trackSelectionParameters = parameters.build()
+            }
+        }
+        for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
+            val audio = type == C.TRACK_TYPE_AUDIO
+            val label = if (audio) "Audio" else "Subtitles"
+            val groups = active.currentTracks.groups.filter { it.type == type }
+            if (groups.none { it.isSupported }) continue
+            add(type, "$label  ·  Automatic")
+            if (!audio) add(type, "$label  ·  Off", disabled = true)
+            var count = 0
+            for (group in groups) {
+                for (i in 0 until group.length) {
+                    if (!group.isTrackSupported(i)) continue
+                    count++
+                    val format = group.getTrackFormat(i)
+                    val language = format.language?.takeUnless { it == "und" }
+                    val description = listOfNotNull(format.label, language).distinct()
+                        .joinToString("  ·  ").ifBlank { "Track $count" }
+                    val selected = if (group.isTrackSelected(i)) "  ✓" else ""
+                    add(type, "$label  ·  $description$selected", TrackSelectionOverride(group.mediaTrackGroup, i))
+                }
+            }
+        }
+        val builder = AlertDialog.Builder(this).setTitle("Audio & subtitles")
+        if (options.isEmpty()) builder.setMessage("No selectable tracks in this video.")
+        else builder.setItems(options.map { it.first }.toTypedArray()) { _, index ->
+            if (player === active) options[index].second()
+        }
+        menu = builder.setNegativeButton("Close", null).setOnDismissListener {
+            menu = null
+            if (player === active) showPanel()
+        }.show()
     }
 
     private fun caption(value: String, size: Int, color: Int) = TextView(this).apply {
@@ -242,12 +395,17 @@ class PreviewActivity : Activity() {
         internal const val EXTRA_SEASON = "season"
         internal const val EXTRA_EPISODE = "episode"
         internal const val EXTRA_RESUME = "resume_percent"
+        private const val MAX_RETRIES = 2
+        private val retryKeys = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_A,
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         private val trackerQueue = Executors.newSingleThreadExecutor()
         private val playbackKeys = setOf(
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO
         )
     }
 }
