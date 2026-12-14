@@ -1,8 +1,8 @@
-# Onibi 0.4.0 for Fire TV
+# Onibi 0.5.0 for Fire TV
 
-For a first install, use **Onibi-0.4.0.apk**. This debug build opens as **Onibi** and uses the standard package `tv.onibi.app`. The public metadata endpoint is configured. No account sign-in is needed to check the catalogue and artwork. Personal playback sources are configured separately in Settings.
+For a first install, use **Onibi-0.5.0.apk**. This debug build opens as **Onibi** and uses the standard package `tv.onibi.app`. The public metadata endpoint is configured. No account sign-in is needed to check the catalogue and artwork. Personal playback sources are configured separately in Settings.
 
-This APK updates the standard Onibi 0.3.0 build signed with the same key. **Onibi Test** is a separate app. Its accounts and preferences stay in that installation.
+This APK updates the standard Onibi 0.4.0 build signed with the same key. **Onibi Test** is a separate app. Its accounts and preferences stay in that installation.
 
 ## Install
 
@@ -10,7 +10,7 @@ Connect ADB to the Fire TV on the same network and accept the prompt on the TV. 
 
 ```powershell
 adb connect FIRE_TV_IP:5555
-adb install -r Onibi-0.4.0.apk
+adb install -r Onibi-0.5.0.apk
 ```
 
 Open **Onibi** from Apps or launch it directly with ADB.
@@ -48,7 +48,7 @@ adb shell am start -n tv.onibi.app/.MainActivity
 | Select or Play/Pause | Pause, resume, replay, or retry a temporary failure when offered |
 | Left / Right or Rewind / Fast Forward | Seek 10 seconds on seekable video or 2 seconds on the bundled clip. Hold to repeat. Live TV ignores seek commands. |
 | Up or Info | Show time to first frame and stall count for this attempt |
-| Down or Menu | Choose available audio and subtitle tracks |
+| Down on demand or Menu | Choose available audio and subtitle tracks |
 | Back | Dismiss the track menu or leave playback |
 
 ## Second pass with your own sources
@@ -69,3 +69,22 @@ Use the [project build setup](../README.md#build-locally-on-windows) including t
 ```
 
 Use the same signing key for in-place updates. To keep two installations on a development device, the optional Gradle property `-PonibiSideBySide=true` builds **Onibi Test** with separate settings. Skip this property for the standard installation.
+
+## 0.5.0 playback and guide checks
+
+Use **Onibi-Test-0.5.0.apk** to keep an existing installation separate. The test app starts with its own settings.
+
+| Check | Expected result |
+| --- | --- |
+| Enable a slow provider and a faster one. Open Choose a source. | Results arrive in batches. Focus stays on the highlighted stream. Selecting a file bypasses automatic fallback. |
+| Enable autoplay and fallback with an unsupported first stream and a playable alternative. | A permanent error before video starts advances to a distinct source. Back cancels. A temporary network problem offers retry. |
+| Try the same title with fallback disabled. | Only the chosen source is attempted. The Info panel measures time from the search or manual pick until the first frame. |
+| Play a title for at least ten continuous seconds, then leave halfway through. | Reopen it without Trakt progress and check the resume prompt. An identical saved source is favoured within its provider. |
+| Open a series pack in Check TorBox library. | Confirm the correct episode manually. Samples and files above the selected resolution are filtered when their names identify them. |
+| Finish an episode and reopen the season. | At 95% the episode displays a tick. The next numbered episode is suggested when present in that season. |
+| Watch a title with genre data and return to discovery. | The personalised label appears when three or more other candidates match. Clear device history from Settings and refresh to restore generic lists. |
+| Open a live group and choose Now & next. | Up to eight listings load independently. Open My Sports to check this page for Liverpool, 49ers and F1 listings. Repeat with Favourites. |
+| Watch live and press Down, then move the selection without pressing Select. | Video continues. Select switches within the current 40-channel page. Menu opens tracks. Back closes the list. |
+| Open another group before the guide finishes. | Late responses from the prior page leave the new group unchanged. Disconnecting clears the stored guide. |
+
+The guide uses the provider’s short listings. Check separate channels for delayed broadcasts, regional names and coverage gaps. Sports matching uses programme titles and can miss or misidentify events.

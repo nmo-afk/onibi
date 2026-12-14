@@ -13,7 +13,7 @@ internal class SourceProvidersActivity : ServiceScreen() {
 
     private fun listProviders(restore: String? = null) {
         selected = null
-        screen("Stream providers", "Enabled providers are searched in the order below.", restore) {
+        screen("Stream providers", "Results appear as they arrive. Autoplay prefers the order below unless fastest provider is enabled.", restore) {
             val providers = storage.read()
             if (providers.isEmpty()) note("Add a compatible stream provider to find sources from a title.")
             for ((index, provider) in providers.withIndex()) {

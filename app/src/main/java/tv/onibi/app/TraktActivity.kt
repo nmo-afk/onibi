@@ -15,6 +15,14 @@ internal class TraktActivity : ServiceScreen() {
     private var season: Int? = null
     private var grant: DeviceGrant? = null
     private var lastCheck = 0L
+    private var visibleEpisodes = emptyList<PlaybackTitle>()
+    override fun onResume() {
+        super.onResume()
+        val entry = selected ?: return
+        val current = season ?: return
+        showEpisodes(entry, current, visibleEpisodes)
+    }
+
     private var selectedSeasons = emptyList<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -146,10 +154,20 @@ internal class TraktActivity : ServiceScreen() {
 
     private fun showEpisodes(entry: TraktEntry, number: Int, episodes: List<PlaybackTitle>) {
         season = number
+        visibleEpisodes = episodes
+        val progress = LocalProgress(this)
+        val next = progress.nextEpisode(episodes)
         screen(entry.title.title, "Season $number") {
+            if (next != null) {
+                val label = if (progress.read(next) == null) "Next on this device" else "Resume on this device"
+                action("$label  ·  ${next.episode}. ${next.title}", "continue") {
+                    startActivity(TitleSourcesActivity.intent(this@TraktActivity, next).carryDiscovery(this@TraktActivity.intent))
+                }
+            }
             for (episode in episodes) {
-                action("${episode.episode}. ${episode.title}", episode.providerId) {
-                    startActivity(TitleSourcesActivity.intent(this@TraktActivity, episode))
+                val mark = if (progress.finished(episode)) "  ✓" else ""
+                action("${episode.episode}. ${episode.title}$mark", episode.providerId) {
+                    startActivity(TitleSourcesActivity.intent(this@TraktActivity, episode).carryDiscovery(this@TraktActivity.intent))
                 }
             }
             action("Back to seasons") { showSeasons(entry, "season:$number") }

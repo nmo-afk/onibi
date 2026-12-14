@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 0.5.0 — Playback and live TV preview
+
+- Show source results progressively and keep up to four distinct attempts for autoplay. Manual selection, Back and the first video frame end automatic switching. Explicit HLS hints work with extensionless links.
+- Look for matching filenames in the connected TorBox library from the title picker. These suggestions require manual selection.
+- Remember a working source by fingerprint after ten continuous seconds and save device progress on player exit. Trakt progress supplied by the caller takes precedence. Season lists can suggest a local resume point or the next numbered episode.
+- Rank existing discovery candidates by genre overlap with recent local plays. Settings can clear viewing data. No viewing data is sent to a new recommendation service.
+- Add a paged SQLite programme cache, a My Sports filter for selected teams and F1, and a channel list that reuses the live player.
+
 ## 0.4.0 — Fire TV browsing
 
 - Spotlight updates the title and position on each remote press. A separate worker loads the backdrop once the selection settles.

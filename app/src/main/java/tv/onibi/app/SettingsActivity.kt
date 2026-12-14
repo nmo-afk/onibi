@@ -30,7 +30,14 @@ internal class SettingsActivity : ServiceScreen() {
             }
             toggle("Play movies automatically", "autoplay_movie")
             toggle("Play episodes automatically", "autoplay_episode")
-            toggle("Try another source if resolution fails", "autoplay_fallback", true)
+            toggle("Try another source if playback cannot start", "autoplay_fallback", true)
+            toggle("Autoplay from the fastest provider", "fast_provider")
+            action("Clear device playback history and recommendations") {
+                getSharedPreferences("device_progress", MODE_PRIVATE).edit().clear().apply()
+                getSharedPreferences("source_history", MODE_PRIVATE).edit().clear().apply()
+                getSharedPreferences("viewing_seeds", MODE_PRIVATE).edit().clear().apply()
+                message("Device playback history cleared.")
+            }
             val resolution = settings.getInt("max_resolution", 0)
             action("Maximum resolution  ·  ${if (resolution == 0) "Any" else "${resolution}p"}", "resolution") {
                 val choices = listOf(0, 2160, 1080, 720)

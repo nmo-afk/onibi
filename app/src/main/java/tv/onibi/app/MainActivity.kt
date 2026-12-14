@@ -540,7 +540,11 @@ class MainActivity : Activity() {
                 val next = when {
                     waiting -> null
                     data == null -> widget
-                    else -> data.homeRow(widget)
+                    else -> data.homeRow(widget)?.let { row ->
+                        if (widget.title.startsWith("Random Because You Watched")) {
+                            personalised(row, ViewingHistory(this).recent(section.id == "tv"))
+                        } else row
+                    }
                 }
                 if (next == boundRows[index]) continue
                 val slot = slots[index]
@@ -768,15 +772,15 @@ class MainActivity : Activity() {
                     @Suppress("DEPRECATION")
                     onBackPressed()
                 }
-                item.kind == ItemKind.SHOW -> startActivity(TraktActivity.showIntent(this, playable, item.tmdbId))
-                else -> startActivity(TitleSourcesActivity.intent(this, playable))
+                item.kind == ItemKind.SHOW -> startActivity(TraktActivity.showIntent(this, playable, item.tmdbId).withDiscovery(item))
+                else -> startActivity(TitleSourcesActivity.intent(this, playable).withDiscovery(item))
             }
         }
         content.addView(feature.shell, fullWidth(tv.dp(306)))
         rows += listOf(feature.action)
         if (playable != null && item.kind != ItemKind.SHOW) {
             val manual = bind(tv.control("Choose a source"), "detail:manual") {
-                startActivity(TitleSourcesActivity.intent(this, playable, manual = true))
+                startActivity(TitleSourcesActivity.intent(this, playable, manual = true).withDiscovery(item))
             }
             content.addView(manual, tv.wrap().apply { topMargin = tv.dp(12) })
             rows += listOf(manual)

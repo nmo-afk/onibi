@@ -4,7 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
-import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -33,7 +33,10 @@ internal data class StreamChoice(
     val label: String,
     val resolution: Int?,
     val url: String?,
-    val magnet: String?
+    val magnet: String?,
+    val providerId: String = provider,
+    val hls: Boolean = false,
+    val libraryFile: Pair<Long, Long>? = null
 )
 
 internal class SourceProviders(context: Context) {
@@ -87,8 +90,11 @@ internal class SourceProviders(context: Context) {
     }
 }
 
-internal class StreamSources(private val providers: List<SourceProvider>) {
-    fun search(title: PlaybackTitle, maxResolution: Int): List<StreamChoice> {
+internal class StreamSources(
+    private val providers: List<SourceProvider>,
+    private val lookup: ((SourceProvider, PlaybackTitle) -> List<StreamChoice>)? = null
+) {
+    fun search(title: PlaybackTitle, maxResolution: Int, partial: (List<StreamChoice>) -> Unit = {}): List<StreamChoice> {
         if (!title.imdbId.matches(Regex("tt[0-9]{6,12}"))) {
             throw ServiceError("This title doesn’t have a matching IMDb ID.")
         }
@@ -96,15 +102,25 @@ internal class StreamSources(private val providers: List<SourceProvider>) {
         if (enabled.isEmpty()) throw ServiceError("Enable at least one stream provider in Onibi Settings.")
         val pool = Executors.newFixedThreadPool(minOf(3, enabled.size))
         try {
-            val futures = pool.invokeAll(enabled.map { provider ->
-                Callable { find(provider, title) }
-            }, 20, TimeUnit.SECONDS)
+            val queue = ExecutorCompletionService<List<StreamChoice>>(pool)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+            for (provider in enabled) queue.submit {
+                lookup?.invoke(provider, title) ?: find(provider, title)
+            }
+            val seen = mutableSetOf<String>()
+            val result = mutableListOf<StreamChoice>()
             var responded = false
-            val result = futures.flatMap { future ->
-                runCatching { future.get() }.getOrNull()?.also { responded = true }.orEmpty()
-                    .filter { maxResolution == 0 || (it.resolution ?: 0) <= maxResolution }
-                    .sortedByDescending { it.resolution ?: 0 }
-            }.distinctBy { source -> source.url ?: source.magnet?.substringBefore("&") }
+            for (i in enabled.indices) {
+                val future = queue.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS) ?: break
+                val batch = try { future.get() } catch (_: java.util.concurrent.ExecutionException) { continue }
+                responded = true
+                val added = batch.filter { maxResolution == 0 || (it.resolution ?: 0) <= maxResolution }
+                    .sortedByDescending { it.resolution ?: 0 }.filter { seen.add(it.identity) }
+                if (added.isNotEmpty()) {
+                    result.addAll(added)
+                    partial(added)
+                }
+            }
             if (!responded) throw ServiceError("None of the enabled providers responded. Check their settings.")
             return result
         } finally {
@@ -119,7 +135,7 @@ internal class StreamSources(private val providers: List<SourceProvider>) {
             parts.rawQuery?.let { "?$it" }.orEmpty()
         val response = OnibiHttp.request(endpoint)
         if (response.code !in 200..299) throw ServiceError("This stream provider returned an error.")
-        return parse(provider.name, response.body)
+        return parse(provider.name, response.body).map { it.copy(providerId = provider.id) }
     }
 
     companion object {
@@ -142,7 +158,8 @@ internal class StreamSources(private val providers: List<SourceProvider>) {
                 }).cleanLabel().ifBlank { "Stream ${index + 1}" }
                 val qualityLabel = quality.find("${item.optString("name")} $label")?.value?.lowercase()
                 val resolution = if (qualityLabel == "4k") 2160 else qualityLabel?.removeSuffix("p")?.toIntOrNull()
-                StreamChoice(provider, label, resolution, direct, magnet)
+                StreamChoice(provider, label, resolution, direct, magnet,
+                    hls = direct != null && isHls(direct, item.optString("mimeType").ifBlank { item.optString("format") }))
             }
         }
     }

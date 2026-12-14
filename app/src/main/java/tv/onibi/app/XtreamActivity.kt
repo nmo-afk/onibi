@@ -38,6 +38,7 @@ internal class XtreamActivity : ServiceScreen() {
                 val pass = password.text.toString()
                 load("Checking your subscription…", {
                     client.connect(XtreamAccount.create(address, user, pass)).also {
+                        GuideStore(applicationContext).use { store -> store.clear() }
                         secrets.write(KEY, it.asPreference())
                     }
                 }) {
@@ -89,12 +90,115 @@ internal class XtreamActivity : ServiceScreen() {
         }
     }
 
+    private val guideWorkers = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val pending = mutableListOf<java.util.concurrent.Future<*>>()
+    @Volatile private var guideGeneration = 0
+    private var guideStart: Int? = null
+    private var sports = false
+
+    private fun stopGuide() {
+        guideGeneration++
+        pending.forEach { it.cancel(true) }
+        pending.clear()
+    }
+
+    override fun onDestroy() {
+        stopGuide()
+        guideWorkers.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun guide(start: Int, matches: Boolean) {
+        val connected = account ?: return
+        stopGuide()
+        val token = guideGeneration
+        guideStart = start
+        sports = matches
+        channel = null
+        val visible = channels.drop(start).take(8)
+        val rows = mutableMapOf<XtreamChannel, List<XtreamProgramme>>()
+        val clock = DateFormat.getTimeInstance(DateFormat.SHORT)
+        val stamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+        fun render() {
+            val now = System.currentTimeMillis() / 1000
+            val heading = if (matches) "My Sports" else "Now & next"
+            val description = if (matches) "Liverpool, 49ers and F1  ·  Possible matches in the next 24 hours" else group?.name.orEmpty()
+            screen(heading, description) {
+                note("Channels ${start + 1}–${start + visible.size} of ${channels.size}  ·  ${rows.size} checked")
+                if (matches) {
+                    val events = GuideWindow.sports(rows, now)
+                    if (events.isEmpty()) note(if (rows.size == visible.size) "No matches in these listings." else "Checking listings…")
+                    for (event in events) {
+                        val p = event.programme
+                        val whenText = if (p.start <= now) "Live" else stamp.format(Date(p.start * 1000))
+                        action("$whenText  ·  ${p.title}  ·  ${event.channels.size} feeds", "event:${p.title}:${p.start}") {
+                            stopGuide()
+                            android.app.AlertDialog.Builder(this@XtreamActivity)
+                                .setTitle(p.title)
+                                .setItems(event.channels.map { it.name }.toTypedArray()) { _, i ->
+                                    val selected = event.channels[i]
+                                    showChannel(selected, rows[selected])
+                                }.setOnCancelListener { guide(start, matches) }.show()
+                        }
+                    }
+                } else for (item in visible) {
+                    val list = rows[item]
+                    val current = list?.firstOrNull { it.start <= now && it.end > now }
+                    val next = list?.firstOrNull { it.start > now }
+                    val line = current?.title ?: if (list == null) "Loading…" else "No current listing"
+                    action("${item.name}  ·  $line", "guide:${item.id}") {
+                        stopGuide()
+                        showChannel(item, list?.takeIf { it.isNotEmpty() })
+                    }
+                    if (next != null) note("Next  ·  ${clock.format(Date(next.start * 1000))}  ${next.title}")
+                }
+                if (start + 8 < channels.size) action("Next channels") { guide(start + 8, matches) }
+                if (start > 0) action("Previous channels") { guide(start - 8, matches) }
+                action(if (matches) "Now & next" else "My Sports") { guide(start, !matches) }
+                action("Back to channels") { showChannels() }
+            }
+        }
+        render()
+        visible.forEach { item ->
+            pending += guideWorkers.submit {
+                val shows = runCatching {
+                    GuideStore(applicationContext).use { store ->
+                        store.listings(item, System.currentTimeMillis() / 1000) {
+                            client.guide(connected, item).also { check(token == guideGeneration) }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+                runOnUiThread {
+                    if (token == guideGeneration && !isFinishing) {
+                        rows[item] = shows
+                        render()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun watch(selected: XtreamChannel) {
+        val items = channels.drop((channels.indexOf(selected).coerceAtLeast(0) / PAGE_SIZE) * PAGE_SIZE).take(PAGE_SIZE)
+        val request = playbackIntent(selected.name, "Live TV", "", live = true)
+            .putExtra("channel_ids", items.map { it.id }.toTypedArray())
+            .putExtra("channel_labels", items.map { it.name.take(100) }.toTypedArray())
+            .putExtra("channel_index", items.indexOf(selected))
+        startActivity(request)
+    }
+
     private fun showChannels(restore: String? = null) {
+        stopGuide()
+        guideStart = null
         val selected = group ?: return showGroups()
         channel = null
         val start = paged * PAGE_SIZE
         screen(selected.name, "${channels.size} channels", restore) {
             if (channels.isEmpty()) note("Star a channel to keep it in Favourites.")
+            if (channels.isNotEmpty()) {
+                action("Now & next") { guide(start, false) }
+                action("My Sports") { guide(start, true) }
+            }
             for (item in channels.drop(start).take(PAGE_SIZE)) {
                 val name = item.number?.let { "$it  ${item.name}" } ?: item.name
                 action(name, "channel:${item.id}") { showChannel(item) }
@@ -115,7 +219,7 @@ internal class XtreamActivity : ServiceScreen() {
         val connected = account ?: return signIn()
         channel = selected
         screen(selected.name, group?.name.orEmpty(), "play") {
-            action("Watch live", "play") { play(selected.name, "Live TV", connected.playbackUrl(selected.id), live = true) }
+            action("Watch live", "play") { watch(selected) }
             val starred = favourites.any { it.id == selected.id }
             action(if (starred) "Remove from favourites" else "Add to favourites") {
                 val changed = if (starred) favourites.filterNot { it.id == selected.id } else favourites + selected
@@ -142,8 +246,13 @@ internal class XtreamActivity : ServiceScreen() {
                     note("${time.format(Date(programme.start * 1_000))}  ${programme.title}")
                 }
             }
-            action("Back to channels") { showChannels("channel:${selected.id}") }
+            action(if (guideStart == null) "Back to channels" else "Back to guide") { returnToList() }
         }
+    }
+
+    private fun returnToList() {
+        val start = guideStart
+        if (start == null) showChannels("channel:${channel?.id}") else guide(start, sports)
     }
 
     private fun android.widget.LinearLayout.disconnect() {
@@ -153,6 +262,7 @@ internal class XtreamActivity : ServiceScreen() {
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Disconnect") { _, _ ->
                     load("Disconnecting…", {
+                        GuideStore(applicationContext).use { it.clear() }
                         secrets.write(FAVOURITES, null)
                         secrets.write(KEY, null)
                     }) {
@@ -169,7 +279,8 @@ internal class XtreamActivity : ServiceScreen() {
         cancelRequest()
         when {
             configuring -> finish()
-            channel != null -> showChannels("channel:${channel?.id}")
+            channel != null -> returnToList()
+            guideStart != null -> showChannels()
             group != null -> showGroups(group?.let(::groupKey))
             else -> finish()
         }

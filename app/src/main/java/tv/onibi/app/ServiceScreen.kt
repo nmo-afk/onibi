@@ -168,7 +168,12 @@ internal abstract class ServiceScreen : Activity() {
     protected fun play(
         title: String, subtitle: String, url: String, live: Boolean = false, tracking: PlaybackTitle? = null
     ) {
-        startActivity(Intent(this, PreviewActivity::class.java).apply {
+        startActivity(playbackIntent(title, subtitle, url, live, tracking))
+    }
+
+    protected fun playbackIntent(
+        title: String, subtitle: String, url: String, live: Boolean = false, tracking: PlaybackTitle? = null
+    ): Intent = Intent(this, PreviewActivity::class.java).apply {
             putExtra(PreviewActivity.EXTRA_TITLE, title)
             putExtra(PreviewActivity.EXTRA_SUBTITLE, subtitle)
             putExtra(PreviewActivity.EXTRA_STREAM_URL, url)
@@ -179,8 +184,7 @@ internal abstract class ServiceScreen : Activity() {
                 if (tracking.episode != null) putExtra(PreviewActivity.EXTRA_EPISODE, tracking.episode)
                 if (tracking.progressPercent != null) putExtra(PreviewActivity.EXTRA_RESUME, tracking.progressPercent)
             }
-        })
-    }
+        }
 
     private fun full(top: Int = 0) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
         topMargin = tv.dp(top)
