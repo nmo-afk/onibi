@@ -1,6 +1,8 @@
-# Onibi 0.3.0 for Fire TV
+# Onibi 0.4.0 for Fire TV
 
-For a first install, use **Onibi-0.3.0.apk**. This debug build opens as **Onibi** and uses the standard package `tv.onibi.app`. The public metadata endpoint is configured. No account sign-in is needed to check the catalogue and artwork. Personal playback sources are configured separately in Settings.
+For a first install, use **Onibi-0.4.0.apk**. This debug build opens as **Onibi** and uses the standard package `tv.onibi.app`. The public metadata endpoint is configured. No account sign-in is needed to check the catalogue and artwork. Personal playback sources are configured separately in Settings.
+
+This APK updates the standard Onibi 0.3.0 build signed with the same key. **Onibi Test** is a separate app. Its accounts and preferences stay in that installation.
 
 ## Install
 
@@ -8,7 +10,7 @@ Connect ADB to the Fire TV on the same network and accept the prompt on the TV. 
 
 ```powershell
 adb connect FIRE_TV_IP:5555
-adb install -r Onibi-0.3.0.apk
+adb install -r Onibi-0.4.0.apk
 ```
 
 Open **Onibi** from Apps or launch it directly with ADB.
@@ -22,13 +24,22 @@ adb shell am start -n tv.onibi.app/.MainActivity
 | Check | What to try | Expected result |
 | --- | --- | --- |
 | First launch | Start with the Stick online and leave all accounts disconnected. | TV Shows displays real titles and artwork. Movies has its own trending and popular rows. Anime loads public AniList rows. |
-| Posters and focus | Press Down from Details through the action strip. Hold Right past the fourth poster. Move down through shorter rows and back up. | The outline stays visible. The top panel follows the highlighted title after a brief pause. Vertical movement remembers the previous column when possible. |
+| Posters and focus | Press Down from Details through the action strip. Hold Right past the fourth poster. Move down through shorter rows and back up. | The selected poster stays in the second position through the middle of a row. The title and counter change at once. Art follows when you stop. Vertical movement remembers the previous column when possible. |
 | Back | Select a poster several places along the row, then press Back. Try this while other rows are loading. | The same title stays selected. If removed, focus moves to a nearby card. |
 | TV and search | Open Search in TV Shows. Find Breaking Bad, select Browse episodes and Season 1. Start another search and move to the tabs while it runs. | Seven Season 1 episodes appear. Late search results leave the tabs focused. |
 | Retry | Start online, let posters load, then close the app. Reopen it briefly without a network, reconnect and press Refresh. | Saved public rows can appear for up to 24 hours. Without saved rows, the app labels offline samples. Refresh retries the connection. |
 | Player | Go to Settings → Play test clip. Wait for playback, pause, seek, resume and press Back. | The panel clears after about three seconds of playing. Pausing shows elapsed and total time. Back returns to Settings. |
 
 **If only samples appear**, open Settings → TMDb metadata → Verify read access. Check the connection and try Refresh. If titles appear but the artwork stays blank, record which section and row failed. The metadata service and image hosts can fail separately.
+
+## Artwork and navigation checks
+
+1. Start in **TV Shows** with all accounts disconnected. Move across at least eight titles, pause, and move back two places. Compare the outlined card to the name, position and backdrop in Spotlight. No image from an earlier selection should appear over the final choice.
+2. Move right, immediately press Select and then Back. Check the same title and its artwork return. Repeat after switching to Movies. Open a few details screens. Titles with a suitable logo show it above the summary. Other titles use text.
+3. Try **Settings → Browsing diagnostics**. The catalogue line describes the last completed refresh. The image counters show successful displays, substitutes and failures. For a missing scene, expect the poster on a softly coloured background when a poster is available.
+4. Compare the same row in **Light** and **Full**. Select the mode button to cycle through the options. Light skips the slide and background prefetch. Full can prepare two nearby images once visible work has finished. Neither setting changes stream resolution. Return the setting to **Auto** after the comparison.
+5. If movement feels uneven, reset the counters, browse the same row again and record the frame count and time shown under **Remote navigation**. The last 120 frames during arrow presses and the following half second are eligible. These timings describe the interface. Video playback has separate readings in the player.
+6. If connecting Trakt or TorBox, scan the activation QR code when available, confirm the provider address and enter the displayed code. The on-screen link also works manually. Keep pairing codes out of screenshots.
 
 ## Player controls
 

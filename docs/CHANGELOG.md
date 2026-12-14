@@ -1,5 +1,14 @@
 # Onibi — Changelog
 
+## 0.4.0 — Fire TV browsing
+
+- Spotlight updates the title and position on each remote press. A separate worker loads the backdrop once the selection settles.
+- A missing or failed backdrop can use a fitted poster over a softened copy of its colours. Cards can use the alternative image. Refresh retries failed artwork.
+- Rows keep the selected poster near the left and show the previous card until the end of a row. Full mode can prepare up to two nearby images when browsing pauses.
+- Added Auto, Light and Full browsing modes and session counters in Settings. Light reduces the image cache and skips background prefetch and animated row movement.
+- Added optional TMDb logos on title details and QR codes for supported Trakt and TorBox activation pages.
+- Added Android view tests for remote focus, rapid selection and fallback artwork. See the [Fire TV test guide](FIRE_TV_TEST.md).
+
 ## 0.3.0 — Fire TV test build
 
 - Added public TV, movie and anime discovery with posters, backdrops, genre browsing and signed-out TV episode lookup.

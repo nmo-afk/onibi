@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private var updateHome: (() -> Unit)? = null
     private var homeCards: List<List<View>> = emptyList()
     private var preferredColumn: Int? = null
+    private var direction = 1
     private var remoteGeneration = 0
     private var currentConnection: String? = null
     private val loadFailures = mutableSetOf<String>()
@@ -90,6 +91,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BrowsePerformance.configure(this)
         tv = TvStyle(this)
         savedInstanceState?.let { saved ->
             section = DemoCatalog.sections.firstOrNull { it.id == saved.getString("section") } ?: section
@@ -105,7 +107,14 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        BrowsePerformance.observe(window)
         refreshShelves()
+    }
+
+    override fun onPause() {
+        BrowsePerformance.stop(window)
+        TmdbArtworkView.cancelPrefetch()
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -170,6 +179,7 @@ class MainActivity : Activity() {
         checkArtwork = saved.artwork
         updateHome = saved.update
         setContentView(screen)
+        saved.spotlight.resumeArtwork()
         val target = focusViews[previous.focusKey] ?: resolveFocus(previous.shelf) ?: saved.spotlight.action
         target.requestFocus()
         // Reconcile any rows that finished while a detail or search screen was open.
@@ -181,17 +191,19 @@ class MainActivity : Activity() {
         val item = destination.item
         if (section.id == "anime-otaku" || !item.fromAccount ||
             (item.tmdbId == null && item.imdbId == null) ||
-            (item.imdbId != null && (item.posterUrl != null || item.backdropUrl != null))
+            (item.imdbId != null && (item.logoUrl != null || item.kind == ItemKind.EPISODE && item.backdropUrl != null))
         ) return
         val connection = shelfLoader.metadataConnection ?: return
         pageRequest = metadataThread.submit {
-            val enriched = runCatching { shelfLoader.enrich(item) }.getOrDefault(item)
+            val enriched = runCatching {
+                shelfLoader.enrich(item, includeImages = item.kind != ItemKind.EPISODE)
+            }.getOrDefault(item)
             runOnUiThread {
                 if (isDestroyed || isFinishing || page !== destination ||
                     shelfLoader.metadataConnection != connection
                 ) return@runOnUiThread
                 page = Page.Detail(enriched, checked = true)
-                render(currentFocus?.tag as? String)
+                if (item.imdbId == null || item != enriched) render(currentFocus?.tag as? String)
             }
         }
     }
@@ -227,7 +239,10 @@ class MainActivity : Activity() {
             loadFailures.clear()
             updateHome?.invoke()
         }
-        if (connection == null) return
+        if (connection == null) {
+            BrowsePerformance.catalogue = "Sample catalogue · No connection configured"
+            return
+        }
         val snapshot = shelves[id]?.takeIf { it.connection == connection }
         val refreshAfter = if (id in loadFailures) 20_000L else 120_000L
         if (!force && snapshot != null && SystemClock.elapsedRealtime() - snapshot.fetchedAt < refreshAfter) return
@@ -251,6 +266,13 @@ class MainActivity : Activity() {
                     if (isDestroyed || isFinishing || shelfGeneration != generation) return@runOnUiThread
                     if (complete) {
                         requestedSection = null
+                        val count = result.rows.values.sumOf { it.size }
+                        val state = when {
+                            result.spotlight == null -> "No live rows · Try Refresh"
+                            result.incomplete -> "Some rows unavailable"
+                            else -> "Updated"
+                        }
+                        BrowsePerformance.catalogue = "${tabLabel(section)}  ·  $count cards  ·  $state"
                         if (result.incomplete) loadFailures.add(id) else loadFailures.remove(id)
                     }
                     if (result.spotlight != null) {
@@ -289,8 +311,13 @@ class MainActivity : Activity() {
             remoteGeneration++
             if (page == Page.Home) {
                 when (event.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> preferredColumn = null
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        BrowsePerformance.frames.press(SystemClock.uptimeMillis())
+                        direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
+                        preferredColumn = null
+                    }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        BrowsePerformance.frames.press(SystemClock.uptimeMillis())
                         val focus = shelfFocus()
                         if (focus != null) {
                             val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
@@ -448,9 +475,28 @@ class MainActivity : Activity() {
             if (homeSpotlight === hero && !isDestroyed) requestVisibleArtwork(media, hero)
         }
         checkArtwork = artCheck
+        val ahead = Runnable {
+            if (homeSpotlight !== hero || isDestroyed || !hasWindowFocus() || BrowsePerformance.light) return@Runnable
+            val selected = shelfFocus() ?: return@Runnable
+            val bounds = Rect()
+            val viewport = Rect()
+            val upcoming = nearbyCards(cards.map { it.size }, selected.row, selected.column, direction)
+                .mapNotNull { (row, column) ->
+                    val card = cards[row][column]
+                    val window = card.parent?.parent as? View ?: return@mapNotNull null
+                    if (card.getGlobalVisibleRect(bounds) && window.getGlobalVisibleRect(viewport) &&
+                        bounds.intersect(viewport)) return@mapNotNull null
+                    val entry = media[card]?.let(::decorated) ?: return@mapNotNull null
+                    Artwork.forItem(entry, boundRows[row]?.style == RowStyle.LANDSCAPE).choices.firstOrNull()
+                }
+            TmdbArtworkView.prefetch(this, upcoming)
+        }
         fun deferArt() {
             screen.removeCallbacks(artCheck)
-            screen.postDelayed(artCheck, 120)
+            screen.postDelayed(artCheck, 140)
+            screen.removeCallbacks(ahead)
+            TmdbArtworkView.cancelPrefetch()
+            if (!BrowsePerformance.light) screen.postDelayed(ahead, 480)
         }
         val scroll = content.parent as ScrollView
         // Native focus scrolling uses the old header height. Align again after compacting it
@@ -513,7 +559,7 @@ class MainActivity : Activity() {
                             card.setOnFocusChangeListener { _, focused ->
                                 if (focused && homeSpotlight === hero) {
                                     val target = decorated(entry)
-                                    hero.show(target, next.title, true)
+                                    hero.show(target, "${next.title}  ·  ${column + 1} / ${next.items.size}", true)
                                     if (!scroll.isLayoutRequested) alignRow()
                                     deferArt()
                                 }
@@ -544,6 +590,7 @@ class MainActivity : Activity() {
         shelves[section.id]?.takeIf { it.connection == currentConnection }?.contents
 
     private fun clearArtworkRequests(reset: Boolean = true) {
+        TmdbArtworkView.cancelPrefetch()
         artGeneration++
         pendingArt.values.forEach { it.cancel(true) }
         pendingArt.clear()
@@ -592,10 +639,14 @@ class MainActivity : Activity() {
                         }
                         bindMissingArtwork(media, updated)
                         if (hero.displayed?.id == updated.id && (media[currentFocus]?.id ?: accountShelves()?.spotlight?.id) == updated.id) {
-                            val row = shelfFocus()?.row
-                            val label = if (row == null) "Spotlight  ·  ${accountShelves()?.source.orEmpty()}"
-                                else section.rows[row].title
-                            hero.show(updated, label, row != null)
+                            val focus = shelfFocus()
+                            val label = if (focus == null) "Spotlight  ·  ${accountShelves()?.source.orEmpty()}"
+                                else {
+                                    val slot = section.rows[focus.row].title
+                                    val name = accountShelves()?.labels?.get(slot) ?: slot
+                                    "$name  ·  ${focus.column + 1} / ${homeCards[focus.row].size}"
+                                }
+                            hero.show(updated, label, focus != null)
                         }
                     }
                 }
@@ -606,11 +657,11 @@ class MainActivity : Activity() {
     }
 
     private fun bindMissingArtwork(media: Map<View, MediaItem>, item: MediaItem) {
-        val url = item.posterUrl ?: item.backdropUrl ?: return
+        if (item.posterUrl == null && item.backdropUrl == null) return
         for ((card, original) in media) {
             if (original.id != item.id || card !is FrameLayout || card.getChildAt(0) is TmdbArtworkView) continue
-            val image = if (original.kind == ItemKind.EPISODE) item.backdropUrl ?: url else url
-            card.addView(TmdbArtworkView(this, image), 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            val art = Artwork.forItem(item, original.kind == ItemKind.EPISODE)
+            card.addView(TmdbArtworkView(this, art), 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
     }
 
@@ -628,9 +679,9 @@ class MainActivity : Activity() {
 
     private fun hero(item: MediaItem, kicker: String, action: String, key: String, onClick: () -> Unit): Hero {
         val frame = tv.artwork(item.id, if (item.fromAccount) null else artwork()).apply { tv.outlineClip(this, 20) }
-        val art = item.backdropUrl ?: item.posterUrl
-        if (art != null) {
-            frame.addView(TmdbArtworkView(this, art), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val art = Artwork.forItem(item, wide = true)
+        if (art.choices.isNotEmpty()) {
+            frame.addView(TmdbArtworkView(this, art, ArtRole.SPOTLIGHT), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         frame.addView(View(this).apply {
             background = GradientDrawable(
@@ -641,11 +692,28 @@ class MainActivity : Activity() {
         val description = tv.column().apply {
             setPadding(tv.dp(30), tv.dp(16), tv.dp(20), tv.dp(19))
         }
-        description.addView(tv.label(kicker, 14, tv.accent, true))
-        description.addView(tv.label(item.title, 41, bold = true).apply {
+        val sectionName = tv.label(kicker, 14, tv.accent, true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        description.addView(sectionName)
+        val name = tv.label(item.title, 41, bold = true).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
-        }, tv.wrap().apply { topMargin = tv.dp(8) })
+        }
+        val mark = Artwork.address(item.logoUrl)
+        if (mark == null) {
+            description.addView(name, tv.wrap().apply { topMargin = tv.dp(8) })
+        } else {
+            val heading = FrameLayout(this)
+            heading.addView(name)
+            val logo = TmdbArtworkView(this, Artwork(mark, null), ArtRole.LOGO) { loaded ->
+                name.visibility = if (loaded) View.GONE else View.VISIBLE
+                sectionName.text = if (loaded) "$kicker  ·  ${item.title}" else kicker
+            }
+            heading.addView(logo, FrameLayout.LayoutParams(tv.dp(330), tv.dp(68)))
+            description.addView(heading, tv.wrap().apply { topMargin = tv.dp(8) })
+        }
         val rating = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }
         val subtitle = listOfNotNull(item.subtitle.takeIf(String::isNotBlank), rating).joinToString("  ·  ")
         description.addView(tv.label(subtitle, 15, tv.muted, true),
@@ -967,14 +1035,13 @@ class MainActivity : Activity() {
                 })
             }
         }
-        content.addView(horizontal(track), fullWidth(WRAP_CONTENT))
+        content.addView(PosterShelf(track), fullWidth(WRAP_CONTENT))
         return cards
     }
 
     private fun mediaCard(item: MediaItem, style: RowStyle, key: String): View {
         val art = if (item.id == section.spotlight.id) artwork() else null
-        val imageUrl = if (style == RowStyle.LANDSCAPE) item.backdropUrl ?: item.posterUrl
-            else item.posterUrl ?: item.backdropUrl
+        val images = Artwork.forItem(item, style == RowStyle.LANDSCAPE)
         return tv.artwork(item.id, art).apply {
             outlineProvider = object : android.view.ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: android.graphics.Outline) {
@@ -983,10 +1050,10 @@ class MainActivity : Activity() {
             }
             clipToOutline = true
             tv.focusOutline(this, 12)
-            if (imageUrl != null) {
-                addView(TmdbArtworkView(this@MainActivity, imageUrl), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            if (images.choices.isNotEmpty()) {
+                addView(TmdbArtworkView(this@MainActivity, images), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
-            if (art != null || imageUrl != null || item.fromAccount) addView(View(this@MainActivity).apply {
+            if (art != null || images.choices.isNotEmpty() || item.fromAccount) addView(View(this@MainActivity).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.TRANSPARENT, 0xf0100d16.toInt())
                 )

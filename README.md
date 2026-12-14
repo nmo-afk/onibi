@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Connected_preview-orange)
-![Version](https://img.shields.io/badge/Version-0.3.0-blue)
+![Version](https://img.shields.io/badge/Version-0.4.0-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -24,15 +24,17 @@ Onibi integrates with external media services for discovery, metadata, watchlist
 | --- | --- |
 | Movies and television | Public TMDb discovery, Trakt watchlists, recommendations and viewing progress |
 | Anime | AniList discovery and account-connected lists |
-| Metadata | TMDb artwork, summaries, ratings, genres and title search |
+| Metadata | TMDb artwork, poster fallback, title logos, summaries, ratings, genres and search |
 | Live TV | Compatible provider channel groups, favourites and programme listings |
 | Playback | Media3, source selection, resume, audio and subtitle controls, and playback stats |
-| TV navigation | Remote-first interface and focus restoration |
+| TV navigation | Anchored poster rows, immediate title updates, focus restoration and browsing diagnostics |
 | Account configuration | Device-based connections with Android Keystore encryption |
+
+**Settings → Browsing diagnostics** shows recent remote navigation times, image failures and cache usage. Auto selects a lighter mode on devices with limited memory. You can also choose Light or Full manually. This only changes browsing.
 
 ## Current Development Status
 
-**Connected preview / in development (0.3.0).** Live account sign-in and playback still need verification on a physical Fire TV device. Further discovery rows, anime episode matching, a full IPTV timeline guide, catch-up and additional playback compatibility remain open.
+**Connected preview / in development (0.4.0).** Live account sign-in and playback still need verification on a physical Fire TV device. Further discovery rows, anime episode matching, a full IPTV timeline guide, catch-up and additional playback compatibility remain open.
 
 ## Project Documentation
 
@@ -60,6 +62,8 @@ Open **Settings** from Onibi’s top bar. Connections are encrypted on the Fire 
 5. **Xtream Codes.** Enter your provider’s server URL, username, and password in Onibi. The **Live TV** tab then opens real channel groups, favourites, and per-channel programme listings when supplied. Choose an HTTPS server URL when the provider offers one.
 6. **AniList.** The single **Anime** section follows the saved Otaku layout. Seasonal, trending, popularity, ratings, favourites, and genre discovery are public. Enter an OAuth access token from your registered AniList app for **Next Up**, **Current**, **Rewatching**, and **Plan to Watch**. AniList items need a verified episode and source match before they can play.
 
+For Trakt and TorBox, scan the activation QR code when shown or open the displayed address on your phone. Enter the user code and choose **Check authorisation** on the TV. Onibi generates the QR locally using [ZXing Core](https://github.com/zxing/zxing).
+
 Trakt device codes and token refresh use `auth.trakt.tv`. Watchlists and viewing progress use `api.trakt.tv`. The TV flow needs your device approval and public client ID.
 
 Media3 plays the bundled preview, resolved HTTPS media, and compatible live Xtream streams. Use **Select** to pause or resume, left and right to seek in on-demand media, and **Back** to return.
@@ -75,6 +79,8 @@ From the repository root, run this command in PowerShell.
 ```
 
 On Linux or macOS, run `./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug`. The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`.
+
+The first run of the Android view tests downloads the Robolectric Android runtime. The tests use local fixtures.
 
 To prefill a public Trakt client ID in your debug APK, add `traktClientId=YOUR_PUBLIC_CLIENT_ID` to `.onibi-local.properties` at the repository root. The file is ignored by Git and the ID is included in the debug APK.
 
@@ -98,3 +104,7 @@ Configure the stream providers you use after installing Onibi. This build implem
 To check metadata on the Fire Stick, open a trending movie with TMDb configured. Connect Trakt to check a personal **Movies Watchlist** entry. To verify the same title through playback, use a configured provider with a matching source and authorise TorBox if it returns a cached file. The independent **TorBox library** screen can verify playback of an available file in your account.
 
 Live account sign-in and playback still need a check on the Fire Stick. Additional Kodi-derived discovery rows, AniList device pairing and playback matching, a full IPTV timeline guide and catch-up, and deeper playback compatibility remain open. Fire TV Home replacement is a separate project track.
+
+## References
+
+[Aura TV](https://github.com/cookedzera/aura-tv) informed the browsing delay, image fallback, low-memory mode and remote navigation tests. Onibi uses its own Kotlin implementation. The [ZXing licence](app/src/main/assets/licenses/zxing-core.txt) is included in the APK.

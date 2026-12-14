@@ -156,8 +156,8 @@ internal class ConnectedShelfLoader(context: Context) {
         return snapshot().copy(incomplete = failed || featured == null)
     }
 
-    fun enrich(item: MediaItem): MediaItem = detailKey(item)?.let { key ->
-        tmdb.title(key.tmdbId, key.imdbId, key.isTv)?.let { item.withTmdbDetails(it) }
+    fun enrich(item: MediaItem, includeImages: Boolean = false): MediaItem = detailKey(item)?.let { key ->
+        tmdb.title(key.tmdbId, key.imdbId, key.isTv, includeImages)?.let { item.withTmdbDetails(it) }
     } ?: item
 
     fun searchMetadata(query: String, isTv: Boolean): List<MediaItem> =
@@ -202,6 +202,7 @@ internal fun MediaItem.withTmdbDetails(details: TmdbTitle): MediaItem {
         posterUrl = details.posterUrl ?: posterUrl,
         backdropUrl = details.backdropUrl ?: backdropUrl,
         rating = details.rating.takeUnless { episodeDetails },
+        logoUrl = if (episodeDetails) null else details.logoUrl ?: logoUrl,
         tags = (tags + details.genres).distinct()
     )
 }

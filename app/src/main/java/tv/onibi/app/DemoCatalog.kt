@@ -20,6 +20,7 @@ data class MediaItem(
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
     val rating: Double? = null,
+    val logoUrl: String? = null,
 )
 
 data class MediaRow(val title: String, val style: RowStyle, val items: List<MediaItem>)

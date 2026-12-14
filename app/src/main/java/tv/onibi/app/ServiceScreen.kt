@@ -10,6 +10,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -74,6 +75,27 @@ internal abstract class ServiceScreen : Activity() {
 
     protected fun LinearLayout.note(text: String) {
         addView(tv.label(text, 16, tv.muted), full(top = 10))
+    }
+
+    protected fun LinearLayout.pairing(grant: DeviceGrant) {
+        val row = tv.row()
+        val size = tv.dp(157).coerceIn(144, 480)
+        val qr = PairingQr.bitmap(grant.url, size)
+        if (qr != null) {
+            row.addView(ImageView(this@ServiceScreen).apply {
+                setImageBitmap(qr)
+                contentDescription = "Scan to open the activation page"
+            }, LinearLayout.LayoutParams(size, size).apply { marginEnd = tv.dp(22) })
+        }
+        val prompt = if (qr == null) "Open this page on your phone" else "Scan with your phone or open"
+        val instructions = tv.column().apply {
+            addView(tv.label(prompt, 16, tv.muted))
+            addView(tv.label(grant.url, 18, tv.accent, true))
+            addView(tv.label("Enter this code", 16, tv.muted), full(top = 12))
+            addView(tv.label(grant.code, 31, bold = true))
+        }
+        row.addView(instructions, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(row, full(top = 15))
     }
 
     protected fun LinearLayout.field(

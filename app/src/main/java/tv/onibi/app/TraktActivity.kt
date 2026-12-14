@@ -71,7 +71,8 @@ internal class TraktActivity : ServiceScreen() {
 
     private fun showGrant(value: DeviceGrant) {
         val expiresAt = value.expiresInSeconds?.let { lastCheck + it * 1_000L }
-        screen("Authorise Trakt", "On your phone, open ${value.url} and enter ${value.code}.") {
+        screen("Authorise Trakt") {
+            pairing(value)
             action("Check authorisation") {
                 val now = SystemClock.elapsedRealtime()
                 when {

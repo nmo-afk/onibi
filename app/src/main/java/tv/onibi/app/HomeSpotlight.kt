@@ -27,7 +27,7 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
     private val backdropScrim = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
         intArrayOf(panelColor, panelColor, panelColor, 0xb8100d16.toInt(), 0x10100d16))
     private val scrim = View(shell.context)
-    private var address: String? = null
+    private var installed: Artwork? = null
     private var compact: Boolean? = null
     private var pending: Runnable? = null
     var displayed: MediaItem? = null
@@ -50,6 +50,7 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
 
     fun show(item: MediaItem, source: String, browsing: Boolean) {
         pending?.let(shell::removeCallbacks)
+        pending = null
         if (compact != browsing) {
             compact = browsing
             val lp = shell.layoutParams
@@ -71,29 +72,47 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
                 }
             }
         }
-        val update = Runnable {
-            displayed = item
-            sampleArt.visibility = if (item.fromAccount) View.GONE else View.VISIBLE
-            scrim.background = if (item.fromAccount) backdropScrim else sampleScrim
-            kicker.text = source
-            title.text = item.title
+        // Focus and the action must refer to the same title even on a fast key repeat.
+        displayed = item
+        sampleArt.visibility = if (item.fromAccount) View.GONE else View.VISIBLE
+        scrim.background = if (item.fromAccount) backdropScrim else sampleScrim
+        kicker.text = source
+        title.text = item.title
+        if (!browsing) {
             val rating = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }
             subtitle.text = listOfNotNull(item.subtitle.takeIf(String::isNotBlank), rating).joinToString("  ·  ")
-            summary.text = item.description
-            val url = item.backdropUrl ?: item.posterUrl
-            if (url != address) {
-                address = url
-                images.removeAllViews()
-                if (url != null) images.addView(TmdbArtworkView(shell.context, url),
+        }
+        summary.text = item.description
+        val art = Artwork.forItem(item, wide = true)
+        if (art == installed) {
+            images.alpha = 1f
+            return
+        }
+        // Hide the outgoing scene during fast navigation. Do not build views for passed titles.
+        images.alpha = 0f
+        val update = Runnable {
+            pending = null
+            installed = art
+            images.removeAllViews()
+            if (art.choices.isNotEmpty()) {
+                images.addView(TmdbArtworkView(shell.context, art, ArtRole.SPOTLIGHT),
                     FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
+            images.alpha = 1f
         }
         pending = update
-        if (browsing && displayed?.id != item.id) shell.postDelayed(update, 145) else update.run()
+        if (browsing && art.choices.isNotEmpty()) shell.postDelayed(update, 200) else update.run()
+    }
+
+    // A quick Select can detach Home inside the delay. Restore only the current selection.
+    fun resumeArtwork() {
+        pending?.let {
+            shell.removeCallbacks(it)
+            it.run()
+        }
     }
 
     fun detach() {
         pending?.let(shell::removeCallbacks)
-        pending = null
     }
 }

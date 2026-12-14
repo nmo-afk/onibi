@@ -24,6 +24,7 @@ internal class SettingsActivity : ServiceScreen() {
                 "xtream", XtreamActivity::class.java
             )
             destination("Stream providers", "providers", SourceProvidersActivity::class.java)
+            destination("Browsing diagnostics  ·  ${BrowsePerformance.label()}", "diagnostics", DiagnosticsActivity::class.java)
             action("Play test clip  ·  Offline", "preview") {
                 startActivity(Intent(this@SettingsActivity, PreviewActivity::class.java))
             }

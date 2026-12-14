@@ -16,7 +16,8 @@ internal data class TmdbTitle(
     val imdbId: String?,
     val posterUrl: String?,
     val backdropUrl: String?,
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val logoUrl: String? = null
 )
 
 internal class TmdbClient(
@@ -86,13 +87,13 @@ internal class TmdbClient(
         }
     }
 
-    fun title(tmdbId: Int?, imdbId: String?, isTv: Boolean): TmdbTitle? {
+    fun title(tmdbId: Int?, imdbId: String?, isTv: Boolean, includeImages: Boolean = false): TmdbTitle? {
         val id = tmdbId?.takeIf { it > 0 }
         val imdb = imdbId?.takeIf(IMDB_ID::matches)
         if (id == null && imdb == null) return null
         val token = currentToken()
         val connection = token?.let(::keyFor) ?: backendKey ?: return null
-        val lookup = Lookup(connection, id, imdb, isTv)
+        val lookup = Lookup(connection, id, imdb, isTv, includeImages)
         synchronized(cacheLock) {
             val cached = titles[lookup]
             if (cached != null) {
@@ -101,7 +102,7 @@ internal class TmdbClient(
             }
         }
         val type = if (isTv) "tv" else "movie"
-        val direct = id?.let { details(token, type, it) }
+        val direct = id?.let { details(token, type, it, includeImages) }
         val directImdb = direct?.let(::imdbIdFor)
         val item = if (direct != null && (imdb == null || directImdb == null || directImdb == imdb)) {
             direct
@@ -109,7 +110,7 @@ internal class TmdbClient(
             if (token == null) return null
             val matchedId = imdb?.let { find(token, type, it) } ?: return null
             if (matchedId == id) return null
-            details(token, type, matchedId) ?: return null
+            details(token, type, matchedId, includeImages) ?: return null
         }
         val result = parseTitle(item, images(token, connection), isTv) ?: return null
         if (imdb != null && result.imdbId != null && result.imdbId != imdb) return null
@@ -117,7 +118,7 @@ internal class TmdbClient(
         synchronized(cacheLock) {
             val cached = CachedTitle(result, System.nanoTime())
             titles[lookup] = cached
-            titles[Lookup(connection, result.id, result.imdbId ?: imdb, isTv)] = cached
+            titles[lookup.copy(tmdbId = result.id, imdbId = result.imdbId ?: imdb)] = cached
             pruneTitles()
         }
         return result
@@ -208,9 +209,13 @@ internal class TmdbClient(
             .takeIf { currentToken() == token }.orEmpty()
     }
 
-    private fun details(token: String?, type: String, id: Int): JSONObject? =
-        get(token, "/$type/$id", "append_to_response=external_ids", allowMissing = true)
+    private fun details(token: String?, type: String, id: Int, includeImages: Boolean): JSONObject? {
+        // Ask for logos only when opening a title, on the existing ID lookup.
+        val ids = "append_to_response=external_ids"
+        val query = if (includeImages) "$ids%2Cimages" else ids
+        return get(token, "/$type/$id", query, allowMissing = true, fallbackQuery = ids.takeIf { includeImages })
             ?.takeIf { it.optInt("id") == id }
+    }
 
     private fun find(token: String, type: String, imdb: String): Int? {
         val results = get(token, "/find/$imdb", "external_source=imdb_id", allowMissing = true)
@@ -219,7 +224,10 @@ internal class TmdbClient(
             .distinct().singleOrNull()
     }
 
-    private fun get(token: String?, path: String, query: String = "", allowMissing: Boolean = false): JSONObject? {
+    private fun get(
+        token: String?, path: String, query: String = "", allowMissing: Boolean = false,
+        fallbackQuery: String? = null
+    ): JSONObject? {
         val response = if (token == null) {
             val endpoint = backend ?: return null
             val parameters = query.takeIf { it.isNotEmpty() }?.let { "&$it" }.orEmpty()
@@ -227,6 +235,10 @@ internal class TmdbClient(
         } else {
             val parameters = query.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
             request("$API_BASE$path$parameters", mapOf("Authorization" to "Bearer $token"))
+        }
+        // A backend may reject the optional images expansion. Keep the original ID lookup usable.
+        if (fallbackQuery != null && response.code in listOf(400, 413, 422) && !Thread.currentThread().isInterrupted) {
+            return get(token, path, fallbackQuery, allowMissing)
         }
         when (response.code) {
             in 200..299 -> Unit
@@ -267,7 +279,9 @@ internal class TmdbClient(
     private fun currentToken(): String? = readToken()?.takeIf { it.isNotBlank() }
 
     private data class Images(val posterSize: String?, val backdropSize: String?)
-    private data class Lookup(val connection: String, val tmdbId: Int?, val imdbId: String?, val isTv: Boolean)
+    private data class Lookup(
+        val connection: String, val tmdbId: Int?, val imdbId: String?, val isTv: Boolean, val images: Boolean
+    )
     private data class CachedTitle(val value: TmdbTitle, val fetchedAt: Long)
 
     private companion object {
@@ -332,8 +346,27 @@ internal class TmdbClient(
                 item.optJSONArray("genres")?.let { objects(it).mapNotNull { genre -> text(genre, "name") }.distinct() }
                     ?: item.optJSONArray("genre_ids")?.let { ids ->
                         (0 until ids.length()).mapNotNull { genres[ids.optInt(it)] }.distinct()
-                    }.orEmpty()
+                    }.orEmpty(),
+                logoUrl(item)
             )
+        }
+
+        fun logoUrl(item: JSONObject): String? {
+            val logos = item.optJSONObject("images")?.optJSONArray("logos") ?: return null
+            val original = text(item, "original_language")
+            return objects(logos, 100).mapNotNull { logo ->
+                val lang = text(logo, "iso_639_1") ?: return@mapNotNull null
+                if (lang != "en" && lang != original) return@mapNotNull null
+                val path = text(logo, "file_path")?.takeIf { it.endsWith(".png", ignoreCase = true) }
+                    ?: return@mapNotNull null
+                val url = imageUrl("w500", path) ?: return@mapNotNull null
+                val ratio = logo.optDouble("aspect_ratio", 3.0)
+                if (ratio !in 1.1..10.0) return@mapNotNull null
+                val score = (if (lang == "en") 100 else 0) + (if (ratio in 2.3..6.5) 10 else 0) +
+                    logo.optDouble("vote_average", 0.0).coerceIn(0.0, 10.0) +
+                    logo.optInt("vote_count", 0).coerceIn(0, 8)
+                url to score
+            }.maxByOrNull { it.second }?.first
         }
 
         fun imdbIdFor(item: JSONObject): String? {

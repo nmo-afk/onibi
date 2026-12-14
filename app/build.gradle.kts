@@ -32,14 +32,15 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         resValue("string", "app_name", "Onibi")
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"\"")
         buildConfigField("String", "TMDB_BACKEND_URL", "\"\"")
     }
 
     buildFeatures { buildConfig = true }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 
     val sideBySide = providers.gradleProperty("onibiSideBySide").orNull == "true"
     buildTypes {
@@ -67,9 +68,11 @@ kotlin {
 
 dependencies {
     val media3Version = "1.8.1"
+    implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("org.json:json:20240303")
 }

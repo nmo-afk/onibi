@@ -55,7 +55,8 @@ internal class TorBoxActivity : ServiceScreen() {
     }
 
     private fun showCode(code: DeviceGrant) {
-        screen("Authorise TorBox", "On your phone, open ${code.url} and enter ${code.code}.") {
+        screen("Authorise TorBox") {
+            pairing(code)
             action("Check authorisation") {
                 if (SystemClock.elapsedRealtime() - lastCheck < code.interval * 1_000L) {
                     message("Wait a moment before checking again.")

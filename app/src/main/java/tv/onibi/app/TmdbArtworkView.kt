@@ -23,8 +23,18 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
-internal class TmdbArtworkView @JvmOverloads constructor(context: Context, imageUrl: String? = null) : ImageView(context) {
-    private val address = imageUrl?.let(::artworkAddress)
+internal class TmdbArtworkView @JvmOverloads constructor(
+    context: Context,
+    private val artwork: Artwork = Artwork(null, null),
+    private val role: ArtRole = ArtRole.CARD,
+    private val reader: (URI, Context) -> Bitmap? = Companion::load,
+    private val onLoaded: ((Boolean) -> Unit)? = null
+) : ImageView(context) {
+    private val worker get() = if (role == ArtRole.SPOTLIGHT) featured else cards
+    private var choice = 0
+    private var preview = false
+    private var reported = false
+    private var waiting = false
     private var tree: ViewTreeObserver? = null
     private var scrollAncestors = emptyList<View>()
     private var request: FutureTask<Unit>? = null
@@ -34,12 +44,12 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
     private var showingArtwork = false
     private val visibleBounds = Rect()
     private val viewportBounds = Rect()
-    private val retry = Runnable(::updateArtwork)
+    private val retry = Runnable { waiting = false; updateArtwork() }
     private val scrollListener = ViewTreeObserver.OnScrollChangedListener(::updateArtwork)
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener(::updateArtwork)
 
     init {
-        scaleType = ScaleType.CENTER_CROP
+        scaleType = if (role == ArtRole.LOGO) ScaleType.FIT_START else ScaleType.CENTER_CROP
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         isFocusable = false
     }
@@ -86,35 +96,43 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
             }
 
     private fun updateArtwork() {
-        val uri = address ?: return
-        removeCallbacks(retry)
+        if (artwork.choices.isEmpty()) return
         if (!visibleOnScreen()) {
-            cancelRequest()
-            clearArtwork()
+            if (request != null) cancelRequest()
+            if (showingArtwork || preview) clearArtwork()
             return
         }
-        if (showingArtwork || failed || request != null) return
+        if (showingArtwork || failed || request != null || waiting) return
+        val uri = artwork.choices[choice]
         val key = uri.toString()
         bitmaps.get(key)?.let {
-            showBitmap(it)
+            showBitmap(it, uri)
             return
+        }
+        // A poster already on screen can stand in immediately while its scene downloads.
+        if (role == ArtRole.SPOTLIGHT && !preview && artwork.poster != null && uri != artwork.poster) {
+            bitmaps.get(artwork.poster.toString())?.let {
+                setImageDrawable(PosterBackdrop(it))
+                preview = true
+            }
         }
 
         val ticket = ++generation
         val target = WeakReference(this)
         val app = context.applicationContext
+        val read = reader
         val task = FutureTask {
-            val result = bitmaps.get(key) ?: loadBitmap(uri, app)?.also { bitmaps.put(key, it) }
+            val result = read(uri, app)
             if (!Thread.currentThread().isInterrupted) {
                 main.post { target.get()?.finishRequest(ticket, result) }
             }
         }
         request = task
         try {
-            executor.execute(task)
+            worker.execute(task)
         } catch (_: RejectedExecutionException) {
             request = null
-            postDelayed(retry, 250)
+            waitForRetry(250)
         }
     }
 
@@ -122,22 +140,44 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
         if (ticket != generation || !isAttachedToWindow) return
         request = null
         when {
-            bitmap != null -> if (visibleOnScreen()) showBitmap(bitmap)
-            retried -> failed = true
+            bitmap != null -> if (visibleOnScreen()) showBitmap(bitmap, artwork.choices[choice])
+            choice < artwork.choices.lastIndex -> {
+                choice++
+                updateArtwork()
+            }
+            retried -> {
+                failed = true
+                if (role != ArtRole.LOGO) BrowsePerformance.unavailable++
+            }
             else -> {
+                choice = 0
                 retried = true
-                postDelayed(retry, 1_500)
+                waitForRetry(1_500)
             }
         }
     }
 
-    private fun showBitmap(bitmap: Bitmap) {
+    private fun waitForRetry(ms: Long) {
+        waiting = true
+        postDelayed(retry, ms)
+    }
+
+    private fun showBitmap(bitmap: Bitmap, uri: URI) {
         showingArtwork = true
-        setImageBitmap(bitmap)
+        val usePoster = role == ArtRole.SPOTLIGHT && uri == artwork.poster
+        if (usePoster) setImageDrawable(PosterBackdrop(bitmap)) else setImageBitmap(bitmap)
+        preview = false
+        if (!reported && role != ArtRole.LOGO) {
+            reported = true
+            BrowsePerformance.pictures++
+            if (usePoster || choice > 0) BrowsePerformance.substitutes++
+        }
+        onLoaded?.invoke(true)
     }
 
     private fun clearArtwork() {
-        if (!showingArtwork) return
+        if (showingArtwork) onLoaded?.invoke(false)
+        preview = false
         showingArtwork = false
         setImageDrawable(null)
     }
@@ -147,13 +187,12 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
         request = null
         generation++
         pending.cancel(true)
-        executor.remove(pending)
+        worker.remove(pending)
     }
 
     fun retryFailed() {
-        if (!failed && !retried) return
-        failed = false
-        retried = false
+        if (!failed && !retried && choice == 0) return
+        resetArtwork()
         updateArtwork()
     }
 
@@ -161,43 +200,72 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
         removeCallbacks(retry)
         cancelRequest()
         clearArtwork()
+        choice = 0
+        reported = false
+        waiting = false
         failed = false
         retried = false
     }
 
     companion object {
-        fun trimCache() {
-            bitmaps.trimToSize(2 * 1024 * 1024)
-        }
-
-        const val MAX_DOWNLOAD = 3 * 1024 * 1024
-        const val MAX_SIDE = 1280
-        const val MAX_PIXELS = 960_000
+        private const val MIB = 1024 * 1024
+        private const val MAX_DOWNLOAD = 3 * MIB
         private val main = Handler(Looper.getMainLooper())
-        private val executor = ThreadPoolExecutor(
-            2, 2, 20L, TimeUnit.SECONDS, ArrayBlockingQueue(20)
+        private fun pool(size: Int, limit: Int) = ThreadPoolExecutor(
+            size, size, 20L, TimeUnit.SECONDS, ArrayBlockingQueue(limit)
         ).apply { allowCoreThreadTimeOut(true) }
-        private val bitmaps = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+
+        private val cards = pool(2, 20)
+        private val featured = pool(1, 2)
+        private val idle = pool(1, 1)
+        private var pending: FutureTask<Unit>? = null
+        private val bitmaps = object : LruCache<String, Bitmap>(8 * MIB) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
         }
+        @Volatile private var light = false
 
-        private fun artworkAddress(value: String): URI? {
-            val uri = try {
-                URI(value)
-            } catch (_: java.net.URISyntaxException) {
-                return null
-            }
-            val path = uri.rawPath.orEmpty()
-            return uri.takeIf {
-                val allowed = when (it.host?.lowercase()) {
-                    "image.tmdb.org" -> path.startsWith("/t/p/")
-                    "s4.anilist.co" -> path.startsWith("/file/anilistcdn/media/anime/")
-                    else -> false
+        fun configureCache(reduced: Boolean) {
+            light = reduced
+            if (light) cancelPrefetch()
+            bitmaps.resize(if (light) 6 * MIB else 10 * MIB)
+        }
+
+        fun cacheInfo() = "${bitmaps.size() / 1024} KiB of ${bitmaps.maxSize() / MIB} MiB"
+
+        fun trimCache() {
+            cancelPrefetch()
+            bitmaps.trimToSize(2 * MIB)
+        }
+
+        fun cancelPrefetch() {
+            pending?.let { it.cancel(true); idle.remove(it) }
+            pending = null
+        }
+
+        /** At most two nearby pictures, one at a time, after visible requests have run. */
+        fun prefetch(context: Context, candidates: List<URI>) {
+            cancelPrefetch()
+            if (light || candidates.isEmpty() || cards.queue.isNotEmpty() || cards.activeCount > 0) return
+            val app = context.applicationContext
+            val task = FutureTask<Unit> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                for (uri in candidates.distinct().take(2)) {
+                    if (Thread.currentThread().isInterrupted || cards.activeCount > 0 || light) break
+                    load(uri, app)
                 }
-                allowed && it.scheme == "https" &&
-                    it.port in listOf(-1, 443) && it.rawUserInfo == null && it.rawQuery == null &&
-                    it.rawFragment == null && path.length in 6..512 &&
-                    '%' !in path && path == it.normalize().rawPath
+            }
+            pending = task
+            try {
+                idle.execute(task)
+            } catch (_: RejectedExecutionException) {
+                pending = null
+            }
+        }
+
+        private fun load(uri: URI, app: Context): Bitmap? {
+            val key = uri.toString()
+            return bitmaps.get(key) ?: loadBitmap(uri, app)?.also {
+                if (!Thread.currentThread().isInterrupted) bitmaps.put(key, it)
             }
         }
 
@@ -209,9 +277,7 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
             }
         } catch (_: IOException) {
             null
-        } catch (_: IllegalArgumentException) {
-            null
-        } catch (_: SecurityException) {
+        } catch (_: RuntimeException) {
             null
         }
 
@@ -247,8 +313,10 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
             val height = options.outHeight
             if (width !in 1..16_384 || height !in 1..16_384) return null
             var sample = 1
-            while (maxOf(width, height) > MAX_SIDE * sample ||
-                width.toLong() * height > MAX_PIXELS.toLong() * sample * sample
+            val side = if (light) 960 else 1280
+            val pixels = if (light) 560_000L else 960_000L
+            while (maxOf(width, height) > side * sample ||
+                width.toLong() * height > pixels * sample * sample
             ) {
                 sample *= 2
             }
