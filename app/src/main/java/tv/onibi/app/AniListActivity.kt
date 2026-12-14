@@ -6,7 +6,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 
-internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String)
+internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String,
+    val posterUrl: String?, val backdropUrl: String?, val genres: List<String>)
 
 internal class AniListClient(context: Context) {
     private val secrets = OnibiSecrets(context)
@@ -55,7 +56,7 @@ internal class AniListClient(context: Context) {
               Page(perPage: 20) {
                 mediaList(userId: ${'$'}id, type: ANIME, status: ${'$'}status, sort: UPDATED_TIME_DESC) {
                   progress media {
-                    id title { english romaji } episodes seasonYear description(asHtml: false)
+                    id title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
                     nextAiringEpisode { episode }
                   }
                 }
@@ -98,9 +99,9 @@ internal class AniListClient(context: Context) {
             query (${'$'}season: MediaSeason, ${'$'}year: Int, ${'$'}sort: [MediaSort],
                    ${'$'}status: MediaStatus, ${'$'}genre: String) {
               Page(perPage: 20) {
-                media(type: ANIME, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
+                media(type: ANIME, isAdult: false, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
                       sort: ${'$'}sort, genre: ${'$'}genre) {
-                  id title { english romaji } seasonYear description(asHtml: false)
+                  id title { english romaji } seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
                 }
               }
             }
@@ -122,12 +123,17 @@ internal class AniListClient(context: Context) {
     fun genre(name: String): List<AnimeTitle> = catalogue(genre = name)
 
     private fun entry(media: JSONObject, detail: String): AnimeTitle? {
+        if (media.optBoolean("isAdult") || media.optInt("id") <= 0) return null
         val name = media.optJSONObject("title") ?: return null
         val title = name.optString("english").takeUnless { it.isBlank() || it == "null" }
             ?: name.optString("romaji").takeIf(String::isNotBlank) ?: return null
         val description = media.optString("description").takeUnless { it == "null" }.orEmpty()
             .replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(900)
-        return AnimeTitle(media.optInt("id"), title, description, detail)
+        return AnimeTitle(media.optInt("id"), title, description, detail,
+            media.optJSONObject("coverImage")?.opt("large") as? String, media.opt("bannerImage") as? String,
+            media.optJSONArray("genres")?.let { list ->
+                (0 until list.length()).mapNotNull { list.opt(it) as? String }
+            }.orEmpty())
     }
 
     private fun query(source: String, variables: JSONObject = JSONObject(), token: String? = null): JSONObject {

@@ -25,14 +25,15 @@ internal class TmdbClient(
     private val request: (url: String, headers: Map<String, String>) -> OnibiHttp.Response = { url, headers ->
         OnibiHttp.request(url, headers = headers, followRedirects = headers.containsKey("Authorization"))
     },
-    backendUrl: String = ""
+    backendUrl: String = "",
+    private val cache: PublicMediaCache? = null
 ) {
-    constructor(context: Context) : this(OnibiSecrets(context))
+    constructor(context: Context) : this(OnibiSecrets(context), PublicMediaCache(context.cacheDir))
 
-    private constructor(secrets: OnibiSecrets) : this(
+    private constructor(secrets: OnibiSecrets, disk: PublicMediaCache) : this(
         { secrets.read(TOKEN_KEY) },
         { token -> secrets.write(TOKEN_KEY, token) },
-        backendUrl = BuildConfig.TMDB_BACKEND_URL
+        backendUrl = BuildConfig.TMDB_BACKEND_URL, cache = disk
     )
 
     private val backend = backendEndpoint(backendUrl)
@@ -120,6 +121,66 @@ internal class TmdbClient(
             pruneTitles()
         }
         return result
+    }
+
+    /** A list response includes images for every title. No per-card requests on first paint. */
+    fun discovery(isTv: Boolean, trending: Boolean): List<TmdbTitle> {
+        val token = currentToken()
+        val connection = token?.let(::keyFor) ?: backendKey ?: return emptyList()
+        val type = if (isTv) "tv" else "movie"
+        val result = if (trending) get(token, "/trending/$type/week")
+            else get(token, "/discover/$type", "sort_by=popularity.desc&page=1")
+        val records = result?.optJSONArray("results")
+            ?: throw ServiceError("TMDb returned an incomplete catalogue.")
+        val titles = parseDiscovery(records, images(token, connection), isTv)
+        if (currentToken() != token) return emptyList()
+        if (titles.isEmpty()) throw ServiceError("No matching titles were returned.")
+        if (token == null && cache != null) {
+            cache.write(cacheKey(isTv, trending), records.toString().toByteArray(), MAX_LIST_BYTES)
+        }
+        return titles
+    }
+
+    private fun cacheKey(tv: Boolean, trending: Boolean) = "$backendKey/list/$tv/$trending"
+
+    fun cachedDiscovery(isTv: Boolean, trending: Boolean): List<TmdbTitle> {
+        if (!usingBackend) return emptyList()
+        val bytes = cache?.read(cacheKey(isTv, trending), MAX_LIST_BYTES, 1) ?: return emptyList()
+        return runCatching { parseDiscovery(JSONArray(String(bytes, Charsets.UTF_8)), BACKEND_IMAGES, isTv) }
+            .getOrDefault(emptyList())
+    }
+
+    private fun parseDiscovery(records: JSONArray, sizes: Images, isTv: Boolean): List<TmdbTitle> {
+        val type = if (isTv) "tv" else "movie"
+        return objects(records, 20).asSequence()
+            .filter { !it.optBoolean("adult") && it.optString("media_type", type) == type }
+            .mapNotNull { parseTitle(it, sizes, isTv) }
+            .distinctBy(TmdbTitle::id).toList()
+    }
+
+    fun seasons(id: Int): List<Int> {
+        require(id > 0)
+        val data = get(currentToken(), "/tv/$id")
+        if (data?.optInt("id") != id) throw ServiceError("Unable to match the selected series.")
+        return data.optJSONArray("seasons")?.let { records ->
+            objects(records).map { it.optInt("season_number", -1) }.filter { it >= 0 }
+                .distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
+        }.orEmpty()
+    }
+
+    fun episodes(id: Int, show: PlaybackTitle, season: Int): List<PlaybackTitle> {
+        require(id > 0 && season >= 0)
+        val data = get(currentToken(), "/tv/$id/season/$season")
+        if (data?.optInt("season_number", -1) != season) throw ServiceError("Unable to match this season.")
+        return data.optJSONArray("episodes")?.let { records ->
+            objects(records).mapNotNull { item ->
+                val number = item.optInt("episode_number", -1)
+                if (item.optInt("season_number", -1) != season || number <= 0 ||
+                    item.optInt("show_id", id) != id) return@mapNotNull null
+                PlaybackTitle(text(item, "name") ?: "Episode $number",
+                    "${show.title}  ·  S$season E$number", show.imdbId, season, number)
+            }.distinctBy(PlaybackTitle::providerId)
+        }.orEmpty()
     }
 
     fun search(query: String, isTv: Boolean): List<TmdbTitle> {
@@ -214,6 +275,7 @@ internal class TmdbClient(
         const val API_BASE = "https://api.themoviedb.org/3"
         const val IMAGE_BASE = "https://image.tmdb.org/t/p/"
         val BACKEND_IMAGES = Images("w342", "w780")
+        const val MAX_LIST_BYTES = 256 * 1024
         const val CACHE_LIMIT = 64
         val CACHE_DURATION: Long = TimeUnit.MINUTES.toNanos(15)
         val IMDB_ID = Regex("tt[0-9]{6,12}")
@@ -245,6 +307,14 @@ internal class TmdbClient(
             }
         }
 
+        val genres = mapOf(
+            28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy", 80 to "Crime",
+            99 to "Documentary", 18 to "Drama", 10751 to "Family", 14 to "Fantasy", 36 to "History",
+            27 to "Horror", 10402 to "Music", 9648 to "Mystery", 10749 to "Romance", 878 to "Science Fiction",
+            53 to "Thriller", 10759 to "Action & Adventure", 10762 to "Kids", 10764 to "Reality",
+            10765 to "Sci-Fi & Fantasy", 37 to "Western"
+        )
+
         fun parseTitle(item: JSONObject, images: Images, isTv: Boolean): TmdbTitle? {
             val id = item.optInt("id").takeIf { it > 0 } ?: return null
             val title = if (isTv) text(item, "name") ?: text(item, "original_name")
@@ -260,7 +330,9 @@ internal class TmdbClient(
                 imageUrl(images.posterSize, text(item, "poster_path")),
                 imageUrl(images.backdropSize, text(item, "backdrop_path")),
                 item.optJSONArray("genres")?.let { objects(it).mapNotNull { genre -> text(genre, "name") }.distinct() }
-                    .orEmpty()
+                    ?: item.optJSONArray("genre_ids")?.let { ids ->
+                        (0 until ids.length()).mapNotNull { genres[ids.optInt(it)] }.distinct()
+                    }.orEmpty()
             )
         }
 

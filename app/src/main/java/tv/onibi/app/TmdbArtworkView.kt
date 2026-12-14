@@ -24,12 +24,13 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 
 internal class TmdbArtworkView @JvmOverloads constructor(context: Context, imageUrl: String? = null) : ImageView(context) {
-    private val address = imageUrl?.let(::tmdbAddress)
+    private val address = imageUrl?.let(::artworkAddress)
     private var tree: ViewTreeObserver? = null
     private var scrollAncestors = emptyList<View>()
     private var request: FutureTask<Unit>? = null
     private var generation = 0
     private var failed = false
+    private var retried = false
     private var showingArtwork = false
     private val visibleBounds = Rect()
     private val viewportBounds = Rect()
@@ -101,8 +102,9 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
 
         val ticket = ++generation
         val target = WeakReference(this)
+        val app = context.applicationContext
         val task = FutureTask {
-            val result = bitmaps.get(key) ?: loadBitmap(uri)?.also { bitmaps.put(key, it) }
+            val result = bitmaps.get(key) ?: loadBitmap(uri, app)?.also { bitmaps.put(key, it) }
             if (!Thread.currentThread().isInterrupted) {
                 main.post { target.get()?.finishRequest(ticket, result) }
             }
@@ -119,8 +121,14 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
     private fun finishRequest(ticket: Int, bitmap: Bitmap?) {
         if (ticket != generation || !isAttachedToWindow) return
         request = null
-        if (bitmap == null) failed = true
-        else if (visibleOnScreen()) showBitmap(bitmap)
+        when {
+            bitmap != null -> if (visibleOnScreen()) showBitmap(bitmap)
+            retried -> failed = true
+            else -> {
+                retried = true
+                postDelayed(retry, 1_500)
+            }
+        }
     }
 
     private fun showBitmap(bitmap: Bitmap) {
@@ -142,26 +150,38 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
         executor.remove(pending)
     }
 
+    fun retryFailed() {
+        if (!failed && !retried) return
+        failed = false
+        retried = false
+        updateArtwork()
+    }
+
     private fun resetArtwork() {
         removeCallbacks(retry)
         cancelRequest()
         clearArtwork()
         failed = false
+        retried = false
     }
 
-    private companion object {
+    companion object {
+        fun trimCache() {
+            bitmaps.trimToSize(2 * 1024 * 1024)
+        }
+
         const val MAX_DOWNLOAD = 3 * 1024 * 1024
         const val MAX_SIDE = 1280
         const val MAX_PIXELS = 960_000
-        val main = Handler(Looper.getMainLooper())
-        val executor = ThreadPoolExecutor(
+        private val main = Handler(Looper.getMainLooper())
+        private val executor = ThreadPoolExecutor(
             2, 2, 20L, TimeUnit.SECONDS, ArrayBlockingQueue(20)
         ).apply { allowCoreThreadTimeOut(true) }
-        val bitmaps = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        private val bitmaps = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
         }
 
-        fun tmdbAddress(value: String): URI? {
+        private fun artworkAddress(value: String): URI? {
             val uri = try {
                 URI(value)
             } catch (_: java.net.URISyntaxException) {
@@ -169,15 +189,24 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
             }
             val path = uri.rawPath.orEmpty()
             return uri.takeIf {
-                it.scheme == "https" && "image.tmdb.org".equals(it.host, ignoreCase = true) &&
+                val allowed = when (it.host?.lowercase()) {
+                    "image.tmdb.org" -> path.startsWith("/t/p/")
+                    "s4.anilist.co" -> path.startsWith("/file/anilistcdn/media/anime/")
+                    else -> false
+                }
+                allowed && it.scheme == "https" &&
                     it.port in listOf(-1, 443) && it.rawUserInfo == null && it.rawQuery == null &&
-                    it.rawFragment == null && path.startsWith("/t/p/") && path.length > 5 &&
+                    it.rawFragment == null && path.length in 6..512 &&
                     '%' !in path && path == it.normalize().rawPath
             }
         }
 
-        fun loadBitmap(uri: URI): Bitmap? = try {
-            fetch(uri)?.let(::decode)
+        private fun loadBitmap(uri: URI, app: Context): Bitmap? = try {
+            val disk = PublicMediaCache(app.cacheDir)
+            val key = uri.toString()
+            disk.read(key, MAX_DOWNLOAD, 7)?.let(::decode) ?: fetch(uri)?.let { bytes ->
+                decode(bytes)?.also { disk.write(key, bytes, MAX_DOWNLOAD) }
+            }
         } catch (_: IOException) {
             null
         } catch (_: IllegalArgumentException) {
@@ -186,7 +215,7 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
             null
         }
 
-        fun fetch(uri: URI): ByteArray? {
+        private fun fetch(uri: URI): ByteArray? {
             val connection = uri.toURL().openConnection() as HttpsURLConnection
             try {
                 connection.instanceFollowRedirects = false
@@ -211,7 +240,7 @@ internal class TmdbArtworkView @JvmOverloads constructor(context: Context, image
             }
         }
 
-        fun decode(bytes: ByteArray): Bitmap? {
+        private fun decode(bytes: ByteArray): Bitmap? {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
             val width = options.outWidth

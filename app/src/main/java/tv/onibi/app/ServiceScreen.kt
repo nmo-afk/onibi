@@ -111,9 +111,11 @@ internal abstract class ServiceScreen : Activity() {
         }
     }
 
-    protected fun cancelRequest() {
+    protected fun cancelRequest(): Boolean {
+        val wasBusy = busy
         requestGeneration++
         busy = false
+        return wasBusy
     }
 
     protected fun <T> load(label: String, work: () -> T, success: (T) -> Unit) {

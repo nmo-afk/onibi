@@ -1,11 +1,12 @@
 # Onibi — Roadmap
 
-The current application version is 0.2.0 (version code 2), as recorded in [the Android build configuration](../app/build.gradle.kts). The current README describes a connected preview rather than a fully verified production release.
+The current application version is 0.3.0 (version code 3), as recorded in [the Android build configuration](../app/build.gradle.kts). The [Fire TV test guide](FIRE_TV_TEST.md) covers first installation and playback checks.
 
 ## Device and integration verification
 
 - [ ] Verify live account sign-in on Fire TV.
-- [ ] Verify metadata enrichment and title search using configured TMDb and Trakt accounts.
+- [ ] Check signed-out public discovery, artwork, title search and cached fallback on Fire TV.
+- [ ] Check personal rows after connecting Trakt and AniList.
 - [ ] Verify playback and resume with an authorised, compatible media source.
 - [ ] Check remote navigation, focus restoration and preview playback on the device.
 - [ ] Verify live TV channel navigation, favourites and compatible streams.

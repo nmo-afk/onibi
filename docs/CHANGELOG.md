@@ -1,6 +1,12 @@
 # Onibi — Changelog
 
-This summary records the current documented application baseline and repository documentation changes. It is not a claim that every feature has been tested on a physical device.
+## 0.3.0 — Fire TV test build
+
+- Added public TV, movie and anime discovery with posters, backdrops, genre browsing and signed-out TV episode lookup.
+- Updated Spotlight to follow the highlighted card. Rows appear as they arrive and retain focus by title and widget.
+- Added a bounded cache for public discovery and artwork, manual refresh and a labelled sample fallback.
+- Added an auto-hiding player panel, elapsed time, controlled repeated seeks, track selection, playback info and limited retries for transient failures.
+- Added a test clip shortcut in Settings and an optional side-by-side debug package. See the [Fire TV test guide](FIRE_TV_TEST.md).
 
 ## Documentation updates — 10 December 2026
 
@@ -8,9 +14,9 @@ This summary records the current documented application baseline and repository 
 - Added the existing application icon, roadmap and changelog links.
 - No application code or build configuration changes.
 
-## 0.2.0 — Current connected preview
+## 0.2.0 — Connected preview
 
-Version name 0.2.0 and version code 2 are recorded in [app/build.gradle.kts](../app/build.gradle.kts). No GitHub release was present when this changelog was prepared.
+The previous connected preview used version code 2.
 
 The documented current scope includes:
 
