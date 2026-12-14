@@ -3,6 +3,7 @@
 ## 0.5.0 — Playback and live TV preview
 
 - Show source results progressively and keep up to four distinct attempts for autoplay. Manual selection, Back and the first video frame end automatic switching. Explicit HLS hints work with extensionless links.
+- Check edition clues and episode codes, mark uncertain choices and allow an explicit season pack preference for TorBox magnet sources.
 - Look for matching filenames in the connected TorBox library from the title picker. These suggestions require manual selection.
 - Remember a working source by fingerprint after ten continuous seconds and save device progress on player exit. Trakt progress supplied by the caller takes precedence. Season lists can suggest a local resume point or the next numbered episode.
 - Rank existing discovery candidates by genre overlap with recent local plays. Settings can clear viewing data. No viewing data is sent to a new recommendation service.

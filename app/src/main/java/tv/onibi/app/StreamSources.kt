@@ -14,7 +14,8 @@ internal data class PlaybackTitle(
     val imdbId: String,
     val season: Int? = null,
     val episode: Int? = null,
-    val progressPercent: Double? = null
+    val progressPercent: Double? = null,
+    val releaseYear: Int? = null
 ) {
     val series: Boolean get() = season != null && episode != null
     val providerType: String get() = if (series) "series" else "movie"
@@ -36,7 +37,9 @@ internal data class StreamChoice(
     val magnet: String?,
     val providerId: String = provider,
     val hls: Boolean = false,
-    val libraryFile: Pair<Long, Long>? = null
+    val libraryFile: Pair<Long, Long>? = null,
+    val fileName: String = "",
+    val match: Match = Match.PROVIDER
 )
 
 internal class SourceProviders(context: Context) {
@@ -158,7 +161,9 @@ internal class StreamSources(
                 }).cleanLabel().ifBlank { "Stream ${index + 1}" }
                 val qualityLabel = quality.find("${item.optString("name")} $label")?.value?.lowercase()
                 val resolution = if (qualityLabel == "4k") 2160 else qualityLabel?.removeSuffix("p")?.toIntOrNull()
-                StreamChoice(provider, label, resolution, direct, magnet,
+                val fileName = item.optJSONObject("behaviorHints")?.optString("filename").orEmpty()
+                    .ifBlank { item.optString("filename") }.substringAfterLast('/').substringBefore('?').cleanLabel()
+                StreamChoice(provider, label, resolution, direct, magnet, fileName = fileName,
                     hls = direct != null && isHls(direct, item.optString("mimeType").ifBlank { item.optString("format") }))
             }
         }

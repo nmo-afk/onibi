@@ -421,6 +421,19 @@ class PreviewActivity : Activity() {
                 active.trackSelectionParameters = parameters.build()
             }
         }
+        val episode = trackedTitle
+        val pack = intent.getStringExtra("pack_hash")
+        if (episode != null && episode.series && rendered && pack != null) {
+            val memory = SourceMemory(this)
+            val saved = memory.pack(episode) == pack
+            val prompt = if (saved) "Forget this season pack" else "Prefer this pack for season ${episode.season}"
+            options += prompt to {
+                memory.savePack(episode, if (saved) null else pack)
+                android.widget.Toast.makeText(this, if (saved) "Pack forgotten" else "Pack preferred for this season",
+                    android.widget.Toast.LENGTH_SHORT).show()
+                Unit
+            }
+        }
         for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
             val audio = type == C.TRACK_TYPE_AUDIO
             val label = if (audio) "Audio" else "Subtitles"

@@ -90,7 +90,7 @@ internal class TorBoxClient(context: Context) {
             ?: throw ServiceError("TorBox didn’t return a playable HTTPS link.")
     }
 
-    fun resolve(magnet: String, season: Int?, episode: Int?): String? {
+    fun resolve(magnet: String, title: PlaybackTitle, requireMatch: Boolean, saved: Boolean): String? {
         if (!magnet.matches(Regex("magnet:\\?xt=urn:btih:[A-Za-z0-9]{32,40}(&[^\\r\\n]*)?"))) return null
         val boundary = "onibi" + UUID.randomUUID().toString().replace("-", "")
         val form = "--$boundary\r\nContent-Disposition: form-data; name=\"magnet\"\r\n\r\n$magnet\r\n" +
@@ -112,8 +112,10 @@ internal class TorBoxClient(context: Context) {
                 else -> null
             } ?: return@repeat
             if (!fileIsAvailable(response)) return@repeat
-            val files = item(response)?.files.orEmpty()
-            val selected = chooseFile(files, season, episode) ?: return@repeat
+            val pack = item(response)?.takeIf { it.id == id } ?: return@repeat
+            val selected = chooseFile(pack.files, title.season, title.episode) ?: return@repeat
+            val match = Edition.evaluate(title, "${pack.name} ${selected.name}", requireMatch, saved)
+            if (match.blocked || (requireMatch && !match.auto)) return null
             return fileUrl(id, selected.id)
         }
         return null

@@ -95,8 +95,8 @@ internal class TraktClient(context: Context) {
             val progress = entry.optDouble("progress").takeIf { it.isFinite() && it > 0.0 && it < 100.0 }
             val title = if (playableEpisode) {
                 PlaybackTitle(series?.optString("title").orEmpty().ifBlank { "Episode $episode" },
-                    "$showTitle  ·  S$season E$episode", imdb, season, episode, progress)
-            } else PlaybackTitle(showTitle, year, imdb, progressPercent = progress)
+                    "$showTitle  ·  S$season E$episode", imdb, season, episode, progress, year.toIntOrNull())
+            } else PlaybackTitle(showTitle, year, imdb, progressPercent = progress, releaseYear = year.toIntOrNull())
             val tmdb = ids?.optInt("tmdb", 0)?.takeIf { it > 0 }
             TraktEntry(title, show && !playableEpisode, summary, tmdb)
         }.distinctBy { it.title.providerId }
@@ -115,7 +115,7 @@ internal class TraktClient(context: Context) {
             val episode = info.optInt("number", -1)
             if (episode <= 0) return@mapNotNull null
             PlaybackTitle(info.optString("title").ifBlank { "Episode $episode" },
-                "${show.title}  ·  S$season E$episode", show.imdbId, season, episode)
+                "${show.title}  ·  S$season E$episode", show.imdbId, season, episode, releaseYear = show.releaseYear)
         }
     }
 

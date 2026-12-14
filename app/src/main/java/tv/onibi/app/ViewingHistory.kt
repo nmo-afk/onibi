@@ -8,12 +8,14 @@ import org.json.JSONObject
 internal data class Watched(val id: Int, val name: String, val tags: Set<String>)
 
 internal fun Intent.withDiscovery(item: MediaItem) = apply {
+    item.subtitle.take(4).toIntOrNull()?.takeIf { it in 1900..2100 }?.let { putExtra("release_year", it) }
     putExtra("seed_id", item.tmdbId ?: 0)
     putExtra("seed_name", if (item.kind == ItemKind.EPISODE) item.subtitle.substringBefore("  ·") else item.title)
     putExtra("seed_tags", item.tags.take(12).toTypedArray())
 }
 
 internal fun Intent.carryDiscovery(from: Intent) = apply {
+    if (from.hasExtra("release_year")) putExtra("release_year", from.getIntExtra("release_year", 0))
     putExtra("seed_id", from.getIntExtra("seed_id", 0))
     putExtra("seed_name", from.getStringExtra("seed_name"))
     putExtra("seed_tags", from.getStringArrayExtra("seed_tags"))

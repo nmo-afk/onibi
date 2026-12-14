@@ -12,7 +12,7 @@ internal class SourceAttempt(private val fallback: Boolean) {
     val canAdvance get() = tried.size < if (fallback) 4 else 1
 
     fun available(choice: StreamChoice, connected: Boolean) =
-        (choice.url != null || connected) && choice.identity !in tried
+        choice.match.auto && (choice.url != null || connected) && choice.identity !in tried
 
     fun next(choices: List<StreamChoice>, connected: Boolean): StreamChoice? {
         if (!canAdvance) return null
@@ -27,6 +27,14 @@ internal class SourceMemory(context: Context) {
         .digest(value.toByteArray()).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
 
     fun fingerprint(choice: StreamChoice) = digest(choice.providerId + "|" + choice.identity)
+
+    private fun packKey(title: PlaybackTitle) = digest("season|${title.imdbId}|${title.season}")
+    fun pack(title: PlaybackTitle) = prefs.getString(packKey(title), null)
+    fun savePack(title: PlaybackTitle, value: String?) {
+        if (title.series) prefs.edit().putString(packKey(title), value).apply()
+    }
+    fun packHash(choice: StreamChoice) = if (choice.url == null && choice.magnet != null)
+        digest(choice.identity) else null
 
     fun preferred(title: PlaybackTitle) = prefs.getString(digest(title.providerId), null)
     fun remember(title: PlaybackTitle, fingerprint: String) {
@@ -91,7 +99,9 @@ internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit
             if (TorBoxClient.chooseFile(listOf(file), title.season, title.episode) == null) return@mapNotNull null
             val pixels = if (" 4k " in " $clean ") 2160 else quality.find(clean)?.groupValues?.get(1)?.toInt()
             if (limit > 0 && (pixels ?: 0) > limit) return@mapNotNull null
-            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id)
+            val match = Edition.evaluate(title, "${item.name} ${file.name}", strict = true)
+            if (match.blocked) return@mapNotNull null
+            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = match)
         }
     }.take(30).toList()
 }

@@ -25,6 +25,9 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private var library = emptyList<StreamChoice>()
     private var checkedLibrary = false
     private var hasTorBox = false
+    private var rejected = 0
+    private var strict = false
+    private var savedPack: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,7 +44,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
         }
         title = PlaybackTitle(name, intent.getStringExtra("subtitle").orEmpty(), imdbId,
             season.takeIf { series }, episode.takeIf { series },
-            intent.getDoubleExtra("resume_percent", -1.0).takeIf { it > 0.0 && it < 100.0 })
+            intent.getDoubleExtra("resume_percent", -1.0).takeIf { it > 0.0 && it < 100.0 },
+            intent.getIntExtra("release_year", 0).takeIf { it in 1900..2100 })
         val preferAutoplay = !intent.getBooleanExtra("manual", false) &&
             settings.getBoolean(if (series) "autoplay_episode" else "autoplay_movie", false)
         val local = LocalProgress(this).read(title)
@@ -93,6 +97,9 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private fun search(autoplay: Boolean) {
         reset()
         streams.clear()
+        rejected = 0
+        strict = settings.getBoolean("strict_edition", false)
+        savedPack = memory.pack(title)
         library = emptyList()
         checkedLibrary = false
         page = 0
@@ -121,9 +128,22 @@ internal class TitleSourcesActivity : ServiceScreen() {
         searchTask = workers.submit {
             val result = runCatching {
                 StreamSources(providers).search(title, settings.getInt("max_resolution", 0)) { batch ->
-                    val ranked = if (preferred == null) batch else batch.sortedByDescending { memory.fingerprint(it) == preferred }
+                    val checked = batch.map { choice ->
+                        val saved = savedPack != null && memory.packHash(choice) == savedPack
+                        choice.copy(match = Edition.evaluate(title, "${choice.fileName} ${choice.label}", strict, saved))
+                    }
+                    val ranked = checked.filterNot { it.match.blocked }.sortedByDescending {
+                        when {
+                            it.match == Match.PACK -> 4
+                            !it.match.auto -> 0
+                            preferred != null && memory.fingerprint(it) == preferred -> 3
+                            it.match == Match.CHECKED -> 2
+                            else -> 1
+                        }
+                    }
                     runOnUiThread {
                         if (token != generation || isFinishing) return@runOnUiThread
+                        rejected += batch.size - ranked.size
                         streams.addAll(ranked)
                         if (!inPlayer && resolveTask == null) {
                             showChoices()
@@ -158,11 +178,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
 
     private fun showChoices() {
         screen(title.title, title.subtitle, (currentFocus?.tag as? String)?.takeIf { it.startsWith("stream:") }) {
+            note("Looking for ${Edition.label(title)}" + if (rejected > 0) "  ·  $rejected conflicting results hidden" else "")
             if (hasTorBox && !checkedLibrary) action("Check TorBox library") { checkLibrary() }
             if (checkedLibrary) {
                 note(if (library.isEmpty()) "No file names matched." else "Possible matches · Check the file name before playing.")
                 library.forEachIndexed { i, file ->
-                    action(file.label, "library:$i") {
+                    action("${file.match.label} · ${file.label}", "library:$i") {
                         if (resolveTask == null) {
                             started = android.os.SystemClock.elapsedRealtime()
                             open(file)
@@ -175,7 +196,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
             for (index in start until minOf(start + 30, streams.size)) {
                 val entry = streams[index]
                 val kind = if (entry.url == null) "TorBox" else "Direct"
-                action("${entry.provider}  ·  $kind  ·  ${entry.label}", "stream:$index") {
+                val display = entry.fileName.ifBlank { entry.label }
+                action("${entry.match.label} · $display  ·  ${entry.provider}  ·  $kind", "stream:$index") {
                     if (resolveTask == null) {
                         attempt = null
                         started = android.os.SystemClock.elapsedRealtime()
@@ -194,13 +216,16 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private fun advance() {
         val plan = attempt ?: return
         if (!foreground || inPlayer || resolveTask != null || isFinishing) return
-        val ordered = if (preferFast) streams else streams.sortedBy { providerOrder.indexOf(it.providerId) }
-        val eligible = if (preferFast || !searching) ordered else ordered.filter { it.providerId == providerOrder.firstOrNull() }
+        val available = if (preferFast) streams else streams.sortedBy { providerOrder.indexOf(it.providerId) }
+        if (savedPack != null && searching && available.none { it.match == Match.PACK }) return
+        val ordered = available.sortedByDescending { it.match == Match.PACK }
+        val eligible = if (preferFast || !searching) ordered else ordered.filter { it.match == Match.PACK || it.providerId == providerOrder.firstOrNull() }
         val next = plan.next(eligible, hasTorBox)
         if (next != null) open(next)
         else if (!searching || !plan.canAdvance) {
             attempt = null
-            message("Autoplay found no working source. Choose a source or check TorBox.")
+            message(if (streams.any { it.match == Match.UNKNOWN }) "Check the edition and select a file manually."
+                else "Autoplay found no working source. Choose a source or check TorBox.")
         }
     }
 
@@ -209,13 +234,14 @@ internal class TitleSourcesActivity : ServiceScreen() {
             message("Connect TorBox in Settings to play this source.")
             return
         }
+        val automatic = attempt != null
         message("Opening ${entry.provider}…")
         val token = generation
         resolveTask = workers.submit {
             val url = entry.url ?: entry.libraryFile?.let { (torrent, file) ->
                 runCatching { torBox.fileUrl(torrent, file) }.getOrNull()
             } ?: entry.magnet?.let {
-                runCatching { torBox.resolve(it, title.season, title.episode) }.getOrNull()
+                runCatching { torBox.resolve(it, title, automatic && strict, entry.match == Match.PACK) }.getOrNull()
             }
             runOnUiThread {
                 if (token != generation || isFinishing) return@runOnUiThread
@@ -238,6 +264,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     .carryDiscovery(intent)
                     .putExtra("allow_next", fallback)
                     .putExtra("hls", entry.hls)
+                    .putExtra("pack_hash", memory.packHash(entry))
                     .putExtra("source_hash", memory.fingerprint(entry))
                     .putExtra("started_at", started)
                 startActivityForResult(request, PLAYER)
@@ -265,6 +292,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 if (title.season != null) putExtra("season", title.season)
                 if (title.episode != null) putExtra("episode", title.episode)
                 if (title.progressPercent != null) putExtra("resume_percent", title.progressPercent)
+                title.releaseYear?.let { putExtra("release_year", it) }
                 putExtra("manual", manual)
             }
     }

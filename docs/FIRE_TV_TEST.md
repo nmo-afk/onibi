@@ -90,3 +90,12 @@ Use **Onibi-Test-0.5.0.apk** to keep an existing installation separate. The test
 | Open another group before the guide finishes. | Late responses from the prior page leave the new group unchanged. Disconnecting clears the stored guide. |
 
 The guide uses the provider’s short listings. Check separate channels for delayed broadcasts, regional names and coverage gaps. Sports matching uses programme titles and can miss or misidentify events.
+
+## Same-name shows and packs
+
+1. Open the US series of *Ghosts*, then Choose a source. Check that US or 2021 appears in the target. A listing marked UK or 2019 should be hidden. A bare episode number should say **Check edition**.
+2. Repeat with the animated *Avatar: The Last Airbender*. The 2024 live-action version should be hidden. A streaming service name alone is insufficient evidence.
+3. While a confirmed TorBox magnet episode is playing, press **Menu** and choose **Prefer this pack for season**. Check the next episode. A provider returning the same info hash should be preferred when the file also passes the episode checks. Use **Forget this season pack** in the same menu to remove it.
+4. Try a different show with **Require edition evidence for all autoplay** on. Unidentified releases must wait for a manual selection. The episode title may be absent. A stated IMDb ID, release year or episode that conflicts with the target must never become a preferred automatic match.
+
+Onibi checks supplied metadata and file names. It cannot identify the video inside an incorrectly labelled direct link. A saved pack preference cannot make a provider return that pack, and Onibi does not pre-download the next episode.

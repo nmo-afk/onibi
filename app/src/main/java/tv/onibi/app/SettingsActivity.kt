@@ -31,6 +31,7 @@ internal class SettingsActivity : ServiceScreen() {
             toggle("Play movies automatically", "autoplay_movie")
             toggle("Play episodes automatically", "autoplay_episode")
             toggle("Try another source if playback cannot start", "autoplay_fallback", true)
+            toggle("Require edition evidence for all autoplay", "strict_edition")
             toggle("Autoplay from the fastest provider", "fast_provider")
             action("Clear device playback history and recommendations") {
                 getSharedPreferences("device_progress", MODE_PRIVATE).edit().clear().apply()

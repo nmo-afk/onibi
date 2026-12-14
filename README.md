@@ -32,6 +32,12 @@ Onibi integrates with external media services for discovery, metadata, watchlist
 
 **Settings → Browsing diagnostics** shows recent remote navigation times, image failures and cache usage. Auto selects a lighter mode on devices with limited memory. You can also choose Light or Full manually. This only changes browsing.
 
+## Choosing the right version
+
+Onibi checks available IMDb IDs, release years, version labels and episode numbers. *Ghosts* (US and UK) and *Avatar: The Last Airbender* (animated and live action) have extra rules. Their uncertain matches remain manual. **Provider match** means Onibi is relying on the provider’s response to the title query. Enable **Require edition evidence for all autoplay** in Settings to restrict autoplay across the whole catalogue.
+
+For a confirmed TorBox magnet source, open **Menu** during playback and prefer that pack for the season. Onibi saves a fingerprint tied to the IMDb title and season. This helps when the same pack appears again. It does not preload episodes. Metadata checks cannot guarantee the content of a mislabelled link.
+
 ## Sports on live TV
 
 **My Sports** looks for Liverpool, San Francisco 49ers, Colombia, Boston Red Sox, LA Lakers, Real Madrid, Atlético Nacional, Borussia Dortmund, Formula 1 and major combat cards. Numbered UFC cards and labelled headline fights are included. The team list is built into this preview.
