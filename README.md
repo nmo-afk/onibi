@@ -25,12 +25,20 @@ Onibi integrates with external media services for discovery, metadata, watchlist
 | Movies and television | Public TMDb discovery, Trakt watchlists, recommendations and viewing progress |
 | Anime | AniList discovery and account-connected lists |
 | Metadata | TMDb artwork, poster fallback, title logos, summaries, ratings, genres and search |
-| Live TV | Compatible provider channel groups, favourites, cached Now & next, My Sports and in-player channel switching |
+| Live TV | Compatible provider channel groups, favourites, cached Now & next, My Sports, competition filters and in-player channel switching |
 | Playback | Media3, progressive source selection, startup fallback, local resume, audio and subtitle controls, and playback stats |
 | TV navigation | Anchored poster rows, immediate title updates, focus restoration and browsing diagnostics |
 | Account configuration | Device-based connections with Android Keystore encryption |
 
 **Settings → Browsing diagnostics** shows recent remote navigation times, image failures and cache usage. Auto selects a lighter mode on devices with limited memory. You can also choose Light or Full manually. This only changes browsing.
+
+## Sports on live TV
+
+**My Sports** looks for Liverpool, San Francisco 49ers, Colombia, Boston Red Sox, LA Lakers, Real Madrid, Atlético Nacional, Borussia Dortmund, Formula 1 and major combat cards. Numbered UFC cards and labelled headline fights are included. The team list is built into this preview.
+
+**Sports** has NFL, NBA, MLB, UFC, Boxing, other combat sports, Formula 1, European competitions and international football. **Top 5** combines the Premier League, La Liga, Bundesliga, Serie A and Ligue 1. You can also open a single league.
+
+Choose a channel group or Favourites. Each page checks eight channels, using up to twelve short guide entries per channel for the next 24 hours. Next channels checks the next eight. Results depend on listing coverage. Alternate spellings, accents and abbreviations are recognised where possible. Competition filters work best with explicit league labels. Select a listing to see its feeds.
 
 ## Current Development Status
 

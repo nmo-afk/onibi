@@ -74,7 +74,9 @@ internal class XtreamAccount private constructor(
 
 internal data class XtreamGroup(val id: String?, val name: String)
 internal data class XtreamChannel(val id: String, val name: String, val number: String?)
-internal data class XtreamProgramme(val title: String, val start: Long, val end: Long)
+internal data class XtreamProgramme(val title: String, val start: Long, val end: Long) {
+    val categories by lazy { Sports.categories(title) }
+}
 internal class XtreamError(message: String) : Exception(message)
 
 internal class XtreamClient {

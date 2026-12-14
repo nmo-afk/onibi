@@ -83,7 +83,9 @@ Use **Onibi-Test-0.5.0.apk** to keep an existing installation separate. The test
 | Open a series pack in Check TorBox library. | Confirm the correct episode manually. Samples and files above the selected resolution are filtered when their names identify them. |
 | Finish an episode and reopen the season. | At 95% the episode displays a tick. The next numbered episode is suggested when present in that season. |
 | Watch a title with genre data and return to discovery. | The personalised label appears when three or more other candidates match. Clear device history from Settings and refresh to restore generic lists. |
-| Open a live group and choose Now & next. | Up to eight listings load independently. Open My Sports to check this page for Liverpool, 49ers and F1 listings. Repeat with Favourites. |
+| Open a live group and choose Now & next. | Up to eight listings load independently. Open My Sports to check this page for favourite teams, F1 and major fights. Repeat with Favourites. |
+| Select Sports from Live TV. Check Top 5, an individual league, international games and European competitions. | Back returns to the group picker, then the sport or league list. A Champions League game can appear in My Sports without appearing as a domestic game. |
+| Compare UFC and My Sports. | A numbered card can appear in both. An ordinary Fight Night belongs under UFC. Highlights and weigh-ins are excluded when labelled. |
 | Watch live and press Down, then move the selection without pressing Select. | Video continues. Select switches within the current 40-channel page. Menu opens tracks. Back closes the list. |
 | Open another group before the guide finishes. | Late responses from the prior page leave the new group unchanged. Disconnecting clears the stored guide. |
 

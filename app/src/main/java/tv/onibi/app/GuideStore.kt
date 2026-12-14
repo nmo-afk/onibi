@@ -7,15 +7,14 @@ import android.database.sqlite.SQLiteOpenHelper
 internal data class Airing(val programme: XtreamProgramme, val channels: List<XtreamChannel>)
 
 internal object GuideWindow {
-    private val favourite = Regex("""(?i)\b(liverpool|lfc|49ers|niners|formula\s*(one|1)|f1)\b""")
-    private val excluded = Regex("""(?i)\b(highlights?|replay|repeat|classic|recap|review|women|u\d\d|youth|academy|documentary)\b""")
-
-    fun sports(rows: Map<XtreamChannel, List<XtreamProgramme>>, now: Long): List<Airing> =
+    fun sports(
+        rows: Map<XtreamChannel, List<XtreamProgramme>>, now: Long, category: Sport = Sport.MINE
+    ): List<Airing> =
         rows.flatMap { (channel, shows) ->
             shows.filter { it.end > now && it.start <= now + 24 * 3600 &&
-                favourite.containsMatchIn(it.title) && !excluded.containsMatchIn(it.title) }
+                category in it.categories }
                 .map { it to channel }
-        }.groupBy { (show, _) -> show.title.trim().lowercase() to show.start }
+        }.groupBy { (show, _) -> Sports.normalize(show.title) to show.start }
             .values.map { group -> Airing(group.first().first, group.map { it.second }.distinctBy { it.id }) }
             .sortedBy { it.programme.start }
 }
