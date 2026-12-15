@@ -21,6 +21,18 @@ data class MediaItem(
     val backdropUrl: String? = null,
     val rating: Double? = null,
     val logoUrl: String? = null,
+    val year: Int? = null,
+    val progressTime: Long? = null,
+    val released: Boolean? = null,
+    val network: String? = null,
+    val total: Int? = null,
+    val next: Int? = null,
+    val unaired: Int? = null,
+    val mapping: String? = null,
+    val anime: Int? = null,
+    val lookupSeason: Int? = null,
+    val lookupEpisode: Int? = null,
+    val reason: String? = null,
 )
 
 data class MediaRow(val title: String, val style: RowStyle, val items: List<MediaItem>)

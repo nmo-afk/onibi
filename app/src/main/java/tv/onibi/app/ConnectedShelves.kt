@@ -22,7 +22,7 @@ internal data class ConnectedShelves(
                     ItemKind.CATEGORY, listOf(it))
             })
         }
-        val items = rows[name] ?: return null
+        val items = rows[name]?.takeIf { it.isNotEmpty() } ?: return null
         return row.copy(title = labels[name] ?: name, items = items)
     }
 }
@@ -34,6 +34,10 @@ internal fun discoveryItem(details: TmdbTitle, isTv: Boolean): MediaItem {
 }
 
 internal class ConnectedShelfLoader(context: Context) {
+    private val app = context.applicationContext
+    private val nextCache = java.util.concurrent.ConcurrentHashMap<String,Pair<Long,PlaybackTitle?>>()
+    private val refreshLock = Any()
+    private var lastHistory = mutableMapOf<String,Long>()
     private val trakt = TraktClient(context)
     private val aniList = AniListClient(context)
     private val tmdb = TmdbClient(context)
@@ -43,7 +47,9 @@ internal class ConnectedShelfLoader(context: Context) {
         "tv", "movies" -> {
             val account = trakt.connectionKey()
             val metadata = tmdb.connectionKey()
-            if (account == null && metadata == null) null else "${account.orEmpty()}/${metadata.orEmpty()}"
+            val provider = app.xtream()?.scope
+            if (account == null && metadata == null && provider==null) null
+            else "${account.orEmpty()}${provider?.let { "|$it" }.orEmpty()}/${metadata.orEmpty()}"
         }
         "anime-otaku" -> "anime/${aniList.connectionKey().orEmpty()}"
         else -> null
@@ -88,31 +94,125 @@ internal class ConnectedShelfLoader(context: Context) {
                 })
             }
         }
+        val owner = trakt.connectionKey()
+        val store = LocalProgress(app,owner)
+        val progressSlot = if (tv) "In Progress Episodes" else "In Progress"
+        add(Feed(progressSlot,cached={ store.continuing(tv).map(::progressCard) }) {
+            if (owner != null) {
+                val records = if (tv) trakt.shows("progress") else trakt.movies("progress")
+                records.forEach { store.importRemote(it.title) }
+                if (!tv) runCatching { recentHistory(store,owner,false) }
+                val missingDates = records.map { it.title }.filter { it.updatedAt==null && !store.finished(it) && it.season!=0 }
+                (store.continuing(tv) + missingDates).distinctBy { it.imdbId }.map(::progressCard)
+            } else store.continuing(tv).map(::progressCard)
+        })
+        if (tv) {
+            add(Feed("Next Episodes",cached={ store.upcoming().map(::progressCard) }) {
+                val remote = mutableListOf<PlaybackTitle>()
+                if (owner!=null) {
+                    val latest = recentHistory(store,owner,true)
+                    for (show in latest.distinctBy { it.imdbId }.take(3)) {
+                        if (Thread.currentThread().isInterrupted || trakt.connectionKey()!=owner) break
+                        val key = "$owner/${show.providerId}/${show.updatedAt}"
+                        val saved = nextCache[key]
+                        val next = if (saved!=null && epochNow()-saved.first in 0L..599L) saved.second else {
+                            val new = try { trakt.nextAired(show,owner) } catch (_: Exception) { break }
+                            if (nextCache.size>=40) nextCache.clear()
+                            nextCache[key] = epochNow() to new
+                            new
+                        }
+                        if (next!=null && !store.finished(next)) remote.add(next)
+                    }
+                }
+                val paused = store.continuing(true).map { it.imdbId }.toSet()
+                (store.upcoming()+remote).filter { it.imdbId !in paused }.distinctBy { it.imdbId }.map(::progressCard)
+            })
+        }
+        val subscription = app.xtream()
+        if (subscription!=null) {
+            add(Feed(if (tv) "Networks" else "Providers",if (tv) "Networks & provider groups" else "Provider groups") {
+                ProviderCatalog(app,subscription).categories(tv).take(36).map { name ->
+                    MediaItem("provider/${opaque(name)}",name,"Xtream","Browse saved provider titles",ItemKind.CATEGORY)
+                }
+            })
+        }
         if (account) {
+            for ((id,label) in HomeLayout(app).custom(section)) {
+                add(Feed(id,label) { (if (tv) trakt.shows(id) else trakt.movies(id)).map(::media) })
+            }
             fun list(name: String) = (if (tv) trakt.shows(name) else trakt.movies(name)).map(::media)
             add(Feed(SPOTLIGHT, if (tv) "Trakt Trending Recent" else "Trakt Top 10 Box Office", 3) {
                 list(if (tv) "trending" else "box_office")
             })
             add(Feed(recommended) { list("recommended") })
-            add(Feed(if (tv) "In Progress Episodes" else "In Progress") { list("progress") })
+
             add(Feed(if (tv) "TV Shows Watchlist" else "Movies Watchlist") { list("watchlist") })
             if (!tv && !public) add(Feed("Trending Recent") { list("trending") })
         }
     }
 
+    private fun recentHistory(store: LocalProgress,owner: String,tv: Boolean): List<PlaybackTitle> {
+        val id = "$owner/$tv"
+        val previous = synchronized(refreshLock) { lastHistory[id] }
+        if (previous == null || epochNow()-previous>=300) {
+            val entries = if (tv) trakt.shows("history") else trakt.movies("history")
+            entries.forEach { store.importRemote(it.title,true) }
+            synchronized(refreshLock) { lastHistory[id] = epochNow() }
+        }
+        return store.latest(tv).filter { it.progressPercent==null }
+    }
+
+    private fun progressCard(t: PlaybackTitle) = media(TraktEntry(t,false,Edition.label(t),t.tmdbId))
+    fun local(section: String,source: ConnectedShelves): ConnectedShelves {
+        if (section=="anime-otaku") return source
+        val tv = section=="tv"
+        val store = LocalProgress(app)
+        val rows = source.rows.toMutableMap()
+        val slot = if (tv) "In Progress Episodes" else "In Progress"
+        val history = store.latest(tv)
+        val existing = rows[slot].orEmpty().filter { item -> history.none { it.providerId==item.id } }
+        val paused = (history.filter { it.progressPercent!=null }.map(::progressCard)+existing).distinctBy { it.imdbId }.take(30)
+        rows[slot] = paused
+        if (tv) {
+            rows["In Progress"] = paused.map(::showCard)
+            rows["Next Episodes"] = (store.upcoming().map(::progressCard)+rows["Next Episodes"].orEmpty())
+                .filter { candidate -> paused.none { it.imdbId==candidate.imdbId } && history.none { it.providerId==candidate.id } }
+                .distinctBy { it.imdbId }
+        }
+        return source.copy(rows=rows)
+    }
+
+    private fun showCard(ep: MediaItem) = MediaItem("show/${ep.imdbId}",ep.subtitle.substringBefore("  ·"),
+        ep.year?.toString().orEmpty(),ep.description,ItemKind.SHOW,imdbId=ep.imdbId,tmdbId=ep.tmdbId,year=ep.year,fromAccount=true)
+
     /** Publish completed rows without waiting for the slowest account or a second metadata batch. */
     fun fetch(section: String, cached: ConnectedShelves?, publish: (ConnectedShelves) -> Unit): ConnectedShelves {
-        val calls = feeds(section)
+        val hidden = HomeLayout(app).hidden(section)
+        val calls = feeds(section).filter { it.slot !in hidden ||
+            (section=="tv" && it.slot=="In Progress Episodes" && "In Progress" !in hidden) }
         val pool = Executors.newFixedThreadPool(3)
         val queue = ExecutorCompletionService<Pair<Feed, List<MediaItem>>>(pool)
         val byRow = cached?.rows.orEmpty().toMutableMap()
+        if (section=="tv") byRow["Networks"] = byRow["Networks"].orEmpty().filter { it.id.startsWith("provider/") }
         val labels = cached?.labels.orEmpty().toMutableMap()
         var featured = cached?.spotlight
         var source = cached?.source.orEmpty()
         var rank = 0
         var failed = false
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(24)
-        fun snapshot() = ConnectedShelves(featured, byRow.toMap(), labels.toMap(), source, failed)
+        fun snapshot(): ConnectedShelves {
+            val active = byRow.toMutableMap()
+            if (section=="tv") {
+                val paused = active["In Progress Episodes"].orEmpty()
+                active["In Progress"] = paused.map(::showCard)
+                active["Next Episodes"] = active["Next Episodes"].orEmpty().filter { ep -> paused.none { it.imdbId==ep.imdbId } }
+                val networks = byRow.values.asSequence().flatten().mapNotNull { it.network }.distinct().sorted().take(24).map {
+                    MediaItem("network/$it",it,"Network","Shows on these shelves",ItemKind.CATEGORY)
+                }.toList()
+                active["Networks"] = networks + byRow["Networks"].orEmpty()
+            }
+            return ConnectedShelves(featured,active,labels.toMap(),source,failed)
+        }
         try {
             if (cached == null) {
                 for (feed in calls) {
@@ -143,7 +243,7 @@ internal class ConnectedShelfLoader(context: Context) {
                     byRow[feed.slot] = items
                     labels[feed.slot] = feed.label
                 }
-                if (items.isNotEmpty() && (featured == null || feed.spotlightPriority > rank)) {
+                if (items.isNotEmpty() && items.first().kind!=ItemKind.CATEGORY && (featured == null || feed.spotlightPriority > rank)) {
                     featured = items.firstOrNull { it.backdropUrl != null } ?: items.first()
                     source = feed.label
                     rank = feed.spotlightPriority
@@ -153,7 +253,11 @@ internal class ConnectedShelfLoader(context: Context) {
         } finally {
             pool.shutdownNow()
         }
-        return snapshot().copy(incomplete = failed || featured == null)
+        if (featured==null) {
+            featured = byRow.values.firstOrNull { it.isNotEmpty() }?.first()
+            if (featured!=null) source = "Provider library"
+        }
+        return local(section,snapshot().copy(incomplete = failed || featured == null))
     }
 
     fun enrich(item: MediaItem, includeImages: Boolean = false): MediaItem = detailKey(item)?.let { key ->
@@ -176,13 +280,16 @@ internal class ConnectedShelfLoader(context: Context) {
         return MediaItem(
             title.providerId, title.title, title.subtitle, entry.summary, kind,
             imdbId = title.imdbId, season = title.season, episode = title.episode,
-            fromAccount = true, progressPercent = title.progressPercent, tmdbId = entry.tmdbId
+            fromAccount = true, progressPercent = title.progressPercent, tmdbId = entry.tmdbId,
+            year=title.releaseYear,progressTime=title.updatedAt,released=title.released,network=entry.network,
+            anime=title.anime,mapping=title.mapping,lookupSeason=title.lookupSeason,lookupEpisode=title.lookupEpisode
         )
     }
 
     private fun media(entry: AnimeTitle) = MediaItem(
         "anilist:${entry.id}", entry.title, entry.subtitle, entry.description, ItemKind.SHOW,
-        tags = entry.genres, fromAccount = true, posterUrl = entry.posterUrl, backdropUrl = entry.backdropUrl
+        tags = entry.genres, fromAccount = true, posterUrl = entry.posterUrl, backdropUrl = entry.backdropUrl,
+        total=entry.total,next=entry.next,unaired=entry.unaired
     )
 
     private companion object {
@@ -199,6 +306,7 @@ internal fun MediaItem.withTmdbDetails(details: TmdbTitle): MediaItem {
         subtitle = subtitle,
         imdbId = imdbId ?: details.imdbId,
         tmdbId = details.id,
+        year = year ?: details.year.toIntOrNull(),
         posterUrl = details.posterUrl ?: posterUrl,
         backdropUrl = details.backdropUrl ?: backdropUrl,
         rating = details.rating.takeUnless { episodeDetails },

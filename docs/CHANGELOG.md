@@ -1,5 +1,21 @@
 # Onibi — Changelog
 
+## 0.6.0-dev — Unreleased source
+
+- Bring saved provider offers, incremental manifest results and explicitly requested TorBox matches into one picker. Preserve file indexes and sizes and keep temporary URLs in memory.
+- Keep ambiguous releases and mapped anime manual. Separate part numbers from tracked episode numbers and reject conflicting IDs, editions and episode ranges for autoplay.
+- Remove forced cache bypass and the second TorBox availability lookup. A failed TorBox attempt ends automatic switching. Extend HTTP 429 handling to known TorBox playback responses.
+- Add language preferences, embedded subtitle modes, source switching with resume, more playback timing information and a saved quick guide. Detect unexpected HLS responses on the primary live connection.
+- Import full XMLTV and optional Xtream movie and series lists. Add a time grid, replay where available, manual channel remapping, backup feed selection, match reminders and editable teams.
+- Add periodic checkpoints, a confirmed next episode prompt, account-specific Trakt updates and a pending changes screen. Add global search, configurable rows and custom Trakt lists.
+- Add offline cases for the release test pass. Build, lint, automated tests, ADB and live checks are pending.
+
+## 0.5.1 — TorBox request handling
+
+- Default to one playback source per autoplay selection. Existing explicit fallback preferences carry over.
+- Send TorBox API requests one at a time. On HTTP 429, stop autoplay and save the wait period across app restarts.
+- Stop player retries and automatic source changes when a video server reports HTTP 429.
+
 ## 0.5.0 — Playback and live TV preview
 
 - Show source results progressively and keep up to four distinct attempts for autoplay. Manual selection, Back and the first video frame end automatic switching. Explicit HLS hints work with extensionless links.

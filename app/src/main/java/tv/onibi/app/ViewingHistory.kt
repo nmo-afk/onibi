@@ -16,13 +16,13 @@ internal fun Intent.withDiscovery(item: MediaItem) = apply {
 
 internal fun Intent.carryDiscovery(from: Intent) = apply {
     if (from.hasExtra("release_year")) putExtra("release_year", from.getIntExtra("release_year", 0))
-    putExtra("seed_id", from.getIntExtra("seed_id", 0))
+    if (from.getIntExtra("seed_id",0)>0) putExtra("seed_id", from.getIntExtra("seed_id", 0))
     putExtra("seed_name", from.getStringExtra("seed_name"))
     putExtra("seed_tags", from.getStringArrayExtra("seed_tags"))
 }
 
 internal class ViewingHistory(context: Context) {
-    private val prefs = context.getSharedPreferences("viewing_seeds", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences(TraktClient(context).connectionKey()?.let { "viewing_seeds_$it" } ?: "viewing_seeds", Context.MODE_PRIVATE)
 
     fun recent(series: Boolean): List<Watched> = runCatching {
         val entries = JSONArray(prefs.getString(series.toString(), "[]"))
@@ -45,12 +45,25 @@ internal class ViewingHistory(context: Context) {
     }
 }
 
-internal fun personalised(row: MediaRow, recent: List<Watched>): MediaRow {
-    val seed = recent.firstOrNull() ?: return row
-    val ranked = row.items.filter { item ->
-        item.tmdbId != null && recent.none { it.id == item.tmdbId } && item.tags.any(seed.tags::contains)
-    }.sortedByDescending { item ->
-        recent.mapIndexed { index, seen -> (recent.size - index) * item.tags.count(seen.tags::contains) }.sum()
-    }
-    return if (ranked.size < 3) row else row.copy(title = "Because you watched ${seed.name}", items = ranked)
+internal fun personalised(row: MediaRow, recent: List<Watched>, inProgress: Set<Int> = emptySet()): MediaRow {
+    if (recent.isEmpty()) return row
+    val seeds = recent.take(3)
+    data class Pick(val item: MediaItem,val seed: Watched,val weight: Int)
+    val ranked = row.items.mapNotNull { item ->
+        val id = item.tmdbId ?: return@mapNotNull null
+        if (id in inProgress || item.progressPercent != null || recent.any { it.id==id }) return@mapNotNull null
+        val scores = seeds.mapIndexed { index,seed -> (4-index)*item.tags.count(seed.tags::contains) }
+        val strongest = scores.indices.maxByOrNull { scores[it] } ?: return@mapNotNull null
+        if (scores[strongest]==0) return@mapNotNull null
+        Pick(item,seeds[strongest],scores.sum()+scores.count { it>0 })
+    }.distinctBy { it.item.tmdbId }.sortedByDescending { it.weight }
+    if (ranked.size<3) return row
+    val groups = ranked.groupBy { it.seed }
+    val cap = maxOf(3,(ranked.size+1)/2)
+    val list = ranked.sortedBy { groups.getValue(it.seed).indexOf(it)>=cap }
+    val headline = list.first().seed
+    return row.copy(title = "Because you watched ${headline.name}", items=list.map { p ->
+        val common = p.item.tags.filter { it in p.seed.tags }.take(2).joinToString(" · ")
+        p.item.copy(reason="Because you watched ${p.seed.name}  ·  $common")
+    })
 }

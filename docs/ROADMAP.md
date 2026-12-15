@@ -1,29 +1,19 @@
-# Onibi — Roadmap
+# Onibi roadmap
 
-The current application version is 0.4.0 (version code 4), as recorded in [the Android build configuration](../app/build.gradle.kts). The [Fire TV test guide](FIRE_TV_TEST.md) covers first installation and playback checks.
+The current source milestone is **0.6.0-dev**, version code 7. See [the implementation notes](RELEASE_0.6.md) and [test plan](FIRE_TV_TEST.md).
 
-## Device and integration verification
+## Before release
 
-- [ ] Verify live account sign-in on Fire TV.
-- [ ] Check signed-out public discovery, artwork, title search and cached fallback on Fire TV.
-- [ ] Check personal rows after connecting Trakt and AniList.
-- [ ] Verify playback and resume with an authorised, compatible media source.
-- [ ] Compare Auto, Light and Full on a physical Fire TV Stick, including long rows, focus restoration and preview playback.
-- [ ] Verify QR pairing and title logos on Fire TV.
-- [ ] Verify live TV channel navigation, favourites and compatible streams.
+- [ ] Obtain approval for the test pass, then compile, run offline tests and review lint.
+- [ ] Resolve any failures and verify account isolation, focus, edition checks and request limits with local fixtures.
+- [ ] Confirm Fire TV remote navigation, playback, memory use, audio and recovery on the target Stick.
+- [ ] Confirm supported provider features with authorised accounts. Record unsupported playback formats, guide gaps and archive behavior.
+- [ ] Choose the final version, review signing and distribution settings, and produce a release package after validation.
 
-See the [build and device instructions](../README.md#try-it-on-fire-tv).
+## Follow-up decisions
 
-## Remaining development
+- Consider a phone-assisted AniList sign-in if an appropriate registered application is available. Keep manual matching for ambiguous titles.
+- Evaluate more replay routes only with a provider that documents them. Retain the one-connection default.
+- Review device measurements before changing playback memory limits or adding another player. Keep recording, multiview and speculative downloads outside the current scope.
+- Decide separately on native scraper integrations and Fire TV Home replacement.
 
-- [ ] Additional Kodi-derived discovery rows.
-- [ ] AniList device pairing and episode/source matching.
-- [ ] Full IPTV timeline guide and catch-up.
-- [ ] Deeper playback compatibility.
-- [ ] Native equivalents for individual scrapers and provider catalogue features.
-
-Fire TV Home replacement remains a separate project track.
-
-## Release preparation
-
-When the device checks are complete, record the results and any remaining limitations before deciding whether to publish a release. No completion dates or new feature commitments are implied by this roadmap.

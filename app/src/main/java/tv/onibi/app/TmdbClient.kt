@@ -179,7 +179,8 @@ internal class TmdbClient(
                 if (item.optInt("season_number", -1) != season || number <= 0 ||
                     item.optInt("show_id", id) != id) return@mapNotNull null
                 PlaybackTitle(text(item, "name") ?: "Episode $number",
-                    "${show.title}  ·  S$season E$number", show.imdbId, season, number)
+                    "${show.title}  ·  S$season E$number", show.imdbId, season, number,
+                    releaseYear=show.releaseYear,tmdbId=id,released=aired(item.optString("air_date")))
             }.distinctBy(PlaybackTitle::providerId)
         }.orEmpty()
     }

@@ -31,7 +31,7 @@ internal class TraktActivity : ServiceScreen() {
         val title = intent.getStringExtra("show_title")
         catalogueId = intent.getIntExtra("tmdb_id", 0).takeIf { it > 0 && tmdb.connected && !client.connected }
         if ((client.connected || catalogueId != null) && imdb?.matches(Regex("tt[0-9]{6,12}")) == true && !title.isNullOrBlank()) {
-            val entry = TraktEntry(PlaybackTitle(title, "", imdb), true, "")
+            val entry = TraktEntry(PlaybackTitle(title, "", imdb, tmdbId = intent.getIntExtra("tmdb_id",0).takeIf { it>0 }).fromRequest(intent), true, "")
             showTitle(entry)
             load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasons(id) } ?: client.seasons(entry.title) }) {
                 selectedSeasons = it
@@ -55,7 +55,8 @@ internal class TraktActivity : ServiceScreen() {
                 catalogue("In-progress episodes", "progress", true)
                 catalogue("Trending films", "trending", false)
                 catalogue("Trending shows", "trending", true)
-                action("Disconnect Trakt") { load("Disconnecting…", client::disconnect) { showAccount() } }
+                action("Review pending updates") { startActivity(Intent(this@TraktActivity,SyncActivity::class.java)) }
+                action("Disconnect Trakt and clear unsent updates") { load("Disconnecting…", client::disconnect) { showAccount() } }
             }
         } else {
             val hasDefault = BuildConfig.TRAKT_CLIENT_ID.isNotEmpty()
@@ -133,6 +134,7 @@ internal class TraktActivity : ServiceScreen() {
                     showSeasons(entry)
                 }
             } else playbackButtons(entry.title)
+            syncActions(entry.title,entry.isShow)
             action("Back") { if (selection == null) finish() else showCatalogue(entry.title.providerId) }
         }
     }
@@ -156,6 +158,7 @@ internal class TraktActivity : ServiceScreen() {
         season = number
         visibleEpisodes = episodes
         val progress = LocalProgress(this)
+        progress.remember(episodes,selectedSeasons)
         val next = progress.nextEpisode(episodes)
         screen(entry.title.title, "Season $number") {
             if (next != null) {
@@ -165,12 +168,39 @@ internal class TraktActivity : ServiceScreen() {
                 }
             }
             for (episode in episodes) {
-                val mark = if (progress.finished(episode)) "  ✓" else ""
+                val mark = if (progress.finished(episode)) "  ✓" else if (episode.released == false) "  ·  Upcoming" else ""
                 action("${episode.episode}. ${episode.title}$mark", episode.providerId) {
                     startActivity(TitleSourcesActivity.intent(this@TraktActivity, episode).carryDiscovery(this@TraktActivity.intent))
                 }
             }
+            if (client.connected && episodes.any { it.released != false }) action("Mark an episode watched…") {
+                val options = episodes.filter { it.released != false }
+                android.app.AlertDialog.Builder(this@TraktActivity).setTitle("Mark watched")
+                    .setItems(options.map { "${it.episode}. ${it.title}" }.toTypedArray()) { _,i ->
+                        sendChange("watched",options[i],false)
+                    }.show()
+            }
             action("Back to seasons") { showSeasons(entry, "season:$number") }
+        }
+    }
+
+    private fun android.widget.LinearLayout.syncActions(t: PlaybackTitle, show: Boolean) {
+        if (!client.connected) return
+        if (!show) action("Mark watched") { sendChange("watched",t,false) }
+        if (!t.series) {
+            action("Add to watchlist") { sendChange("add",t,show) }
+            action("Remove from watchlist") { sendChange("remove",t,show) }
+        }
+    }
+
+    private fun sendChange(action: String,t: PlaybackTitle,show: Boolean) {
+        val key = client.connectionKey() ?: return
+        load("Saving change…",{
+            if (action == "watched") LocalProgress(applicationContext,key).save(t,100,100)
+            SyncQueue(applicationContext,key).submit(action,t,show=show)
+        }) { sent ->
+            selected?.let { entry -> season?.let { showEpisodes(entry,it,visibleEpisodes) } }
+            message(if (sent) "Saved to Trakt." else "Saved locally. Review Pending Trakt changes in Settings.")
         }
     }
 
@@ -195,6 +225,6 @@ internal class TraktActivity : ServiceScreen() {
         private const val GET_DEVICE_CODE = "trakt:get-code"
 
         fun showIntent(context: Context, title: PlaybackTitle, tmdbId: Int? = null) = Intent(context, TraktActivity::class.java)
-            .putExtra("tmdb_id", tmdbId ?: 0).putExtra("show_title", title.title).putExtra("show_imdb", title.imdbId)
+            .copyIdentity(title.copy(tmdbId=tmdbId ?: title.tmdbId)).putExtra("tmdb_id", tmdbId ?: title.tmdbId ?: 0).putExtra("show_title", title.title).putExtra("show_imdb", title.imdbId)
     }
 }

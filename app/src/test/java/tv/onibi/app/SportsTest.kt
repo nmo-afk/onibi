@@ -67,6 +67,8 @@ class SportsTest {
         val games = GuideWindow.sports(rows, 900)
         assertEquals(2, games.size)
         assertEquals(2, games.first().channels.size)
+        assertEquals("2 feeds", games.first().feedLabel)
+        assertEquals("1 feed", games.last().feedLabel)
         assertTrue(GuideWindow.sports(rows, 900, Sport.NFL).isEmpty())
     }
 }

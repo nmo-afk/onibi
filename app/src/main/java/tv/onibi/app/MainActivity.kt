@@ -58,6 +58,17 @@ class MainActivity : Activity() {
     private lateinit var screen: LinearLayout
     private var page: Page = Page.Home
     private var section = DemoCatalog.sections.first()
+    private var layoutRevision = ""
+    private var visibleWidgets = section.rows
+    private val progressWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var progressRequest: java.util.concurrent.Future<*>? = null
+    private val reminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val due = object : Runnable {
+        override fun run() {
+            MatchReminders.showDue(this@MainActivity)
+            reminderHandler.postDelayed(this,60_000)
+        }
+    }
     private var liveGroup = Guide.ALL
     private data class ShelfSnapshot(val connection: String, val fetchedAt: Long, val contents: ConnectedShelves)
     private val shelfLoader by lazy { ConnectedShelfLoader(applicationContext) }
@@ -102,16 +113,42 @@ class MainActivity : Activity() {
             }
         }
         currentConnection = shelfLoader.connectionKey(section.id)
+        layoutRevision = HomeLayout(this).revision
         render(savedInstanceState?.getString("focus"))
     }
 
     override fun onResume() {
         super.onResume()
         BrowsePerformance.observe(window)
+        reminderHandler.post(due)
+        val revision = HomeLayout(this).revision
+        if (revision!=layoutRevision) {
+            layoutRevision = revision
+            shelfGeneration++
+            shelfRequest?.cancel(true)
+            requestedSection = null
+            shelves.clear()
+            savedHome = null
+            currentConnection = shelfLoader.connectionKey(section.id)
+            if (page==Page.Home) render(currentFocus?.tag as? String)
+        }
         refreshShelves()
+        val id = section.id
+        val before = shelves[id] ?: return
+        progressRequest?.cancel(true)
+        progressRequest = progressWorker.submit {
+            val rows = shelfLoader.local(id,before.contents)
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing && shelves[id]===before && section.id==id && before.connection==shelfLoader.connectionKey(id)) {
+                    shelves[id] = before.copy(contents=rows)
+                    if (page==Page.Home) updateHome?.invoke()
+                }
+            }
+        }
     }
 
     override fun onPause() {
+        reminderHandler.removeCallbacks(due)
         BrowsePerformance.stop(window)
         TmdbArtworkView.cancelPrefetch()
         super.onPause()
@@ -121,6 +158,7 @@ class MainActivity : Activity() {
         homeSpotlight?.detach()
         clearArtworkRequests()
         artworkThread.shutdownNow()
+        progressWorker.shutdownNow()
         shelfGeneration++
         shelfRequest?.cancel(true)
         pageRequest?.cancel(true)
@@ -448,6 +486,8 @@ class MainActivity : Activity() {
         if (!anime) {
             controls += bind(tv.control("Search"), "search:quick") { open(Page.Search()) }
         }
+        controls += bind(tv.control("Search all"),"global:search") { startActivity(Intent(this,SearchActivity::class.java)) }
+        if (xtream()!=null) controls += bind(tv.control("Sports"),"home:sports") { startActivity(Intent(this,SportsBoard::class.java)) }
         val status = tv.label("", 13, tv.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         val actions = tv.row()
         for (button in controls) actions.addView(button, tv.wrap().apply { marginEnd = tv.dp(9) })
@@ -455,7 +495,9 @@ class MainActivity : Activity() {
         header.addView(actions, fullWidth(WRAP_CONTENT).apply { topMargin = tv.dp(7) })
         content.setPadding(tv.dp(MARGIN), 0, tv.dp(MARGIN), tv.dp(20))
 
-        val slots = section.rows.map { tv.column().also { view -> content.addView(view, fullWidth(WRAP_CONTENT)) } }
+        val widgets = HomeLayout(this).rows(section)
+        visibleWidgets = widgets
+        val slots = widgets.map { tv.column().also { view -> content.addView(view, fullWidth(WRAP_CONTENT)) } }
         val boundRows = MutableList<MediaRow?>(slots.size) { null }
         val cards = MutableList<List<View>>(slots.size) { emptyList() }
         homeCards = cards
@@ -536,13 +578,14 @@ class MainActivity : Activity() {
                 currentConnection?.endsWith("/") == true -> "Trakt"
                 else -> "TMDb  ·  Trakt"
             }
-            for ((index, widget) in section.rows.withIndex()) {
+            for ((index, widget) in widgets.withIndex()) {
                 val next = when {
                     waiting -> null
                     data == null -> widget
                     else -> data.homeRow(widget)?.let { row ->
                         if (widget.title.startsWith("Random Because You Watched")) {
-                            personalised(row, ViewingHistory(this).recent(section.id == "tv"))
+                            val active = data.rows[if (section.id=="tv") "In Progress Episodes" else "In Progress"].orEmpty()
+                            personalised(row,ViewingHistory(this).recent(section.id=="tv"),active.mapNotNull { it.tmdbId }.toSet())
                         } else row
                     }
                 }
@@ -563,7 +606,7 @@ class MainActivity : Activity() {
                             card.setOnFocusChangeListener { _, focused ->
                                 if (focused && homeSpotlight === hero) {
                                     val target = decorated(entry)
-                                    hero.show(target, "${next.title}  ·  ${column + 1} / ${next.items.size}", true)
+                                    hero.show(target, target.reason ?: "${next.title}  ·  ${column + 1} / ${next.items.size}", true)
                                     if (!scroll.isLayoutRequested) alignRow()
                                     deferArt()
                                 }
@@ -603,7 +646,9 @@ class MainActivity : Activity() {
 
     private fun decorated(item: MediaItem): MediaItem {
         val details = resolvedArt[item.id] ?: return item
-        return details.copy(progressPercent = item.progressPercent)
+        return item.copy(description=details.description,posterUrl=details.posterUrl,backdropUrl=details.backdropUrl,
+            rating=details.rating,logoUrl=details.logoUrl,subtitle=details.subtitle,imdbId=item.imdbId ?: details.imdbId,
+            tmdbId=item.tmdbId ?: details.tmdbId,tags=details.tags,year=item.year ?: details.year)
     }
 
     private fun requestVisibleArtwork(media: Map<View, MediaItem>, hero: HomeSpotlight) {
@@ -646,11 +691,12 @@ class MainActivity : Activity() {
                             val focus = shelfFocus()
                             val label = if (focus == null) "Spotlight  ·  ${accountShelves()?.source.orEmpty()}"
                                 else {
-                                    val slot = section.rows[focus.row].title
+                                    val slot = visibleWidgets.getOrNull(focus.row)?.title ?: return@runOnUiThread
                                     val name = accountShelves()?.labels?.get(slot) ?: slot
                                     "$name  ·  ${focus.column + 1} / ${homeCards[focus.row].size}"
                                 }
-                            hero.show(updated, label, focus != null)
+                            val target = media[currentFocus]?.takeIf { it.id==updated.id }?.let(::decorated) ?: updated
+                            hero.show(target, target.reason ?: label, focus != null)
                         }
                     }
                 }
@@ -742,14 +788,15 @@ class MainActivity : Activity() {
     private fun sectionMedia(): List<MediaItem> {
         val account = accountShelves()
         return (listOf(account?.spotlight ?: section.spotlight) +
-            section.rows.flatMap { if (account == null) it.items else account.homeRow(it)?.items.orEmpty() })
+            HomeLayout(this).rows(section).flatMap { if (account == null) it.items else account.homeRow(it)?.items.orEmpty() })
             .filter { it.kind != ItemKind.CATEGORY && it.kind != ItemKind.SEARCH }
             .distinctBy { it.id }
     }
 
     private fun detail(content: LinearLayout, rows: MutableList<List<View>>, item: MediaItem): View {
         val playable = item.imdbId?.let {
-            PlaybackTitle(item.title, item.subtitle, it, item.season, item.episode, item.progressPercent)
+            PlaybackTitle(item.title,item.subtitle,it,item.season,item.episode,item.progressPercent,item.year,item.tmdbId,
+                item.released,item.progressTime,item.lookupSeason,item.lookupEpisode,item.anime,item.mapping)
         }
         val anime = section.id == "anime-otaku"
         val checking = item.fromAccount && playable == null && !anime && item.tmdbId != null &&
@@ -757,7 +804,7 @@ class MainActivity : Activity() {
         val action = when {
             checking -> "Checking title…"
             !item.fromAccount -> "Play preview"
-            playable == null && anime -> "Browse AniList"
+            playable == null && anime -> "Match series and episodes"
             playable == null -> "Back"
             item.kind == ItemKind.SHOW -> "Browse episodes"
             item.progressPercent != null -> "Resume"
@@ -767,7 +814,12 @@ class MainActivity : Activity() {
             when {
                 checking -> Unit
                 !item.fromAccount -> preview(item.title, item.subtitle)
-                playable == null && anime -> startActivity(Intent(this, AniListActivity::class.java))
+                playable == null && anime -> {
+                    val id = item.id.substringAfter("anilist:","").toIntOrNull()
+                    if (id!=null) startActivity(AnimeMappingActivity.request(this,AnimeTitle(id,item.title,item.description,
+                        item.subtitle,item.posterUrl,item.backdropUrl,item.tags,item.total,item.next,item.unaired)))
+                    else startActivity(Intent(this,AniListActivity::class.java))
+                }
                 playable == null -> {
                     @Suppress("DEPRECATION")
                     onBackPressed()
@@ -791,6 +843,25 @@ class MainActivity : Activity() {
             content.addView(tv.label(note, 14, tv.muted), tv.wrap().apply { topMargin = tv.dp(12) })
         }
 
+        if (item.fromAccount && playable!=null && TraktClient(this).connected) {
+            val bar = tv.row()
+            val actions = mutableListOf<View>()
+            fun trakt(label: String,change: String) {
+                val button = bind(tv.control(label),"detail:$change") {
+                    startActivity(Intent(this,SyncActivity::class.java)
+                        .putExtra("media",playable.encodeTitle().toString())
+                        .putExtra("show",item.kind==ItemKind.SHOW).putExtra("change",change))
+                }
+                bar.addView(button,tv.wrap().apply { marginEnd=tv.dp(10) })
+                actions += button
+            }
+            if (item.kind!=ItemKind.SHOW) trakt("Mark watched","watched")
+            if (item.kind!=ItemKind.EPISODE) trakt("Watchlist","list")
+            if (actions.isNotEmpty()) {
+                content.addView(bar,tv.wrap().apply { topMargin=tv.dp(8) })
+                rows += actions
+            }
+        }
         val related = sectionMedia()
             .filter { related -> related.id != item.id && related.tags.any(item.tags::contains) }
         if (related.isNotEmpty()) {
@@ -801,7 +872,7 @@ class MainActivity : Activity() {
 
     private fun category(content: LinearLayout, rows: MutableList<List<View>>, item: MediaItem): View {
         heading(content, item.title, item.description)
-        val matching = sectionMedia().filter { media -> media.tags.any(item.tags::contains) }
+        val matching = sectionMedia().filter { media -> if (item.id.startsWith("network/")) media.network==item.title else media.tags.any(item.tags::contains) }
         if (matching.isEmpty()) return emptyPage(content, rows, "No titles in this category.")
         rows += mediaRow(content, "Titles", matching, RowStyle.POSTER, "category")
         return rows.first().first()
@@ -1079,11 +1150,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun select(item: MediaItem) = open(when (item.kind) {
+    private fun select(item: MediaItem) {
+        if (item.id.startsWith("provider/") && item.kind==ItemKind.CATEGORY) {
+            startActivity(Intent(this,VideoLibrary::class.java).putExtra("category",item.title).putExtra("series",section.id=="tv"))
+            return
+        }
+        open(when (item.kind) {
         ItemKind.SEARCH -> Page.Search()
         ItemKind.CATEGORY -> Page.Category(item)
         else -> Page.Detail(item)
-    })
+        })
+    }
 
     private fun preview(title: String, subtitle: String) {
         startActivity(Intent(this, PreviewActivity::class.java).apply {

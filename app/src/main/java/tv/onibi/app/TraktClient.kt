@@ -9,10 +9,12 @@ internal data class TraktEntry(
     val title: PlaybackTitle,
     val isShow: Boolean,
     val summary: String,
-    val tmdbId: Int? = null
+    val tmdbId: Int? = null,
+    val network: String? = null
 )
 
 internal class TraktClient(context: Context) {
+    private val app = context.applicationContext
     private val secrets = OnibiSecrets(context)
     private val userAgent = "Onibi/${BuildConfig.VERSION_NAME}"
     private data class Config(val id: String, val redirect: String)
@@ -41,7 +43,7 @@ internal class TraktClient(context: Context) {
             uri.host.lowercase() !in listOf("trakt.tv", "www.trakt.tv", "auth.trakt.tv", "app.trakt.tv")
         ) throw ServiceError("Trakt returned an invalid authorisation response.")
         synchronized(refreshLock) {
-            secrets.write(SESSION, null)
+            forgetSession()
             secrets.write(CONFIG, JSONObject().put("id", clientId).put("redirect", callback).toString())
         }
         return DeviceGrant(
@@ -61,8 +63,25 @@ internal class TraktClient(context: Context) {
         return true
     }
 
-    fun disconnect() = synchronized(refreshLock) {
+    private fun forgetSession() {
+        val previous = connectionKey()
         secrets.write(SESSION, null)
+        if (previous != null) {
+            LocalProgress.detach(app,previous)
+            app.getSharedPreferences("pending_$previous",Context.MODE_PRIVATE).edit().clear().apply()
+            app.getSharedPreferences("rows_$previous",Context.MODE_PRIVATE).edit().clear().apply()
+            app.getSharedPreferences("viewing_seeds_$previous",Context.MODE_PRIVATE).edit().clear().apply()
+        }
+    }
+    fun disconnect() = synchronized(refreshLock) { forgetSession() }
+
+    fun userLists(): List<Pair<Long,String>> {
+        val array = JSONArray(get("users/me/lists?limit=50"))
+        return (0 until minOf(array.length(),50)).mapNotNull { i ->
+            val row = array.optJSONObject(i) ?: return@mapNotNull null
+            val id = row.optJSONObject("ids")?.optLong("trakt")?.takeIf { it>0 } ?: return@mapNotNull null
+            id to row.optString("name","My list").take(100)
+        }
     }
 
     fun movies(list: String): List<TraktEntry> = titles(list, false)
@@ -76,7 +95,12 @@ internal class TraktClient(context: Context) {
             "watchlist" -> "sync/watchlist/$kind?limit=30&extended=full"
             "recommended" -> "recommendations/$kind?limit=24&extended=full"
             "progress" -> "sync/playback/${if (show) "episodes" else "movies"}?limit=30&extended=full"
-            else -> throw ServiceError("Unknown Trakt list.")
+            "history" -> "sync/history/${if (show) "episodes" else "movies"}?limit=35&extended=full"
+            else -> {
+                val number = list.takeIf { it.startsWith("list:") }?.substringAfter(':')?.toLongOrNull()?.takeIf { it>0 }
+                    ?: throw ServiceError("Unknown Trakt list.")
+                "users/me/lists/$number/items/$kind?limit=30&extended=full"
+            }
         }
         val records = JSONArray(get(path))
         return (0 until minOf(records.length(), 35)).mapNotNull { index ->
@@ -98,7 +122,11 @@ internal class TraktClient(context: Context) {
                     "$showTitle  ·  S$season E$episode", imdb, season, episode, progress, year.toIntOrNull())
             } else PlaybackTitle(showTitle, year, imdb, progressPercent = progress, releaseYear = year.toIntOrNull())
             val tmdb = ids?.optInt("tmdb", 0)?.takeIf { it > 0 }
-            TraktEntry(title, show && !playableEpisode, summary, tmdb)
+            if (show && !playableEpisode && list in setOf("history","progress")) return@mapNotNull null
+            val stamp = instantMillis(entry.optString(if (list=="history") "watched_at" else "paused_at"))
+            TraktEntry(title.copy(tmdbId=tmdb,updatedAt=stamp,released=series?.let { aired(it.optString("first_aired")) }
+                ?: if (progress != null || list=="history") true else null), show && !playableEpisode, summary, tmdb,
+                (media.opt("network") as? String)?.takeIf { it.isNotBlank() })
         }.distinctBy { it.title.providerId }
     }
 
@@ -109,29 +137,90 @@ internal class TraktClient(context: Context) {
     }
 
     fun episodes(show: PlaybackTitle, season: Int): List<PlaybackTitle> {
-        val items = JSONArray(get("shows/${show.imdbId}/seasons/$season"))
+        val items = JSONArray(get("shows/${show.imdbId}/seasons/$season?extended=full"))
         return (0 until items.length()).mapNotNull { index ->
             val info = items.optJSONObject(index) ?: return@mapNotNull null
             val episode = info.optInt("number", -1)
             if (episode <= 0) return@mapNotNull null
             PlaybackTitle(info.optString("title").ifBlank { "Episode $episode" },
-                "${show.title}  ·  S$season E$episode", show.imdbId, season, episode, releaseYear = show.releaseYear)
+                "${show.title}  ·  S$season E$episode", show.imdbId, season, episode, releaseYear = show.releaseYear,
+                tmdbId=show.tmdbId,released=aired(info.optString("first_aired")))
         }
     }
 
-    fun scrobble(action: String, title: PlaybackTitle, percent: Double) {
-        if (!connected || action !in setOf("start", "stop") || !percent.isFinite()) return
+    fun nextAired(show: PlaybackTitle, binding: String): PlaybackTitle? {
+        val root = JSONObject(get("shows/${show.imdbId}/progress/watched?specials=false&hidden=false",expected=binding))
+        val data = root.optJSONObject("next_episode") ?: return null
+        val season = data.optInt("season")
+        val episode = data.optInt("number")
+        if (season<=0 || episode<=0 || aired(data.optString("first_aired")) != true) return null
+        return PlaybackTitle(data.optString("title").ifBlank { "Episode $episode" },
+            "${Edition.name(show)}  ·  S$season E$episode",show.imdbId,season,episode,releaseYear=show.releaseYear,
+            tmdbId=show.tmdbId,released=true)
+    }
+
+    fun change(action: String,title: PlaybackTitle,at: Long,key: String,show: Boolean=false) {
+        val watched = action == "watched" || action == "stop"
+        val endpoint = when(action) {
+            "watched", "stop" -> "history"
+            "add" -> "watchlist"
+            "remove" -> "watchlist/remove"
+            else -> throw ServiceError("Unknown Trakt action.")
+        }
+        val item = JSONObject().put("ids",JSONObject().put("imdb",title.imdbId))
+        val kind = if (title.series || show) "shows" else "movies"
+        val stamp = java.time.Instant.ofEpochMilli(at).toString()
+        if (title.series && watched) {
+            val ep = JSONObject().put("number",title.episode).put("watched_at",stamp)
+            val season = JSONObject().put("number",title.season).put("episodes",JSONArray().put(ep))
+            item.put("seasons",JSONArray().put(season))
+        } else if (watched) item.put("watched_at",stamp)
+        val result = JSONObject(get("sync/$endpoint",JSONObject().put(kind,JSONArray().put(item)).toString(),key))
+        val missed = result.optJSONObject("not_found")
+        if (listOf("shows","movies","episodes","seasons").any { (missed?.optJSONArray(it)?.length() ?: 0)>0 })
+            throw ServiceError("Trakt couldn’t match this title. Review it before trying again.")
+    }
+
+    fun reconciled(title: PlaybackTitle,action: String,at: Long,key: String): Boolean {
+        if (action in listOf("add","remove")) return false
+        val type = if (title.series) "shows" else "movies"
+        val records = JSONArray(get("sync/history/$type/${title.imdbId}?limit=100",expected=key))
+        val seen = (0 until records.length()).any { i ->
+            val row = records.optJSONObject(i) ?: return@any false
+            val episode = row.optJSONObject("episode")
+            val match = !title.series || (episode?.optInt("season") == title.season && episode?.optInt("number") == title.episode)
+            match && (instantMillis(row.optString("watched_at")) ?: 0L) >= at-2000L
+        }
+        if (seen) return true
+        if (records.length() >= 100 && (instantMillis(records.getJSONObject(99).optString("watched_at")) ?: Long.MAX_VALUE) > at)
+            throw ServiceError("History is incomplete. Review this item in Trakt before discarding it.")
+        if (action != "pause") return false
+        val media = if (title.series) "episodes" else "movies"
+        val progress = JSONArray(get("sync/playback/$media?limit=100",expected=key))
+        return (0 until progress.length()).any { i ->
+            val row = progress.getJSONObject(i)
+            val ep = row.optJSONObject("episode")
+            row.optJSONObject(if (title.series) "show" else "movie")?.optJSONObject("ids")?.optString("imdb") == title.imdbId &&
+                (!title.series || (ep?.optInt("season")==title.season && ep?.optInt("number")==title.episode)) &&
+                (instantMillis(row.optString("paused_at")) ?: 0L) >= at-2000L
+        }
+    }
+
+    fun scrobble(action: String, title: PlaybackTitle, percent: Double, key: String? = connectionKey()) {
+        if (key == null || action !in setOf("start", "pause", "stop") || !percent.isFinite()) throw ServiceError("Invalid Trakt playback update.")
         val ids = JSONObject().put("ids", JSONObject().put("imdb", title.imdbId))
         val payload = JSONObject().put("progress", percent.coerceIn(0.0, 100.0))
         if (title.series) {
             payload.put("show", ids).put("episode", JSONObject().put("season", title.season).put("number", title.episode))
         } else payload.put("movie", ids)
-        get("scrobble/$action", payload.toString())
+        get("scrobble/$action", payload.toString(),key)
     }
 
-    private fun get(path: String, body: String? = null): String {
+    private fun get(path: String, body: String? = null, expected: String? = null): String {
         val client = config() ?: throw ServiceError("Configure a Trakt app in Settings.")
         val session = session() ?: throw ServiceError("Authorise Trakt in Settings first.")
+        if (expected != null && session.connection != expected) throw ServiceError("Trakt account changed.")
+        if (android.os.SystemClock.elapsedRealtime() < waitUntil) throw ServiceError("Trakt requested a pause. Try again later.")
         fun request(token: String) = OnibiHttp.request(
             "https://api.trakt.tv/$path", if (body == null) "GET" else "POST",
             mapOf("Authorization" to "Bearer $token", "trakt-api-key" to client.id,
@@ -142,6 +231,8 @@ internal class TraktClient(context: Context) {
         if (result.code == 401 && !result.cloudflareChallenge && !result.isWebPage()) {
             result = request(refresh(client, session).access)
         }
+        if (result.code == 429) waitUntil = android.os.SystemClock.elapsedRealtime() +
+            (result.retryAfterSeconds?.toLong() ?: 60L).coerceAtLeast(1L)*1000
         checkTraktResponse(result, TraktOperation.DATA)
         return result.body
     }
@@ -184,6 +275,7 @@ internal class TraktClient(context: Context) {
     companion object {
         private const val CONFIG = "trakt_client"
         private const val SESSION = "trakt_session"
+        @Volatile private var waitUntil = 0L
         private val refreshLock = Any()
     }
 }

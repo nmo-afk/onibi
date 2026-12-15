@@ -13,11 +13,12 @@ internal data class DeviceGrant(
     val expiresInSeconds: Int? = null
 )
 
-internal data class TorBoxFile(val id: Long, val name: String, val bytes: Long)
+internal data class TorBoxFile(val id: Long, val name: String, val bytes: Long, val sourceIndex: Int? = null)
 internal data class TorBoxItem(val id: Long, val name: String, val files: List<TorBoxFile>)
 
 internal class TorBoxClient(context: Context) {
     private val credentials = OnibiSecrets(context)
+    private val requests = TorBoxRequests(context.applicationContext)
     val connected: Boolean get() = credentials.read(KEY) != null
 
     fun start(): DeviceGrant {
@@ -37,10 +38,12 @@ internal class TorBoxClient(context: Context) {
     }
 
     fun complete(grant: DeviceGrant): Boolean {
-        val response = OnibiHttp.request(
-            BASE + "user/auth/device/token", method = "POST",
-            body = JSONObject().put("device_code", grant.deviceCode).toString()
-        )
+        val response = requests.execute {
+            OnibiHttp.request(
+                BASE + "user/auth/device/token", method = "POST",
+                body = JSONObject().put("device_code", grant.deviceCode).toString()
+            )
+        }
         val result = parse(response)
         val token = deviceToken(result.opt("data"))
         if (!result.optBoolean("success") || token == null) {
@@ -90,7 +93,7 @@ internal class TorBoxClient(context: Context) {
             ?: throw ServiceError("TorBox didn’t return a playable HTTPS link.")
     }
 
-    fun resolve(magnet: String, title: PlaybackTitle, requireMatch: Boolean, saved: Boolean): String? {
+    fun resolve(magnet: String, title: PlaybackTitle, requireMatch: Boolean, saved: Boolean, hint: StreamChoice? = null): String? {
         if (!magnet.matches(Regex("magnet:\\?xt=urn:btih:[A-Za-z0-9]{32,40}(&[^\\r\\n]*)?"))) return null
         val boundary = "onibi" + UUID.randomUUID().toString().replace("-", "")
         val form = "--$boundary\r\nContent-Disposition: form-data; name=\"magnet\"\r\n\r\n$magnet\r\n" +
@@ -102,23 +105,37 @@ internal class TorBoxClient(context: Context) {
         ) as? JSONObject ?: return null
         val id = created.optLong("torrent_id", -1)
         if (id < 0) return null
-        repeat(2) { attempt ->
-            if (attempt > 0) Thread.sleep(10_000)
-            val bypass = if (attempt == 0) "&bypass_cache=true" else ""
-            val data = api("torrents/mylist?id=$id$bypass", allowEmptyLibrary = true)
-            val response = when (data) {
-                is JSONArray -> data.optJSONObject(0)
-                is JSONObject -> data
-                else -> null
-            } ?: return@repeat
-            if (!fileIsAvailable(response)) return@repeat
-            val pack = item(response)?.takeIf { it.id == id } ?: return@repeat
-            val selected = chooseFile(pack.files, title.season, title.episode) ?: return@repeat
+        if (Thread.currentThread().isInterrupted) return null
+        val data = api("torrents/mylist?id=$id", allowEmptyLibrary = true)
+        val response = when (data) {
+            is JSONArray -> (0 until data.length()).firstNotNullOfOrNull { index ->
+                data.optJSONObject(index)?.takeIf { it.optLong("id",-1)==id }
+            }
+            is JSONObject -> data
+            else -> null
+        } ?: return null
+        if (!fileIsAvailable(response)) return null
+        val pack = item(response)?.takeIf { it.id == id } ?: return null
+        return resolveFile(pack,title,requireMatch,saved,hint)
+    }
+
+    private fun resolveFile(pack: TorBoxItem, title: PlaybackTitle, requireMatch: Boolean, saved: Boolean, hint: StreamChoice?): String? {
+            // A TorBox file ID is not the provider's zero-based file index.
+            val season = title.lookupSeason ?: title.season
+            val episode = title.lookupEpisode ?: title.episode
+            val possible = pack.files.filter { chooseFile(listOf(it),season,episode) != null }
+            val named = hint?.fileName.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+            val filtered = possible.filter { file ->
+                (named.isEmpty() || file.name.substringAfterLast('/').equals(named,ignoreCase = true)) &&
+                    (hint?.bytes == null || file.bytes == hint.bytes) &&
+                    (hint?.fileIndex == null || file.sourceIndex == null || file.sourceIndex == hint.fileIndex)
+            }
+            val selected = filtered.singleOrNull() ?: return null
+            if (hint?.fileIndex != null && selected.sourceIndex == null && named.isEmpty() &&
+                hint.bytes == null && episode == null && pack.files.size>1) return null
             val match = Edition.evaluate(title, "${pack.name} ${selected.name}", requireMatch, saved)
             if (match.blocked || (requireMatch && !match.auto)) return null
-            return fileUrl(id, selected.id)
-        }
-        return null
+            return fileUrl(pack.id, selected.id)
     }
 
     private fun api(
@@ -129,7 +146,7 @@ internal class TorBoxClient(context: Context) {
             if (token != null) put("Authorization", "Bearer $token")
             if (type != null) put("Content-Type", type)
         }
-        val response = OnibiHttp.request(BASE + path, method, headers, body)
+        val response = requests.execute { OnibiHttp.request(BASE + path, method, headers, body, followRedirects=false) }
         if (response.code == 401 || response.code == 403) {
             throw ServiceError("TorBox denied the request. Check your account or reconnect it.")
         }
@@ -162,7 +179,7 @@ internal class TorBoxClient(context: Context) {
                 record.optString("name").substringAfterLast('/')
             }
             if (fileId < 0 || name.substringAfterLast('.').lowercase() !in VIDEO_TYPES) return@mapNotNull null
-            TorBoxFile(fileId, name, record.optLong("size"))
+            TorBoxFile(fileId, name, record.optLong("size"), record.optInt("file_index",-1).takeIf { it >= 0 })
         }
         return TorBoxItem(id, entry.optString("name").ifBlank { "TorBox item" }, files)
     }

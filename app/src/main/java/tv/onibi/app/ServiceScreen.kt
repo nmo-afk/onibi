@@ -21,6 +21,7 @@ internal abstract class ServiceScreen : Activity() {
     protected lateinit var tv: TvStyle
     private val worker = Executors.newSingleThreadExecutor()
     private val focusable = mutableListOf<View>()
+    private var pendingRequest: java.util.concurrent.Future<*>? = null
     private var busy = false
     private var requestGeneration = 0
     private var status: TextView? = null
@@ -135,6 +136,8 @@ internal abstract class ServiceScreen : Activity() {
 
     protected fun cancelRequest(): Boolean {
         val wasBusy = busy
+        pendingRequest?.cancel(true)
+        pendingRequest = null
         requestGeneration++
         busy = false
         return wasBusy
@@ -145,7 +148,7 @@ internal abstract class ServiceScreen : Activity() {
         busy = true
         val generation = ++requestGeneration
         message(label)
-        worker.execute {
+        pendingRequest = worker.submit {
             val result = runCatching(work)
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != requestGeneration) return@runOnUiThread
@@ -176,9 +179,10 @@ internal abstract class ServiceScreen : Activity() {
     ): Intent = Intent(this, PreviewActivity::class.java).apply {
             putExtra(PreviewActivity.EXTRA_TITLE, title)
             putExtra(PreviewActivity.EXTRA_SUBTITLE, subtitle)
-            putExtra(PreviewActivity.EXTRA_STREAM_URL, url)
+            if (url.isNotBlank()) putExtra("play_token", PlaySession.claim(url))
             putExtra(PreviewActivity.EXTRA_LIVE, live)
             if (tracking != null) {
+                copyIdentity(tracking)
                 putExtra(PreviewActivity.EXTRA_TRAKT_IMDB, tracking.imdbId)
                 if (tracking.season != null) putExtra(PreviewActivity.EXTRA_SEASON, tracking.season)
                 if (tracking.episode != null) putExtra(PreviewActivity.EXTRA_EPISODE, tracking.episode)
@@ -188,6 +192,24 @@ internal abstract class ServiceScreen : Activity() {
 
     private fun full(top: Int = 0) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
         topMargin = tv.dp(top)
+    }
+
+    private val reminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val remind = object : Runnable {
+        override fun run() {
+            MatchReminders.showDue(this@ServiceScreen)
+            reminderHandler.postDelayed(this, 60_000)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reminderHandler.post(remind)
+    }
+
+    override fun onPause() {
+        reminderHandler.removeCallbacks(remind)
+        super.onPause()
     }
 
     override fun onDestroy() {

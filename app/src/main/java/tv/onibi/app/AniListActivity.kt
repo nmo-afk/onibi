@@ -7,7 +7,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 
 internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String,
-    val posterUrl: String?, val backdropUrl: String?, val genres: List<String>)
+    val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null)
 
 internal class AniListClient(context: Context) {
     private val secrets = OnibiSecrets(context)
@@ -75,7 +75,22 @@ internal class AniListClient(context: Context) {
             ) return@mapNotNull null
             val detail = if (row == "Next Up") "Next episode ${progress + 1}"
                 else if (total > 0) "$progress / $total episodes" else "$progress episodes watched"
-            entry(media, detail)
+            entry(media, detail)?.copy(next=progress+1)
+        }
+    }
+
+    fun search(term: String): List<AnimeTitle> {
+        val results = query("""
+            query (${'$'}term: String!) {
+                Page(perPage: 15) {
+                    media(type: ANIME, isAdult: false, search: ${'$'}term) {
+                        id title { english romaji } episodes seasonYear genres isAdult nextAiringEpisode { episode }
+                    }
+                }
+            }
+        """.trimIndent(),JSONObject().put("term",term)).optJSONObject("Page")?.optJSONArray("media") ?: return emptyList()
+        return (0 until results.length()).mapNotNull { i ->
+            results.optJSONObject(i)?.let { entry(it,it.optString("seasonYear","AniList")) }
         }
     }
 
@@ -101,7 +116,7 @@ internal class AniListClient(context: Context) {
               Page(perPage: 20) {
                 media(type: ANIME, isAdult: false, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
                       sort: ${'$'}sort, genre: ${'$'}genre) {
-                  id title { english romaji } seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
+                  id title { english romaji } episodes nextAiringEpisode { episode } seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
                 }
               }
             }
@@ -133,7 +148,8 @@ internal class AniListClient(context: Context) {
             media.optJSONObject("coverImage")?.opt("large") as? String, media.opt("bannerImage") as? String,
             media.optJSONArray("genres")?.let { list ->
                 (0 until list.length()).mapNotNull { list.opt(it) as? String }
-            }.orEmpty())
+            }.orEmpty(), total=media.optInt("episodes").takeIf { it>0 },
+            unaired=media.optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it>0 })
     }
 
     private fun query(source: String, variables: JSONObject = JSONObject(), token: String? = null): JSONObject {
@@ -238,7 +254,7 @@ internal class AniListActivity : ServiceScreen() {
         chosenTitle = title
         screen(title.title, title.subtitle) {
             if (title.description.isNotBlank()) note(title.description)
-            note("Episode playback from this list needs a verified match with a stream provider.")
+            action("Match series and choose episode") { startActivity(AnimeMappingActivity.request(this@AniListActivity,title)) }
             action("Back to list") { list("anime:${title.id}") }
         }
     }

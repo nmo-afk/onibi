@@ -9,7 +9,22 @@ import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
-internal class ServiceError(message: String) : IOException(message)
+internal open class ServiceError(message: String) : IOException(message)
+
+internal class RequestGroup {
+    private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+    @Volatile private var cancelled = false
+    fun attach(connection: HttpURLConnection) {
+        active.add(connection)
+        if (cancelled || Thread.currentThread().isInterrupted) throw ServiceError("Request cancelled.")
+    }
+    fun detach(connection: HttpURLConnection) { active.remove(connection) }
+    fun cancel() {
+        cancelled = true
+        active.forEach { runCatching { it.disconnect() } }
+        active.clear()
+    }
+}
 
 internal object OnibiHttp {
     data class Response(
@@ -25,12 +40,15 @@ internal object OnibiHttp {
         method: String = "GET",
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
-        followRedirects: Boolean = true
+        followRedirects: Boolean = true,
+        group: RequestGroup? = null
     ): Response {
         var location = parseUrl(url)
         repeat(4) {
             val connection = location.toURL().openConnection() as HttpURLConnection
             try {
+                group?.attach(connection)
+                if (Thread.currentThread().isInterrupted) throw ServiceError("Request cancelled.")
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 8_000
                 connection.readTimeout = 12_000
@@ -47,6 +65,7 @@ internal object OnibiHttp {
                     connection.outputStream.use { it.write(bytes) }
                 }
                 val code = connection.responseCode
+                if (code==429) return Response(code,"",retryAfterSeconds=retryAfterSeconds(connection.getHeaderField("Retry-After")))
                 if (followRedirects && code in listOf(301, 302, 303, 307, 308) && method == "GET") {
                     val destination = connection.getHeaderField("Location")
                         ?.let { runCatching { parseUrl(location.resolve(it).toString()) }.getOrNull() }
@@ -81,6 +100,7 @@ internal object OnibiHttp {
             } catch (_: IOException) {
                 throw ServiceError("Couldn’t reach the service. Check your connection and try again.")
             } finally {
+                group?.detach(connection)
                 connection.disconnect()
             }
         }
@@ -105,7 +125,7 @@ internal object OnibiHttp {
 
     fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
-    private fun retryAfterSeconds(header: String?): Long? {
+    internal fun retryAfterSeconds(header: String?): Long? {
         val value = header?.trim() ?: return null
         value.toLongOrNull()?.let { return it.takeIf { seconds -> seconds >= 0 } }
         return runCatching {

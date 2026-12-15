@@ -14,13 +14,14 @@ internal class XtreamAccount private constructor(
     val base: String,
     val username: String,
     val password: String,
-    val format: String
+    val format: String,
+    val zone: String = "UTC"
 ) {
     val cleartext: Boolean get() = base.startsWith("http://")
 
-    fun withFormats(formats: List<String>): XtreamAccount {
+    fun withFormats(formats: List<String>, timezone: String = zone): XtreamAccount {
         val extension = if (formats.any { it.equals("m3u8", ignoreCase = true) }) "m3u8" else "ts"
-        return XtreamAccount(base, username, password, extension)
+        return XtreamAccount(base, username, password, extension, runCatching { java.time.ZoneId.of(timezone).id }.getOrDefault("UTC"))
     }
 
     fun apiUrl(action: String? = null, vararg extra: Pair<String, String>): String {
@@ -38,11 +39,30 @@ internal class XtreamAccount private constructor(
         return "$base/live/$user/$pass/$streamId.$format"
     }
 
+    val scope by lazy { opaque("$base|$username") }
+
+    fun videoUrl(media: String, id: String, extension: String): String {
+        require(media == "movie" || media == "series")
+        require(id.matches(Regex("[0-9]{1,20}")) && extension.matches(Regex("[a-zA-Z0-9]{1,8}")))
+        return "$base/$media/${path(username)}/${path(password)}/$id.$extension"
+    }
+
+    fun replayUrl(item: XtreamChannel, p: XtreamProgramme, now: Long): String {
+        require(item.canReplay(p, now) && item.id.matches(Regex("[0-9]+")))
+        val stamp = java.time.Instant.ofEpochSecond(p.start).atZone(java.time.ZoneId.of(zone))
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd:HH-mm", java.util.Locale.ROOT))
+        val minutes = (p.end - p.start + 59) / 60
+        return "$base/timeshift/${path(username)}/${path(password)}/$minutes/$stamp/${item.id}.ts"
+    }
+
+    fun xmlUrl() = apiUrl().replace("/player_api.php?", "/xmltv.php?")
+    private fun path(value: String) = encode(value).replace("+", "%20")
+
     fun asPreference(): String = JSONObject()
         .put("base", base)
         .put("username", username)
         .put("password", password)
-        .put("format", format)
+        .put("format", format).put("zone", zone)
         .toString()
 
     override fun toString(): String = "XtreamAccount"
@@ -65,7 +85,7 @@ internal class XtreamAccount private constructor(
         fun fromPreference(saved: String): XtreamAccount {
             val data = JSONObject(saved)
             return create(data.getString("base"), data.getString("username"), data.getString("password"))
-                .withFormats(listOf(data.optString("format")))
+                .withFormats(listOf(data.optString("format")), data.optString("zone", "UTC"))
         }
 
         private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
@@ -73,15 +93,24 @@ internal class XtreamAccount private constructor(
 }
 
 internal data class XtreamGroup(val id: String?, val name: String)
-internal data class XtreamChannel(val id: String, val name: String, val number: String?)
+internal data class XtreamChannel(
+    val id: String, val name: String, val number: String?,
+    val guideId: String = "", val archiveDays: Int = 0, val groupId: String = ""
+) {
+    fun canReplay(show: XtreamProgramme, now: Long) =
+        archiveDays > 0 && show.start >= now - archiveDays * 86400L &&
+            show.end <= now && show.end - show.start in 1L..86400L
+}
 internal data class XtreamProgramme(val title: String, val start: Long, val end: Long) {
+    fun shift(seconds: Long) = if (seconds==0L) this else copy(start=start+seconds,end=end+seconds)
     val categories by lazy { Sports.categories(title) }
 }
 internal class XtreamError(message: String) : Exception(message)
 
 internal class XtreamClient {
     fun connect(account: XtreamAccount): XtreamAccount {
-        val user = requestObject(account.apiUrl()).optJSONObject("user_info")
+        val info = requestObject(account.apiUrl())
+        val user = info.optJSONObject("user_info")
             ?: throw XtreamError("The provider did not return Xtream account information.")
         val auth = user.optString("auth")
         val status = user.optString("status")
@@ -89,7 +118,8 @@ internal class XtreamClient {
             throw XtreamError("The provider did not accept this account. Check the login and subscription.")
         }
         val formats = user.optJSONArray("allowed_output_formats") ?: JSONArray()
-        return account.withFormats((0 until formats.length()).map { formats.optString(it) })
+        return account.withFormats((0 until formats.length()).map { formats.optString(it) },
+            info.optJSONObject("server_info")?.optString("timezone") ?: "UTC")
     }
 
     fun groups(account: XtreamAccount): List<XtreamGroup> {
@@ -107,16 +137,19 @@ internal class XtreamClient {
 
     fun channels(account: XtreamAccount, group: XtreamGroup): List<XtreamChannel> {
         val filter = group.id?.let { arrayOf("category_id" to it) } ?: emptyArray()
-        val streams = requestList(account.apiUrl("get_live_streams", *filter))
-        return buildList {
-            for (index in 0 until streams.length()) {
-                val item = streams.optJSONObject(index) ?: continue
-                val id = item.nonEmpty("stream_id")?.takeIf { it.all(Char::isDigit) } ?: continue
-                val name = item.nonEmpty("name") ?: continue
-                if (group.id != null && item.nonEmpty("category_id")?.let { it != group.id } == true) continue
-                add(XtreamChannel(id, name, item.nonEmpty("num")))
-            }
-        }.distinctBy(XtreamChannel::id)
+        val result = linkedMapOf<String, XtreamChannel>()
+        ProviderData.rows(account.apiUrl("get_live_streams", *filter)) { item ->
+            val id = item["stream_id"]?.takeIf { it.matches(Regex("[0-9]{1,20}")) } ?: return@rows
+            val name = item["name"]?.take(180)?.takeIf { it.isNotBlank() } ?: return@rows
+            if (group.id != null && item["category_id"]?.let { it != group.id } == true) return@rows
+            if (result.size >= 50_000) throw XtreamError("This playlist is too large. Choose a smaller group.")
+            val days = if (item["tv_archive"] in setOf("1","true"))
+                item["tv_archive_duration"]?.toIntOrNull()?.coerceIn(0, 31) ?: 0 else 0
+            val guide = item["epg_channel_id"].orEmpty().take(200)
+                .takeUnless { it.lowercase() in setOf("0","null","none","n/a","-") }.orEmpty()
+            result[id] = XtreamChannel(id, name, item["num"], guide, days, item["category_id"].orEmpty())
+        }
+        return result.values.toList()
     }
 
     fun guide(account: XtreamAccount, channel: XtreamChannel): List<XtreamProgramme> {
@@ -136,7 +169,7 @@ internal class XtreamClient {
 
     private fun request(url: String): String {
         val response = try {
-            OnibiHttp.request(url)
+            ProviderData.request(url)
         } catch (_: IOException) {
             throw XtreamError("Couldn’t reach the Xtream server. Check the address and your network.")
         }

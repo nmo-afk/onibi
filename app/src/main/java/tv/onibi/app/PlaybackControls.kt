@@ -28,14 +28,18 @@ internal fun playbackTime(ms: Long): String {
 internal enum class PlaybackIssue(val message: String, val transient: Boolean = false) {
     NETWORK("Connection interrupted", true),
     SERVER("Source temporarily unavailable", true),
+    RATE_LIMITED("Source is limiting requests. Try again later", true),
     EXPIRED("Source expired or access denied"),
     UNSUPPORTED("Unsupported format or decoder"),
     UNAVAILABLE("Source unavailable");
 
+    val canRetryNow get() = transient && this != RATE_LIMITED
+
     companion object {
         fun classify(code: Int, http: Int?): PlaybackIssue = when {
             http == 401 || http == 403 || http == 410 -> EXPIRED
-            http == 408 || http == 429 || http in 500..599 -> SERVER
+            http == 429 -> RATE_LIMITED
+            http == 408 || http in 500..599 -> SERVER
             http != null -> UNAVAILABLE
             code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                 code == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
@@ -67,11 +71,24 @@ internal class PlaybackStats(private val startedAt: Long) {
 
     fun seek() { seeking = true }
 
-    fun state(playing: Boolean, buffering: Boolean, wantsPlay: Boolean) {
-        if (running && buffering && wantsPlay && !seeking && firstFrameMs != null) stalls++
+    var dropped = 0
+    private var elapsed = 0L
+    private var since: Long? = null
+    fun state(playing: Boolean, buffering: Boolean, wantsPlay: Boolean, now: Long = System.nanoTime()/1_000_000L) {
+        if (!wantsPlay || !buffering || seeking) {
+            since?.let { elapsed += (now-it).coerceAtLeast(0) }
+            since = null
+        }
+        if (running && buffering && wantsPlay && !seeking && firstFrameMs != null && since == null) {
+            stalls++
+            since = now
+        }
         if (playing) seeking = false
         running = playing
     }
 
-    fun summary() = "First frame  ${firstFrameMs?.let { "$it ms" } ?: "—"}    ·    Stalls  $stalls"
+    fun summary(now: Long = System.nanoTime()/1_000_000L): String {
+        val total = elapsed + (since?.let { (now-it).coerceAtLeast(0) } ?: 0L)
+        return "First frame  ${firstFrameMs?.let { "$it ms" } ?: "—"}    ·    Stalls  $stalls ($total ms)    ·    Dropped  $dropped"
+    }
 }

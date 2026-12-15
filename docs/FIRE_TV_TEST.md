@@ -1,6 +1,25 @@
-# Onibi 0.5.0 for Fire TV
+# Fire TV test plan
 
-For a first install, use **Onibi-0.5.0.apk**. This debug build opens as **Onibi** and uses the standard package `tv.onibi.app`. The public metadata endpoint is configured. No account sign-in is needed to check the catalogue and artwork. Personal playback sources are configured separately in Settings.
+## 0.6.0-dev · Awaiting approval
+
+No build, test, installation or live provider work has been completed for these sources. Start the relevant phase only after approval. Record the exact source revision, package, device, settings and outcome. A prior APK cannot validate this revision.
+
+| Phase | Proposed work | Expected result |
+| --- | --- | --- |
+| Offline | Compile the source, run the local suite and lint, including ReleaseRulesTest and ReleaseStateTest. | Compiler and test results are recorded before device work. All fixtures use synthetic IDs. |
+| Offline | Use fixtures for 429 and connection failures. Cancel searches and leave the picker during a delayed response. | No warm-up, retry loop or late playback. A known TorBox cooldown survives relaunch. Never trigger throttling against a live service. |
+| Remote | Check the sample clip, Home, Back, held Select, changing rows, Search all, original layout reset and language defaults. | Focus stays on the selected item, and one key press produces one action. |
+| Identity | Compare Ghosts US and UK, the two Avatar series and episode 13 mapped to Part 2 episode 1. | Incorrect editions and episode numbers are excluded. Removing the mapping invalidates its playback request. |
+| Progress | Pause offline, reopen, compare a newer remote checkpoint, complete an episode, then reconnect a different account. | One eligible episode per series. No advance into an unreleased episode. Pending changes remain account-specific. |
+| Guide | Use a controlled guide across a clock change. Interrupt import, relabel a channel, shift time and try a replay inside and outside its archive. | The previous import survives. Only the displayed time shifts. The archive receives the original instant. |
+| Player | Compare a cold and warm start, pause, seek, switch source and review Info. Try one primary live feed and an explicitly selected alternate. | Only the selected stream is opened. Channel navigation keeps one player. Compare first picture, stalls, dropped frames and sound. |
+| Accounts | With separate approval for live calls, verify sign-in, guide coverage and one authorised cached selection. | Record request counts and errors without recording secrets, playback links or account details. Stop at the first refusal. |
+
+## Historical instructions for the 0.5.1 build
+
+The remainder describes the previous build. Its APK and expected results apply to 0.5.1 only.
+
+For a first install, use **Onibi-0.5.1.apk**. This debug build opens as **Onibi** and uses the standard package `tv.onibi.app`. The public metadata endpoint is configured. No account sign-in is needed to check the catalogue and artwork. Personal playback sources are configured separately in Settings.
 
 This APK updates the standard Onibi 0.4.0 build signed with the same key. **Onibi Test** is a separate app. Its accounts and preferences stay in that installation.
 
@@ -10,7 +29,7 @@ Connect ADB to the Fire TV on the same network and accept the prompt on the TV. 
 
 ```powershell
 adb connect FIRE_TV_IP:5555
-adb install -r Onibi-0.5.0.apk
+adb install -r Onibi-0.5.1.apk
 ```
 
 Open **Onibi** from Apps or launch it directly with ADB.
@@ -70,12 +89,14 @@ Use the [project build setup](../README.md#build-locally-on-windows) including t
 
 Use the same signing key for in-place updates. To keep two installations on a development device, the optional Gradle property `-PonibiSideBySide=true` builds **Onibi Test** with separate settings. Skip this property for the standard installation.
 
-## 0.5.0 playback and guide checks
+## 0.5.1 playback and guide checks
 
-Use **Onibi-Test-0.5.0.apk** to keep an existing installation separate. The test app starts with its own settings.
+Use **Onibi-Test-0.5.1.apk** to keep an existing installation separate. The test app starts with its own settings.
 
 | Check | Expected result |
 | --- | --- |
+| Open playback settings before changing any preferences. | Both autoplay switches, fallback and fastest provider start off. |
+| Run the TorBoxRequestsTest suite with simulated HTTP 429 responses. | A second screen and a new client respect the cooldown. The player offers no immediate retry and does not switch sources. |
 | Enable a slow provider and a faster one. Open Choose a source. | Results arrive in batches. Focus stays on the highlighted stream. Selecting a file bypasses automatic fallback. |
 | Enable autoplay and fallback with an unsupported first stream and a playable alternative. | A permanent error before video starts advances to a distinct source. Back cancels. A temporary network problem offers retry. |
 | Try the same title with fallback disabled. | Only the chosen source is attempted. The Info panel measures time from the search or manual pick until the first frame. |

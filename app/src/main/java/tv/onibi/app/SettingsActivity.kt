@@ -30,13 +30,16 @@ internal class SettingsActivity : ServiceScreen() {
             }
             toggle("Play movies automatically", "autoplay_movie")
             toggle("Play episodes automatically", "autoplay_episode")
-            toggle("Try another source if playback cannot start", "autoplay_fallback", true)
+            toggle("Try another source if playback cannot start", "autoplay_fallback")
             toggle("Require edition evidence for all autoplay", "strict_edition")
             toggle("Autoplay from the fastest provider", "fast_provider")
             action("Clear device playback history and recommendations") {
                 getSharedPreferences("device_progress", MODE_PRIVATE).edit().clear().apply()
                 getSharedPreferences("source_history", MODE_PRIVATE).edit().clear().apply()
                 getSharedPreferences("viewing_seeds", MODE_PRIVATE).edit().clear().apply()
+                TraktClient(this@SettingsActivity).connectionKey()?.let {
+                    getSharedPreferences("viewing_seeds_$it",MODE_PRIVATE).edit().clear().apply()
+                }
                 message("Device playback history cleared.")
             }
             val resolution = settings.getInt("max_resolution", 0)
@@ -44,6 +47,15 @@ internal class SettingsActivity : ServiceScreen() {
                 val choices = listOf(0, 2160, 1080, 720)
                 settings.edit().putInt("max_resolution", choices[(choices.indexOf(resolution) + 1) % choices.size]).apply()
                 showSettings()
+            }
+            destination("Audio and subtitle defaults","audio",PlaybackPreferences::class.java)
+            destination("Home rows and personal lists","rows",HomeRowsActivity::class.java)
+            destination("Pending Trakt changes","sync",SyncActivity::class.java)
+            destination("Search all","search",SearchActivity::class.java)
+            destination("My teams and spelling variants","teams",TeamsActivity::class.java)
+            if (xtream()!=null) {
+                destination("Sports","sports",SportsBoard::class.java)
+                destination("Saved provider library","library",VideoLibrary::class.java)
             }
         }
     }

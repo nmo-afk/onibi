@@ -1,5 +1,7 @@
 package tv.onibi.app
 
+import android.content.Intent
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.res.ColorStateList
@@ -35,8 +37,22 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import androidx.media3.ui.PlayerView
 import java.util.concurrent.Executors
+
+@OptIn(UnstableApi::class)
+internal object PlaybackLoadPolicy : DefaultLoadErrorHandlingPolicy() {
+    fun status(error: Throwable) = generateSequence(error) { it.cause }.take(10)
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long =
+        if (loadErrorInfo.exception is LivePlaylist || status(loadErrorInfo.exception) == 429) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+
+    override fun isEligibleForFallback(exception: java.io.IOException): Boolean =
+        status(exception) != 429 && super.isEligibleForFallback(exception)
+}
 
 @OptIn(UnstableApi::class)
 class PreviewActivity : Activity() {
@@ -75,23 +91,77 @@ class PreviewActivity : Activity() {
                 time.text = listOf(playbackTime(now), playbackTime(duration)).joinToString("  /  ")
                 progress.progress = (now * progress.max / duration).toInt()
             }
-            if (details.visibility == View.VISIBLE) details.text = stats.summary()
+            if (details.visibility == View.VISIBLE) details.text = diagnostics()
             if (active.isPlaying) panel.postDelayed(this, 500)
         }
     }
     private var rendered = false
-    private val saveSource = Runnable {
-        val entry = trackedTitle
-        val hash = intent.getStringExtra("source_hash")
-        if (entry != null && hash != null && rendered && player?.isPlaying == true) {
-            SourceMemory(this).remember(entry, hash)
-            ViewingHistory(this).record(entry.series, intent)
+    private var viewingMs = 0L
+    private var lastSave = 0L
+    private var previousTime = -1L
+    private var previousPosition = 0L
+    private var remembered = false
+    private var nextOffered = false
+    private var lastSavedPosition = -1L
+    private val accountKey by lazy { tracker.connectionKey() }
+    private val progressStore by lazy { LocalProgress(this,accountKey) }
+    private val sample = object : Runnable {
+        override fun run() {
+            val active = player ?: return
+            val title = trackedTitle ?: return
+            if (!active.isPlaying || !rendered) return
+            val now = SystemClock.elapsedRealtime()
+            val current = active.currentPosition
+            if (previousTime >= 0L) {
+                val delta = current - previousPosition
+                val wall = (now-previousTime).coerceIn(0L,2_000L)
+                if (delta in 1L..(wall+300L)) viewingMs += minOf(delta,wall)
+            }
+            previousPosition = current
+            previousTime = now
+            if (!remembered && viewingMs >= 10_000 && AnimeBinding.permits(this@PreviewActivity,title)) {
+                remembered = true
+                intent.getStringExtra("source_hash")?.let { SourceMemory(this@PreviewActivity).remember(title,it) }
+                ViewingHistory(this@PreviewActivity).record(title.series,intent)
+            }
+            if (viewingMs-lastSave >= 15_000) {
+                checkpoint(active)
+                lastSave = viewingMs
+            }
+            panel.postDelayed(this,1000)
         }
+    }
+    private fun checkpoint(active: Player) {
+        if (!rendered || active.duration <= 0 || viewingMs < 1_000) return
+        if (lastSavedPosition==active.currentPosition) return
+        lastSavedPosition=active.currentPosition
+        trackedTitle?.let { progressStore.save(it,active.currentPosition,active.duration) }
     }
 
     private fun observePlaying() {
-        panel.removeCallbacks(saveSource)
-        if (rendered && player?.isPlaying == true && trackedTitle != null) panel.postDelayed(saveSource, 10_000)
+        panel.removeCallbacks(sample)
+        previousTime = -1
+        if (rendered && player?.isPlaying == true && trackedTitle != null) sample.run()
+    }
+
+    private val guideWorker = Executors.newSingleThreadExecutor()
+    @Volatile private var ambiguousLive: String? = null
+    private var correctedLive = false
+    private var liveRecovered = false
+    private var preparedMs: Long? = null
+    private var openedAt = 0L
+    private var firstFrameAt: Long? = null
+    private var recovery = ""
+    private val isTorBox by lazy {
+        val host = streamToken?.let { PlaySession.read(it) }?.let { runCatching { Uri.parse(it).host?.lowercase() }.getOrNull() }
+        intent.getBooleanExtra("torbox_playback",false) || host=="torbox.app" || host?.endsWith(".torbox.app")==true
+    }
+    private val streamToken by lazy { intent.getStringExtra("play_token") }
+    private val archive by lazy {
+        val id = intent.getStringExtra("archive_id") ?: return@lazy null
+        val channel = XtreamChannel(id,"",null,archiveDays=intent.getIntExtra("archive_days",0))
+        val programme = XtreamProgramme("",intent.getLongExtra("archive_from",0),intent.getLongExtra("archive_end",0))
+        runCatching { liveAccount?.replayUrl(channel,programme,epochNow()) }.getOrNull().orEmpty()
     }
 
     private var reportedStart = false
@@ -103,8 +173,12 @@ class PreviewActivity : Activity() {
     private val liveAccount by lazy {
         OnibiSecrets(this).read(XtreamActivity.KEY)?.let { runCatching { XtreamAccount.fromPreference(it) }.getOrNull() }
     }
-    private val streamUrl: String? get() = if (live && channelIndex in channelIds.indices)
-        liveAccount?.playbackUrl(channelIds[channelIndex]).orEmpty() else intent.getStringExtra(EXTRA_STREAM_URL)
+    private val streamUrl: String? get() = when {
+        live && channelIndex in channelIds.indices -> liveAccount?.playbackUrl(channelIds[channelIndex]).orEmpty()
+        intent.hasExtra("archive_id") -> archive.orEmpty()
+        intent.hasExtra("play_token") -> streamToken?.let { PlaySession.read(it) }.orEmpty()
+        else -> intent.getStringExtra(EXTRA_STREAM_URL)
+    }
     private val live by lazy { intent.getBooleanExtra(EXTRA_LIVE, false) }
     private val resumePercent by lazy { intent.getDoubleExtra(EXTRA_RESUME, -1.0).takeIf { it > 0.0 && it < 100.0 } }
     private val tracker by lazy { TraktClient(applicationContext) }
@@ -115,16 +189,21 @@ class PreviewActivity : Activity() {
             intent.getStringExtra(EXTRA_TITLE).orEmpty(), intent.getStringExtra(EXTRA_SUBTITLE).orEmpty(), id,
             intent.getIntExtra(EXTRA_SEASON, -1).takeIf { it >= 0 },
             intent.getIntExtra(EXTRA_EPISODE, -1).takeIf { it > 0 }
-        )
+        ).fromRequest(intent).takeIf { AnimeBinding.permits(this,it) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         channelIndex = savedInstanceState?.getInt("channel") ?: intent.getIntExtra("channel_index", -1)
-        rendered = savedInstanceState?.getBoolean("rendered") == true
+        rendered = false
+        accountKey
+        nextOffered = savedInstanceState?.getBoolean("nextOffered") == true
+        correctedLive = savedInstanceState?.getBoolean("corrected") == true
+        liveRecovered = savedInstanceState?.getBoolean("recovered") == true
         position = savedInstanceState?.getLong("position") ?: 0L
         playWhenReady = savedInstanceState?.getBoolean("resume") ?: true
         resumeApplied = savedInstanceState?.getBoolean("resumeApplied") ?: false
+        if (savedInstanceState?.getBoolean("rate_limited") == true) issue = PlaybackIssue.RATE_LIMITED
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         playerView = PlayerView(this).apply { useController = false }
@@ -169,6 +248,19 @@ class PreviewActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (issue == PlaybackIssue.RATE_LIMITED || (isTorBox && TorBoxRequests(applicationContext).blocked())) {
+            issue = PlaybackIssue.RATE_LIMITED
+            showPanel()
+            return
+        }
+        if (intent.hasExtra("play_token") && streamUrl.isNullOrEmpty()) {
+            finish()
+            return
+        }
+        if (intent.hasExtra(EXTRA_TRAKT_IMDB) && trackedTitle==null) {
+            finish()
+            return
+        }
         val localClip = streamUrl == null
         val uri = if (localClip) Uri.parse("android.resource://$packageName/${R.raw.onibi_preview}")
             else runCatching { Uri.parse(OnibiHttp.parseUrl(streamUrl.orEmpty()).toString()) }.getOrNull()
@@ -178,17 +270,33 @@ class PreviewActivity : Activity() {
             return
         }
         issue = null
+        TmdbArtworkView.cancelPrefetch()
+        if (BrowsePerformance.light) TmdbArtworkView.trimCache()
         val transport = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10_000).setReadTimeoutMs(15_000)
-        val sources = DefaultMediaSourceFactory(DefaultDataSource.Factory(this, transport))
+        val base = DefaultDataSource.Factory(this,transport)
+        val input = if (live && channelIndex >= 0) androidx.media3.datasource.DataSource.Factory {
+            LiveFormat(base.createDataSource()) { ambiguousLive }
+        } else base
+        ambiguousLive = uri.toString().takeIf { live && !correctedLive && !isHls(it,null) && !intent.getBooleanExtra("hls",false) }
+        val policy = if (isTorBox) object : DefaultLoadErrorHandlingPolicy(0) {
+            override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo) = C.TIME_UNSET
+            override fun isEligibleForFallback(exception: java.io.IOException) = false
+        } else PlaybackLoadPolicy
+        val sources = DefaultMediaSourceFactory(input).setLoadErrorHandlingPolicy(policy)
         val media = MediaItem.Builder().setUri(uri).apply {
-            if (intent.getBooleanExtra("hls", false) || isHls(uri.toString(), null)) setMimeType(MimeTypes.APPLICATION_M3U8)
+            if (correctedLive || intent.getBooleanExtra("hls", false) || isHls(uri.toString(), null)) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
         val session = ExoPlayer.Builder(this).setMediaSourceFactory(sources).build()
         player = session
         playerView.player = session
         session.setAudioAttributes(AudioAttributes.DEFAULT, true)
-        selectedTracks?.let { session.trackSelectionParameters = it }
+        session.trackSelectionParameters = selectedTracks ?: PlaybackPreferences.defaults(this, session.trackSelectionParameters)
+        session.addAnalyticsListener(object : AnalyticsListener {
+            override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                if (player === session) stats.dropped += droppedFrames
+            }
+        })
         if (localClip) session.repeatMode = Player.REPEAT_MODE_ONE
         val resume = resumePercent
         val shouldSeek = !live && !localClip && !resumeApplied && resume != null
@@ -203,12 +311,21 @@ class PreviewActivity : Activity() {
             override fun onRenderedFirstFrame() {
                 if (session !== player) return
                 rendered = true
-                stats.firstFrame(SystemClock.elapsedRealtime())
+                ambiguousLive = null
+                val now = SystemClock.elapsedRealtime()
+                if (firstFrameAt==null) firstFrameAt = (now-openedAt).coerceAtLeast(0)
+                stats.firstFrame(now)
                 observePlaying()
                 if (session.isPlaying && !reportedStart) reportedStart = report("start", session)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (session !== player) return
+                if (playbackState==Player.STATE_READY && preparedMs==null) preparedMs=(SystemClock.elapsedRealtime()-openedAt).coerceAtLeast(0)
+                if (playbackState == Player.STATE_ENDED) {
+                    pauseTracking(session)
+                    offerNext(session)
+                }
                 if (playbackState != Player.STATE_READY || !shouldSeek || resumeApplied) return
                 resumeApplied = true
                 if (session.duration > 0 && session.isCurrentMediaItemSeekable) {
@@ -223,12 +340,41 @@ class PreviewActivity : Activity() {
                     reportedStart = report("start", session)
                 }
             }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (session === player && !playWhenReady && rendered) pauseTracking(session)
+            }
             override fun onPlayerError(error: PlaybackException) {
-                val response = generateSequence<Throwable>(error) { it.cause }.take(10)
-                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 if (session !== player || isFinishing) return
-                val failure = PlaybackIssue.classify(error.errorCode, response?.responseCode)
-                if (shouldSwitch(intent.getBooleanExtra("allow_next", false), rendered, failure)) {
+                val http = PlaybackLoadPolicy.status(error)
+                val current = streamUrl
+                if (live && http == null && session.playWhenReady && channelIndex in channelIds.indices && current != null) {
+                    if (!correctedLive && !rendered && ambiguousLive == current &&
+                        generateSequence<Throwable>(error) { it.cause }.take(10).any { it is LivePlaylist }) {
+                        ambiguousLive = null
+                        correctedLive = true
+                        recovery = "Live playlist detected"
+                        session.stop()
+                        session.setMediaItem(MediaItem.Builder().setUri(current).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+                        session.prepare()
+                        return
+                    }
+                    if (!liveRecovered && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                        liveRecovered = true
+                        recovery = "Returned to live edge"
+                        session.seekToDefaultPosition()
+                        session.prepare()
+                        return
+                    }
+                }
+                val failure = PlaybackIssue.classify(error.errorCode,http)
+                if (http==429 && isTorBox) {
+                    val retry = generateSequence<Throwable>(error) { it.cause }.take(10)
+                        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.headerFields
+                        ?.entries?.firstOrNull { it.key.equals("Retry-After",true) }?.value?.firstOrNull()
+                    TorBoxRequests(applicationContext).blockFor(OnibiHttp.retryAfterSeconds(retry))
+                    setResult(RESULT_CANCELED,Intent().putExtra("rate_limited",true))
+                }
+                if (!isTorBox && shouldSwitch(intent.getBooleanExtra("allow_next", false), rendered, failure)) {
                     setResult(NEXT_SOURCE)
                     finish()
                     return
@@ -240,13 +386,17 @@ class PreviewActivity : Activity() {
         session.setMediaItem(media, if (live) C.TIME_UNSET else position)
         session.playWhenReady = playWhenReady && !shouldSeek
         val now = SystemClock.elapsedRealtime()
+        openedAt = if (rendered) now else intent.getLongExtra("ready_at",now)
+        firstFrameAt = null
+        preparedMs = null
         stats = PlaybackStats(if (rendered) now else intent.getLongExtra("started_at", now))
         session.prepare()
         showPanel()
     }
 
     override fun onStop() {
-        panel.removeCallbacks(saveSource)
+        panel.removeCallbacks(sample)
+        ambiguousLive = null
         menu?.dismiss()
         menu = null
         panel.removeCallbacks(hidePanel)
@@ -258,40 +408,78 @@ class PreviewActivity : Activity() {
         active?.let {
             selectedTracks = it.trackSelectionParameters
             position = it.currentPosition
-            if (rendered && it.playbackState != Player.STATE_IDLE) {
-                trackedTitle?.let { title -> LocalProgress(this).save(title, position, it.duration) }
-            }
+            pauseTracking(it)
             if (resumeApplied || resumePercent == null) playWhenReady = it.playWhenReady
-            if (reportedStart) {
-                report("stop", it)
-                reportedStart = false
-            }
             it.release()
         }
         super.onStop()
     }
 
+    override fun onDestroy() {
+        if (isFinishing) streamToken?.let { PlaySession.release(it) }
+        guideWorker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun offerNext(active: Player) {
+        val current = trackedTitle ?: return
+        if (nextOffered || !current.series || !rendered || viewingMs<1000 || menu!=null) return
+        nextOffered = true
+        guideWorker.execute {
+            val next = progressStore.nextAfter(current) ?: return@execute
+            runOnUiThread {
+                if (active!==player || isFinishing || active.playbackState!=Player.STATE_ENDED || menu!=null) return@runOnUiThread
+                menu = AlertDialog.Builder(this).setTitle("Next episode · ${Edition.label(next)}")
+                    .setMessage("S${next.season} E${next.episode}  ·  ${next.title}")
+                    .setOnKeyListener(RemoteGuard())
+                    .setNegativeButton("Stay here",null)
+                    .setPositiveButton("Continue") { _,_ ->
+                        if (player===active && AnimeBinding.permits(this,next)) {
+                            setResult(RESULT_OK,Intent().putExtra("continue_episode",next.encodeTitle().toString()))
+                            finish()
+                        }
+                    }.setOnDismissListener { menu=null }.show()
+            }
+        }
+    }
+
+    private fun pauseTracking(active: Player) {
+        checkpoint(active)
+        if (!reportedStart) return
+        reportedStart = false
+        if (active.duration > 0) report(if (active.currentPosition.toDouble()/active.duration >= 0.95 && viewingMs >= 1000)
+            "stop" else "pause",active)
+    }
+
     private fun report(action: String, session: Player): Boolean {
         val entry = trackedTitle ?: return false
         val client = tracker
-        val key = client.connectionKey() ?: return false
+        val key = accountKey ?: return false
+        if (!AnimeBinding.permits(this,entry)) return false
         val duration = session.duration
         if (duration <= 0) return false
         val progress = session.currentPosition * 100.0 / duration.toDouble()
+        val app = applicationContext
         trackerQueue.execute {
-            if (client.connectionKey() == key) runCatching { client.scrobble(action, entry, progress) }
+            if (client.connectionKey() == key && AnimeBinding.permits(app,entry)) {
+                if (action == "start") runCatching { client.scrobble(action,entry,progress,key) }
+                else runCatching { SyncQueue(app,key).submit(action,entry,progress) }
+            }
         }
         return true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("channel", channelIndex)
-        outState.putBoolean("rendered", rendered)
+        outState.putBoolean("nextOffered",nextOffered)
+        outState.putBoolean("corrected",correctedLive)
+        outState.putBoolean("recovered",liveRecovered)
         outState.putLong("position", player?.currentPosition ?: position)
         val playing = if (resumeApplied || resumePercent == null) player?.playWhenReady ?: playWhenReady
             else playWhenReady
         outState.putBoolean("resume", playing)
         outState.putBoolean("resumeApplied", resumeApplied)
+        outState.putBoolean("rate_limited", issue == PlaybackIssue.RATE_LIMITED)
         super.onSaveInstanceState(outState)
     }
 
@@ -322,12 +510,16 @@ class PreviewActivity : Activity() {
         when {
             code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_INFO ->
                 details.visibility = if (details.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            live && code == KeyEvent.KEYCODE_DPAD_DOWN && channelIds.isNotEmpty() -> chooseChannel(active)
+            live && error != PlaybackIssue.RATE_LIMITED && code == KeyEvent.KEYCODE_DPAD_DOWN && channelIds.isNotEmpty() -> chooseChannel(active)
             error != null -> {
-                if (error.transient && retryCount < MAX_RETRIES && code in retryKeys) {
+                if (error.canRetryNow && retryCount < MAX_RETRIES && code in retryKeys) {
                     retryCount++
                     issue = null
-                    stats = PlaybackStats(SystemClock.elapsedRealtime())
+                    openedAt = SystemClock.elapsedRealtime()
+                    firstFrameAt = null
+                    preparedMs = null
+                    recovery = "Manual retry $retryCount"
+                    stats = PlaybackStats(openedAt)
                     if (live) active.seekToDefaultPosition()
                     active.prepare()
                     active.play()
@@ -338,6 +530,7 @@ class PreviewActivity : Activity() {
                 val target = seek.position(event.eventTime, event.repeatCount > 0, forward,
                     active.currentPosition, active.duration, active.isCurrentMediaItemSeekable, live, streamUrl == null)
                 if (target != null) {
+                    previousTime = -1
                     stats.seek()
                     active.seekTo(target)
                 }
@@ -368,7 +561,7 @@ class PreviewActivity : Activity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         val state = when {
-            error != null -> if (error.transient && retryCount < MAX_RETRIES)
+            error != null -> if (error.canRetryNow && retryCount < MAX_RETRIES)
                 "${error.message}  ·  Select to retry  ·  Back for other sources"
                 else "${error.message}  ·  Press Back to return"
             active == null || active.playbackState == Player.STATE_IDLE -> "Opening video…"
@@ -383,20 +576,40 @@ class PreviewActivity : Activity() {
         if (playing && error == null && menu == null) panel.postDelayed(hidePanel, 3_200)
     }
 
+    private fun diagnostics(): String {
+        val format = player?.videoFormat
+        val video = listOfNotNull(format?.sampleMimeType,format?.takeIf { it.height>0 }?.let { "${it.height}p" },
+            player?.audioFormat?.sampleMimeType).joinToString("  ·  ")
+        val timing = if (!intent.hasExtra("offer_ms")) "" else
+            "\nFirst offer ${intent.getLongExtra("offer_ms",0)} ms  ·  Choosing ${intent.getLongExtra("choice_ms",0)} ms  ·  Opening ${intent.getLongExtra("resolve_ms",0)} ms"
+        val stages = listOfNotNull(preparedMs?.let { "Ready $it ms" },firstFrameAt?.let { "Player to picture $it ms" },
+            recovery.takeIf { it.isNotEmpty() }).joinToString("  ·  ")
+        return listOf(stats.summary()+timing,stages,video).filter { it.isNotBlank() }.joinToString("\n")
+    }
+
     private fun chooseChannel(active: Player) {
         if (menu != null) return
         val account = liveAccount ?: return
-        menu = AlertDialog.Builder(this).setTitle("Channels")
-            .setSingleChoiceItems(channelLabels, channelIndex) { dialog, index ->
-                if (player === active && channelIndex != index) {
+        val adapter = android.widget.ArrayAdapter(this,android.R.layout.select_dialog_singlechoice,channelLabels.toMutableList())
+        val dialogWindow = AlertDialog.Builder(this).setTitle("Channels · Select to tune").setOnKeyListener(RemoteGuard())
+            .setSingleChoiceItems(adapter, channelIndex) { dialog, index ->
+                if (player === active && channelIndex != index && issue != PlaybackIssue.RATE_LIMITED) {
                     channelIndex = index
                     heading.text = channelLabels[index]
                     retryCount = 0
                     issue = null
                     rendered = false
-                    stats = PlaybackStats(SystemClock.elapsedRealtime())
+                    openedAt = SystemClock.elapsedRealtime()
+                    firstFrameAt = null
+                    preparedMs = null
+                    recovery = ""
+                    stats = PlaybackStats(openedAt)
                     active.stop()
-                    active.trackSelectionParameters = active.trackSelectionParameters.buildUpon().clearOverrides().build()
+                    active.clearMediaItems()
+                    correctedLive = false
+                    liveRecovered = false
+                    ambiguousLive = account.playbackUrl(channelIds[index]).takeUnless { isHls(it,null) }
+                    active.trackSelectionParameters = PlaybackPreferences.defaults(this,active.trackSelectionParameters)
                     active.setMediaItem(MediaItem.fromUri(account.playbackUrl(channelIds[index])))
                     active.prepare()
                     active.play()
@@ -407,6 +620,33 @@ class PreviewActivity : Activity() {
                 menu = null
                 if (player === active) showPanel()
             }.show()
+        menu = dialogWindow
+        val guides = intent.getStringArrayExtra("channel_guides")
+        guideWorker.execute {
+            val labels = runCatching {
+                GuideStore(applicationContext, account.scope).use { db ->
+                    val now = epochNow()
+                    channelLabels.mapIndexed { index,label ->
+                        val channel = XtreamChannel(channelIds[index],label,null,guides?.getOrNull(index).orEmpty())
+                        val shift = db.rules.offset(channel)
+                        val programmes = db.window(channel,now-shift,now-shift+6*3600).map { it.shift(shift) }.filter { it.end > now }
+                        val current = programmes.firstOrNull { it.start <= now }
+                        val next = programmes.firstOrNull { it.start > now }
+                        listOfNotNull(label,current?.let { "Now · ${it.title}" },next?.let { "Next · ${it.title}" }).joinToString("\n")
+                    }
+                }
+            }.getOrNull() ?: return@execute
+            runOnUiThread {
+                if (player === active && dialogWindow === menu && dialogWindow.isShowing) {
+                    val selected = dialogWindow.listView.selectedItemPosition
+                    adapter.setNotifyOnChange(false)
+                    adapter.clear()
+                    adapter.addAll(labels)
+                    adapter.notifyDataSetChanged()
+                    if (selected >= 0) dialogWindow.listView.setSelection(selected)
+                }
+            }
+        }
     }
 
     private fun chooseTracks(active: Player) {
@@ -422,6 +662,11 @@ class PreviewActivity : Activity() {
             }
         }
         val episode = trackedTitle
+        if (episode != null) options += "Change source and keep my place" to {
+            val percent = if (active.duration > 0) active.currentPosition*100.0/active.duration else 0.0
+            setResult(RESULT_OK,Intent().putExtra("switch_progress",percent))
+            finish()
+        }
         val pack = intent.getStringExtra("pack_hash")
         if (episode != null && episode.series && rendered && pack != null) {
             val memory = SourceMemory(this)
@@ -460,7 +705,7 @@ class PreviewActivity : Activity() {
         else builder.setItems(options.map { it.first }.toTypedArray()) { _, index ->
             if (player === active) options[index].second()
         }
-        menu = builder.setNegativeButton("Close", null).setOnDismissListener {
+        menu = builder.setOnKeyListener(RemoteGuard()).setNegativeButton("Close", null).setOnDismissListener {
             menu = null
             if (player === active) showPanel()
         }.show()

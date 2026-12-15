@@ -53,6 +53,10 @@ internal object Sports {
     private val basketball = rule("nba|euroleague|baloncesto|basketball|basquetbol")
     private val football = rule("nfl|american football|futbol americano")
 
+    fun exhibition(title: String): Boolean = normalize(title).let {
+        replay.containsMatchIn(it) || junior.containsMatchIn(it) || otherTeam.containsMatchIn(it)
+    }
+
     fun categories(title: String): Set<Sport> {
         val s = normalize(title)
         if (replay.containsMatchIn(s)) return emptySet()

@@ -81,13 +81,18 @@ internal class TorBoxActivity : ServiceScreen() {
         }
     }
 
+    override fun onStop() {
+        cancelRequest()
+        super.onStop()
+    }
+
     private fun showFiles(entry: TorBoxItem) {
         item = entry
         screen(entry.name, "TorBox") {
             for (file in entry.files) {
                 action(file.name, "file:${file.id}") {
                     load("Opening the TorBox file…", { client.fileUrl(entry.id, file.id) }) {
-                        play(entry.name, file.name, it)
+                        startActivity(playbackIntent(entry.name,file.name,it).putExtra("torbox_playback",true))
                     }
                 }
             }

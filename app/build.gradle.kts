@@ -32,8 +32,8 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.6.0-dev"
         resValue("string", "app_name", "Onibi")
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"\"")
         buildConfigField("String", "TMDB_BACKEND_URL", "\"\"")

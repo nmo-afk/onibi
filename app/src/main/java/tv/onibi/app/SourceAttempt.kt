@@ -5,14 +5,22 @@ import java.security.MessageDigest
 import java.util.Base64
 
 internal val StreamChoice.identity: String
-    get() = libraryFile?.toString() ?: url ?: magnet.orEmpty().substringBefore('&').lowercase()
+    get() = video?.let { "xtream:${it.series}:${it.id}" } ?: libraryFile?.let { "cloud:${it.first}:${it.second}" }
+        ?: url ?: (packIdentity + when {
+            fileIndex != null -> "#$fileIndex"
+            fileName.isNotBlank() -> "#${fileName.lowercase()}"
+            else -> ""
+        })
+
+internal val StreamChoice.packIdentity: String
+    get() = magnet.orEmpty().substringBefore('&').lowercase()
 
 internal class SourceAttempt(private val fallback: Boolean) {
     private val tried = mutableSetOf<String>()
     val canAdvance get() = tried.size < if (fallback) 4 else 1
 
     fun available(choice: StreamChoice, connected: Boolean) =
-        choice.match.auto && (choice.url != null || connected) && choice.identity !in tried
+        !choice.pending && choice.match.auto && (choice.url != null || connected) && choice.identity !in tried
 
     fun next(choices: List<StreamChoice>, connected: Boolean): StreamChoice? {
         if (!canAdvance) return null
@@ -28,13 +36,13 @@ internal class SourceMemory(context: Context) {
 
     fun fingerprint(choice: StreamChoice) = digest(choice.providerId + "|" + choice.identity)
 
-    private fun packKey(title: PlaybackTitle) = digest("season|${title.imdbId}|${title.season}")
+    private fun packKey(title: PlaybackTitle) = digest("season|${title.imdbId}|${title.season}" + title.mapping?.let { "|$it" }.orEmpty())
     fun pack(title: PlaybackTitle) = prefs.getString(packKey(title), null)
     fun savePack(title: PlaybackTitle, value: String?) {
         if (title.series) prefs.edit().putString(packKey(title), value).apply()
     }
     fun packHash(choice: StreamChoice) = if (choice.url == null && choice.magnet != null)
-        digest(choice.identity) else null
+        digest(choice.packIdentity) else null
 
     fun preferred(title: PlaybackTitle) = prefs.getString(digest(title.providerId), null)
     fun remember(title: PlaybackTitle, fingerprint: String) {
@@ -59,31 +67,6 @@ internal fun resumePoint(position: Long, duration: Long): Float? {
     return if (position >= 10_000L && percent < 95f) percent else 0f
 }
 
-internal class LocalProgress(context: Context) {
-    private val prefs = context.getSharedPreferences("device_progress", Context.MODE_PRIVATE)
-    fun read(title: PlaybackTitle) = prefs.getFloat(title.providerId, 0f).takeIf { it > 0f }?.toDouble()
-    fun finished(title: PlaybackTitle) = prefs.getBoolean("done:${title.providerId}", false)
-
-    fun nextEpisode(episodes: List<PlaybackTitle>): PlaybackTitle? {
-        val ordered = episodes.sortedBy { it.episode }
-        ordered.firstOrNull { read(it) != null }?.let { return it }
-        val last = ordered.lastOrNull { finished(it) } ?: return null
-        return ordered.firstOrNull { it.episode == (last.episode ?: 0) + 1 && it.season == last.season }
-    }
-
-    fun save(title: PlaybackTitle, position: Long, duration: Long) {
-        val percent = resumePoint(position, duration) ?: return
-        val edit = prefs.edit()
-        if (title.series) {
-            val done = "done:${title.providerId}"
-            if (position.toDouble() / duration >= 0.95) edit.putBoolean(done, true)
-            else if (percent > 0f) edit.remove(done)
-        }
-        if (percent == 0f) edit.remove(title.providerId) else edit.putFloat(title.providerId, percent)
-        edit.apply()
-    }
-}
-
 // File names are suggestions only. They cannot establish the IMDb identity of an edition.
 internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit: Int): List<StreamChoice> {
     fun tokens(text: String) = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
@@ -96,12 +79,13 @@ internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit
             val clean = tokens(file.name)
             if (!(" $clean ").contains(" $name ") && !(" ${tokens(item.name)} ").contains(" $name ")) return@mapNotNull null
             if (!title.series && seriesCode.containsMatchIn(clean)) return@mapNotNull null
-            if (TorBoxClient.chooseFile(listOf(file), title.season, title.episode) == null) return@mapNotNull null
+            if (TorBoxClient.chooseFile(listOf(file), title.lookupSeason ?: title.season, title.lookupEpisode ?: title.episode) == null) return@mapNotNull null
             val pixels = if (" 4k " in " $clean ") 2160 else quality.find(clean)?.groupValues?.get(1)?.toInt()
             if (limit > 0 && (pixels ?: 0) > limit) return@mapNotNull null
             val match = Edition.evaluate(title, "${item.name} ${file.name}", strict = true)
             if (match.blocked) return@mapNotNull null
-            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = match)
+            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = match,
+                fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex)
         }
     }.take(30).toList()
 }

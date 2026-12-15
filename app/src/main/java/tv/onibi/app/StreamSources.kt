@@ -15,9 +15,17 @@ internal data class PlaybackTitle(
     val season: Int? = null,
     val episode: Int? = null,
     val progressPercent: Double? = null,
-    val releaseYear: Int? = null
+    val releaseYear: Int? = null,
+    val tmdbId: Int? = null,
+    val released: Boolean? = null,
+    val updatedAt: Long? = null,
+    val lookupSeason: Int? = null,
+    val lookupEpisode: Int? = null,
+    val anime: Int? = null,
+    val mapping: String? = null
 ) {
     val series: Boolean get() = season != null && episode != null
+    val lookupId: String get() = if (series) "$imdbId:${lookupSeason ?: season}:${lookupEpisode ?: episode}" else imdbId
     val providerType: String get() = if (series) "series" else "movie"
     val providerId: String get() = if (series) "$imdbId:$season:$episode" else imdbId
 }
@@ -39,7 +47,12 @@ internal data class StreamChoice(
     val hls: Boolean = false,
     val libraryFile: Pair<Long, Long>? = null,
     val fileName: String = "",
-    val match: Match = Match.PROVIDER
+    val match: Match = Match.PROVIDER,
+    val fileIndex: Int? = null,
+    val bytes: Long? = null,
+    val pending: Boolean = false,
+    val language: String? = null,
+    val video: ProviderVideo? = null
 )
 
 internal class SourceProviders(context: Context) {
@@ -103,12 +116,13 @@ internal class StreamSources(
         }
         val enabled = providers.filter(SourceProvider::enabled)
         if (enabled.isEmpty()) throw ServiceError("Enable at least one stream provider in Onibi Settings.")
+        val requests = RequestGroup()
         val pool = Executors.newFixedThreadPool(minOf(3, enabled.size))
         try {
             val queue = ExecutorCompletionService<List<StreamChoice>>(pool)
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
             for (provider in enabled) queue.submit {
-                lookup?.invoke(provider, title) ?: find(provider, title)
+                lookup?.invoke(provider, title) ?: find(provider,title,requests)
             }
             val seen = mutableSetOf<String>()
             val result = mutableListOf<StreamChoice>()
@@ -128,20 +142,25 @@ internal class StreamSources(
             return result
         } finally {
             pool.shutdownNow()
+            requests.cancel()
         }
     }
 
-    private fun find(provider: SourceProvider, title: PlaybackTitle): List<StreamChoice> {
+    private fun find(provider: SourceProvider, title: PlaybackTitle, requests: RequestGroup): List<StreamChoice> {
         val parts = OnibiHttp.parseUrl(provider.manifest)
         val endpoint = "${parts.scheme}://${parts.rawAuthority}${parts.rawPath.removeSuffix("/manifest.json")}" +
-            "/stream/${title.providerType}/${OnibiHttp.encode(title.providerId)}.json" +
+            "/stream/${title.providerType}/${OnibiHttp.encode(title.lookupId)}.json" +
             parts.rawQuery?.let { "?$it" }.orEmpty()
-        val response = OnibiHttp.request(endpoint)
+        val origin = parts.rawAuthority.lowercase()
+        if ((cooldowns[origin] ?: 0L)>epochNow()) throw ServiceError("Provider requested a pause.")
+        val response = OnibiHttp.request(endpoint,group=requests)
+        if (response.code==429) cooldowns[origin]=epochNow()+(response.retryAfterSeconds ?: 60L).coerceIn(60L,31536000L)
         if (response.code !in 200..299) throw ServiceError("This stream provider returned an error.")
         return parse(provider.name, response.body).map { it.copy(providerId = provider.id) }
     }
 
     companion object {
+        private val cooldowns = java.util.concurrent.ConcurrentHashMap<String,Long>()
         private val hash = Regex("(?i)([0-9a-f]{40}|[a-z2-7]{32})")
         private val magnetPrefix = Regex("(?i)^magnet:\\?xt=urn:btih:([0-9a-f]{40}|[a-z2-7]{32})(?:&.*)?$")
         private val quality = Regex("(?i)\\b(2160p?|4k|1080p?|720p?|480p?)\\b")
@@ -162,14 +181,21 @@ internal class StreamSources(
                 val qualityLabel = quality.find("${item.optString("name")} $label")?.value?.lowercase()
                 val resolution = if (qualityLabel == "4k") 2160 else qualityLabel?.removeSuffix("p")?.toIntOrNull()
                 val fileName = item.optJSONObject("behaviorHints")?.optString("filename").orEmpty()
-                    .ifBlank { item.optString("filename") }.substringAfterLast('/').substringBefore('?').cleanLabel()
+                    .ifBlank { item.optString("filename") }.substringAfterLast('/').substringBefore('?').cleanLabel(512).takeIf { it != "null" }.orEmpty()
+                val hints = item.optJSONObject("behaviorHints")
+                val size = item.optLong("size",hints?.optLong("videoSize",-1L) ?: -1L).takeIf { it>0L }
+                val pending = item.optBoolean("pending") || item.optString("status").lowercase() in
+                    setOf("waiting","queued","downloading","pending","uncached") ||
+                    Regex("""(?i)\b(uncached|pending download|downloading|not cached)\b""").containsMatchIn(label)
                 StreamChoice(provider, label, resolution, direct, magnet, fileName = fileName,
+                    fileIndex = item.optInt("fileIdx",-1).takeIf { it>=0 }, bytes = size, pending = pending,
+                    language = item.optString("language").takeIf { it.matches(Regex("[A-Za-z-]{2,12}")) },
                     hls = direct != null && isHls(direct, item.optString("mimeType").ifBlank { item.optString("format") }))
             }
         }
     }
 }
 
-private fun String.cleanLabel(): String = take(350)
+private fun String.cleanLabel(limit: Int = 230): String = take(720)
     .replace(Regex("(?:https?|magnet)://\\S+", RegexOption.IGNORE_CASE), "")
-    .replace(Regex("[\\p{Cc}\\s]+"), " ").trim().take(130)
+    .replace(Regex("[\\p{Cc}\\s]+"), " ").trim().take(limit)

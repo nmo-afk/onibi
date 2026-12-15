@@ -1,0 +1,237 @@
+package tv.onibi.app
+
+import android.app.AlertDialog
+import android.content.Context
+import android.os.Bundle
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class ProviderVideo(val id:String, val name:String, val series:Boolean, val extension:String,
+    val year:Int?=null, val imdb:String?=null, val tmdb:Int?=null, val season:Int?=null, val episode:Int?=null) {
+    val label get() = listOfNotNull(name,year?.toString(),season?.let { "S$it E$episode" }).joinToString(" · ")
+    fun url(account:XtreamAccount) = account.videoUrl(if (series) "series" else "movie", id, extension)
+}
+
+internal class ProviderCatalog(private val context: Context, private val account: XtreamAccount) {
+    private val idPattern = Regex("[0-9]{1,20}")
+    private val format = Regex("[a-zA-Z0-9]{1,8}")
+    private val yearPattern = Regex("""\b(?:19|20)\d\d\b""")
+    private val scope = account.scope
+
+    fun update(series: Boolean): Int {
+        val kind = if (series) "series" else "movie"
+        val action = if (series) "get_series" else "get_vod_streams"
+        val categories = mutableMapOf<String,String>()
+        ProviderData.rows(account.apiUrl(if (series) "get_series_categories" else "get_vod_categories")) { row ->
+            categories[row["category_id"].orEmpty()] = row["category_name"].orEmpty().take(100)
+        }
+        return GuideStore(context,scope).use { store ->
+            store.transaction { db ->
+                db.delete("catalog","owner=? AND kind=?", arrayOf(scope,kind))
+                var count = 0
+                db.compileStatement("INSERT OR REPLACE INTO catalog VALUES(?,?,?,?,?,?,?,?,?)").use { stmt ->
+                    ProviderData.rows(account.apiUrl(action)) { row ->
+                        val id = row[if (series) "series_id" else "stream_id"]?.takeIf { it.matches(idPattern) } ?: return@rows
+                        val name = row["name"]?.take(180)?.takeIf { it.isNotBlank() } ?: return@rows
+                        val ext = row["container_extension"].orEmpty()
+                        if (!series && !ext.matches(format)) return@rows
+                        val year = yearPattern.find(row["year"].orEmpty()+" "+row["releaseDate"].orEmpty()+" "+name)?.value.orEmpty()
+                        val imdb = (row["imdb_id"] ?: row["imdb"]).orEmpty().takeIf { it.matches(Regex("tt[0-9]{6,12}")) }.orEmpty()
+                        val tmdb = (row["tmdb_id"] ?: row["tmdb"])?.toIntOrNull()?.takeIf { it>0 }?.toString().orEmpty()
+                        val group = categories[row["category_id"].orEmpty()].orEmpty().ifBlank { "Other" }
+                        if (++count > 100000) throw XtreamError("Catalogue too large. Saved data kept.")
+                        listOf(scope,kind,id,name,year,ext,imdb,tmdb,group).forEachIndexed { i, v -> stmt.bindString(i+1,v) }
+                        stmt.executeInsert()
+                    }
+                }
+                if (count == 0) throw XtreamError("No compatible titles supplied. Saved data kept.")
+                store.mark(db,"catalog:$kind")
+                count
+            }
+        }
+    }
+    fun categories(series: Boolean) = GuideStore(context,scope).use { store ->
+        store.readableDatabase.rawQuery("SELECT DISTINCT category FROM catalog WHERE owner=? AND kind=? ORDER BY category COLLATE NOCASE",
+            arrayOf(scope,if (series) "series" else "movie")).use { c -> buildList {
+            while (c.moveToNext()) add(c.getString(0))
+        } }
+    }
+    fun query(series: Boolean, group: String?=null, offset:Int=0, search:String="", target: PlaybackTitle?=null): List<ProviderVideo> {
+        val args = mutableListOf(scope,if (series) "series" else "movie")
+        var filter = ""
+        if (group != null) {
+            filter += " AND category=?"
+            args.add(group)
+        }
+        if (target != null) {
+            val raw = Edition.name(target).trim().substringBefore(" (")
+            filter += " AND (imdb=? OR (tmdb<>'' AND tmdb=?) OR instr(lower(name),lower(?))>0)"
+            args.addAll(listOf(target.imdbId,target.tmdbId?.toString().orEmpty(),raw))
+        } else if (search.isNotBlank()) {
+            filter += " AND instr(lower(name),lower(?))>0"
+            args.add(search)
+        }
+        return GuideStore(context,scope).use { store ->
+            store.readableDatabase.rawQuery("SELECT id,name,ext,year,imdb,tmdb FROM catalog WHERE owner=? AND kind=?$filter ORDER BY name COLLATE NOCASE LIMIT 201 OFFSET ?",
+                (args + offset.toString()).toTypedArray()).use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        val v = ProviderVideo(c.getString(0),c.getString(1),series,c.getString(2),c.getInt(3).takeIf { it>0 },
+                            c.getString(4).ifBlank { null },c.getInt(5).takeIf { it>0 })
+                        if (target != null) {
+                            if (v.imdb!=null && v.imdb!=target.imdbId) continue
+                            if (v.tmdb!=null && target.tmdbId!=null && v.tmdb!=target.tmdbId) continue
+                            if (v.year!=null && target.releaseYear!=null && v.year!=target.releaseYear) continue
+                            val name = Sports.normalize(v.name.replace(yearPattern,""))
+                            if (v.imdb!=target.imdbId && (v.tmdb==null || v.tmdb!=target.tmdbId) &&
+                                name!=Sports.normalize(Edition.name(target))) continue
+                            if (Edition.evaluate(target,v.label,true).blocked) continue
+                        }
+                        add(v)
+                    }
+                }
+            }
+        }
+    }
+    fun episodes(show: ProviderVideo): List<ProviderVideo> {
+        val result = ProviderData.request(account.apiUrl("get_series_info","series_id" to show.id))
+        if (result.code !in 200..299) throw XtreamError("This series is unavailable.")
+        val root = JSONObject(result.body).opt("episodes")
+        val resultList = mutableListOf<ProviderVideo>()
+        fun collect(array: JSONArray, fallback: Int?) {
+            for (i in 0 until array.length()) {
+                val row = array.optJSONObject(i) ?: continue
+                val season = row.optInt("season",fallback ?: -1)
+                val episode = row.optInt("episode_num",-1)
+                val id = row.optString("id")
+                val ext = row.optString("container_extension")
+                if (season<0 || episode<=0 || !id.matches(idPattern) || !ext.matches(format)) continue
+                resultList += ProviderVideo(id,row.optString("title").ifBlank { show.name },true,ext,show.year,
+                    show.imdb,show.tmdb,season,episode)
+            }
+        }
+        when (root) {
+            is JSONObject -> for (key in root.keys()) root.optJSONArray(key)?.let { collect(it,key.toIntOrNull()) }
+            is JSONArray -> {
+                collect(root,null)
+                for (i in 0 until root.length()) root.optJSONArray(i)?.let { collect(it,null) }
+            }
+        }
+        return resultList.sortedWith(compareBy({it.season},{it.episode}))
+    }
+}
+
+/** This browser also exposes unmatched provider titles without attributing them to a Trakt identity. */
+internal class VideoLibrary : ServiceScreen() {
+    private lateinit var account: XtreamAccount
+    private val catalog by lazy { ProviderCatalog(applicationContext,account) }
+    private var series = false
+    private var group: String? = null
+    private var term = ""
+    private var offset = 0
+    private var depth = 0
+    private var titles = emptyList<ProviderVideo>()
+    private var groups = emptyList<String>()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        account = xtream() ?: return finish()
+        series = intent.getBooleanExtra("series",false)
+        group = intent.getStringExtra("category")
+        term = intent.getStringExtra("query").orEmpty()
+        home()
+        if (group!=null || term.isNotBlank()) {
+            val id = intent.getStringExtra("select")
+            load("Opening saved titles…",{ catalog.query(series,group,0,term) }) {
+                titles = it
+                render()
+                it.firstOrNull { v -> v.id==id }?.let { v -> choose(v) }
+            }
+        }
+    }
+    private fun home() {
+        depth = 0
+        screen("Provider library","Only download the catalogues you want. Videos open when you select them.") {
+            for (shows in listOf(false,true)) {
+                val name = if (shows) "series" else "movies"
+                action("Browse $name") { series = shows; categories() }
+                action("Download or update $name") {
+                    load("Saving titles…",{ catalog.update(shows) }) { count -> message("$count titles saved.") }
+                }
+            }
+        }
+    }
+    private fun categories() {
+        load("Opening categories…",{ catalog.categories(series) }) { items ->
+            groups = items
+            showGroups(0)
+        }
+    }
+    private fun showGroups(page:Int) {
+        depth = 1
+        group = null
+        screen(if (series) "Series" else "Movies","Saved provider categories") {
+            if (groups.isEmpty()) note("Download this catalogue first.")
+            val search = field("Search this catalogue")
+            action("Find titles") {
+                term = search.text.toString().trim()
+                list(0)
+            }
+            groups.drop(page*32).take(32).forEach { name ->
+                action(name) { term=""; group=name; list(0) }
+            }
+            if ((page+1)*32<groups.size) action("More categories") { showGroups(page+1) }
+            if (page>0) action("Previous categories") { showGroups(page-1) }
+            action("Provider library") { home() }
+        }
+    }
+    private fun list(begin:Int) {
+        load("Opening saved titles…",{ catalog.query(series,group,begin,term) }) {
+            offset = begin
+            titles = it
+            render()
+        }
+    }
+    private fun render() {
+        depth=2
+        screen(group ?: "Search results","Provider files play without automatic Trakt matching.") {
+            if (titles.isEmpty()) note("No matching titles.")
+            for (v in titles.take(36)) action(v.label,v.id) { choose(v) }
+            if (titles.size>36) action("More titles") { list(offset+36) }
+            if (offset>0) action("Previous titles") { list(offset-36) }
+            action("Categories") { showGroups(0) }
+        }
+    }
+    private fun choose(v: ProviderVideo) {
+        if (series) load("Loading episodes…",{ catalog.episodes(v) }) { episodePage(v,it,0) }
+        else confirm(v)
+    }
+    private fun episodePage(show: ProviderVideo, items:List<ProviderVideo>, start:Int) {
+        depth=3
+        screen(show.name,"Select an episode") {
+            if (items.isEmpty()) note("No playable episodes with season and episode numbers.")
+            for (v in items.drop(start).take(36)) action(v.label,v.id) { confirm(v) }
+            if (start+36<items.size) action("More episodes") { episodePage(show,items,start+36) }
+            if (start>0) action("Previous episodes") { episodePage(show,items,start-36) }
+            action("Back") { render() }
+        }
+    }
+    private fun confirm(v:ProviderVideo) {
+        AlertDialog.Builder(this).setTitle(v.label).setMessage("Play this provider file without updating Trakt?")
+            .setPositiveButton("Play") { _,_ -> play(v.name,"Provider library",v.url(account)) }
+            .setNegativeButton("Cancel",null).show()
+    }
+    override fun onStop() {
+        cancelRequest()
+        super.onStop()
+    }
+    @Deprecated("Fire TV Back")
+    override fun onBackPressed() {
+        if (cancelRequest()) { message(""); return }
+        when(depth) {
+            3 -> render()
+            2 -> showGroups(0)
+            1 -> home()
+            else -> finish()
+        }
+    }
+}
