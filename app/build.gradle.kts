@@ -32,11 +32,12 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.6.0-dev"
+        versionCode = 10004
+        versionName = "1.0.4-dev"
         resValue("string", "app_name", "Onibi")
-        buildConfigField("String", "TRAKT_CLIENT_ID", "\"\"")
-        buildConfigField("String", "TMDB_BACKEND_URL", "\"\"")
+        // Both APKs use the same public discovery and pairing settings.
+        buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
+        buildConfigField("String", "TMDB_BACKEND_URL", "\"$tmdbBackendUrl\"")
     }
 
     buildFeatures { buildConfig = true }
@@ -44,13 +45,14 @@ android {
 
     val sideBySide = providers.gradleProperty("onibiSideBySide").orNull == "true"
     buildTypes {
+        release {
+            isDebuggable = false
+        }
         debug {
             if (sideBySide) {
                 applicationIdSuffix = ".test"
                 resValue("string", "app_name", "Onibi Test")
             }
-            buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
-            buildConfigField("String", "TMDB_BACKEND_URL", "\"$tmdbBackendUrl\"")
         }
     }
 

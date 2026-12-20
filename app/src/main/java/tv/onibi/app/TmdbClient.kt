@@ -17,7 +17,8 @@ internal data class TmdbTitle(
     val posterUrl: String?,
     val backdropUrl: String?,
     val genres: List<String> = emptyList(),
-    val logoUrl: String? = null
+    val logoUrl: String? = null,
+    val released: Boolean? = null
 )
 
 internal class TmdbClient(
@@ -180,7 +181,8 @@ internal class TmdbClient(
                     item.optInt("show_id", id) != id) return@mapNotNull null
                 PlaybackTitle(text(item, "name") ?: "Episode $number",
                     "${show.title}  ·  S$season E$number", show.imdbId, season, number,
-                    releaseYear=show.releaseYear,tmdbId=id,released=aired(item.optString("air_date")))
+                    releaseYear=show.releaseYear,tmdbId=id,released=aired(item.optString("air_date")),
+                    overview=text(item,"overview")?.take(360),still=imageUrl("w300",text(item,"still_path")))
             }.distinctBy(PlaybackTitle::providerId)
         }.orEmpty()
     }
@@ -348,7 +350,7 @@ internal class TmdbClient(
                     ?: item.optJSONArray("genre_ids")?.let { ids ->
                         (0 until ids.length()).mapNotNull { genres[ids.optInt(it)] }.distinct()
                     }.orEmpty(),
-                logoUrl(item)
+                logoUrl(item),if (isTv) null else date?.let(::aired)
             )
         }
 

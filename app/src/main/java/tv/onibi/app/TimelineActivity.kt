@@ -19,17 +19,41 @@ import java.util.concurrent.Future
 
 /** Draw only seven channels and two hours. Cursor is an instant, not a column number. */
 internal class TimelineActivity : ServiceScreen() {
-    private lateinit var account: XtreamAccount
+    private lateinit var feed: LiveFeed
     private lateinit var rules: GuideRules
     private lateinit var grid: Grid
     private val worker = Executors.newSingleThreadExecutor()
     private var task: Future<*>? = null
+    private val logoWorker = Executors.newSingleThreadExecutor()
+    private val guidePrefs by lazy { getSharedPreferences("guide_${feed.scope}",MODE_PRIVATE) }
+    private val showLogos get() = guidePrefs.getBoolean("logos",false)
+    private var pictures: Future<*>? = null
+    private var logoPage = -1
+    @Volatile private var pausedLogos = false
+    private fun updatePictures(page: List<XtreamChannel>) {
+        if (!showLogos || pausedLogos || logoPage==start) return
+        pictures?.cancel(true)
+        logoPage = start
+        pictures = logoWorker.submit {
+            for (c in page) {
+                if (Thread.currentThread().isInterrupted) break
+                try {
+                    if (StationLogos.load(c,feed.imageOrigin)) grid.postInvalidate()
+                } catch (_: ProviderPause) {
+                    pausedLogos = true
+                    break
+                } catch (_: InterruptedException) { break }
+                catch (_: Exception) { /* Keep the channel name. */ }
+            }
+        }
+    }
     private var generation = 0
     private var stations = emptyList<XtreamChannel>()
     private var visible = emptyMap<String, List<XtreamProgramme>>()
     private var index = 0
     private var at = epochNow()
     private var windowStart = at / 1800 * 1800
+    private var followNow = true
     private var status = "Loading…"
     private val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
     private val date = SimpleDateFormat("EEE d MMM  HH:mm", Locale.getDefault())
@@ -37,7 +61,7 @@ internal class TimelineActivity : ServiceScreen() {
     private val update = object : Runnable {
         override fun run() {
             val now = epochNow()
-            if (at in (now-61)..now && now>=windowStart+7200) move(now)
+            if (followNow) move(now,true)
             else grid.invalidate()
             grid.postDelayed(this,30000)
         }
@@ -45,9 +69,10 @@ internal class TimelineActivity : ServiceScreen() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        account = xtream() ?: return finish()
-        rules = GuideRules(this,account.scope)
+        feed = LiveFeed.open(this,intent) ?: return finish()
+        rules = GuideRules(this,feed.scope)
         index = savedInstanceState?.getInt("index") ?: 0
+        followNow = savedInstanceState?.getBoolean("follow",true) ?: true
         at = savedInstanceState?.getLong("at") ?: at
         windowStart = savedInstanceState?.getLong("windowStart") ?: windowStart
         grid = Grid()
@@ -57,6 +82,7 @@ internal class TimelineActivity : ServiceScreen() {
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putInt("index",index)
+        out.putBoolean("follow",followNow)
         out.putLong("at",at)
         out.putLong("windowStart",windowStart)
     }
@@ -72,9 +98,9 @@ internal class TimelineActivity : ServiceScreen() {
         val ids = intent.getStringArrayExtra("favourites")?.toSet()
         val selected = intent.getStringExtra("channel")
         load("Opening the guide…", {
-            GuideStore(applicationContext,account.scope).use { store ->
+            GuideStore(applicationContext,feed.scope).use { store ->
                 if (ids != null) store.channels().filter { it.id in ids }
-                else store.loadChannels(account,group)
+                else feed.channels(store,group)
             }
         }) { list ->
             stations = list
@@ -90,12 +116,15 @@ internal class TimelineActivity : ServiceScreen() {
     }
     override fun onStop() {
         generation++
+        pictures?.cancel(true)
+        logoPage = -1
         task?.cancel(true)
         cancelRequest()
         if (::grid.isInitialized) grid.removeCallbacks(update)
         super.onStop()
     }
     override fun onDestroy() {
+        logoWorker.shutdownNow()
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -103,13 +132,14 @@ internal class TimelineActivity : ServiceScreen() {
         task?.cancel(true)
         val token = ++generation
         val page = stations.drop(start).take(7)
+        updatePictures(page)
         val from = windowStart
         status = if (force) "Downloading the provider guide…" else "Reading saved listings…"
         grid.invalidate()
         task = worker.submit {
             try {
-                GuideStore(applicationContext,account.scope).use { store ->
-                    if (force) store.importGuide(account)
+                GuideStore(applicationContext,feed.scope).use { store ->
+                    if (force) feed.download(store)
                     val data = linkedMapOf<String,List<XtreamProgramme>>()
                     val now = epochNow()
                     val fallback = mutableListOf<XtreamChannel>()
@@ -126,13 +156,13 @@ internal class TimelineActivity : ServiceScreen() {
                     for (c in page) {
                         val base = from-rules.offset(c)
                         data[c.id] = store.window(c,base-3600,base+10800)
-                        if (data[c.id].isNullOrEmpty() && now in (base-7200)..(base+7200)) fallback.add(c)
+                        if (feed.account != null && data[c.id].isNullOrEmpty() && now in (base-7200)..(base+7200)) fallback.add(c)
                     }
                     publish(if (fallback.isEmpty()) "" else "Checking missing listings…")
                     for (c in fallback) {
                         if (Thread.currentThread().isInterrupted) return@submit
                         try {
-                            data[c.id] = store.listings(c,now) { XtreamClient().guide(account,c) }
+                            data[c.id] = store.listings(c,now) { XtreamClient().guide(requireNotNull(feed.account),c) }
                         } catch (_: XtreamError) { break }
                         publish("Updating…")
                     }
@@ -154,7 +184,8 @@ internal class TimelineActivity : ServiceScreen() {
         raw >= it.start && raw < it.end
     }
 
-    private fun move(time: Long) {
+    private fun move(time: Long,follow: Boolean = false) {
+        followNow = follow
         val now = epochNow()
         at = time.coerceIn(now-604800,now+259200)
         if (at < windowStart || at >= windowStart+7200) {
@@ -179,7 +210,19 @@ internal class TimelineActivity : ServiceScreen() {
             android.widget.Toast.makeText(this,MatchReminders.toggle(this,p.shift(rules.offset(c)),c),android.widget.Toast.LENGTH_LONG).show()
         }
         actions["Watch ${c.name} live"] = { startActivity(liveIntent(stations,c)) }
-        actions["Jump to now"] = { move(epochNow()) }
+        actions["Search channels and programmes"] = {
+            startActivity(liveSearch(if (intent.getBooleanExtra("playlist",false)) "M3U" else "Xtream",
+                intent.getStringExtra("group"),"Current guide",intent.getStringArrayExtra("favourites")))
+        }
+        actions[if (showLogos) "Hide channel logos" else "Load visible logos from this TV server"] = {
+            val enabled = !showLogos
+            guidePrefs.edit().putBoolean("logos",enabled).apply()
+            pictures?.cancel(true)
+            logoPage = -1
+            if (enabled) updatePictures(stations.drop(start).take(7))
+            grid.invalidate()
+        }
+        actions["Jump to now"] = { move(epochNow(),true) }
         actions["Previous day"] = { move(at-86400) }
         actions["Next day"] = { move(at+86400) }
         actions["Download full XMLTV guide"] = { refresh(true) }
@@ -197,7 +240,7 @@ internal class TimelineActivity : ServiceScreen() {
         val field = EditText(this).apply { setText(c.name); setSingleLine() }
         AlertDialog.Builder(this).setTitle("Find a guide listing").setView(field).setPositiveButton("Search") { _,_ ->
             val name = field.text.toString()
-            load("Finding channels…",{ GuideStore(applicationContext,account.scope).use { it.suggest(name) } }) { hits ->
+            load("Finding channels…",{ GuideStore(applicationContext,feed.scope).use { it.suggest(name) } }) { hits ->
                 val dialog = AlertDialog.Builder(this).setTitle("Choose a listing for ${c.name}")
                 if (hits.isEmpty()) dialog.setMessage("No matches. Download a guide or shorten the name.")
                 else dialog.setItems(hits.map { "${it.second} · ${it.first}" }.toTypedArray()) { _,i ->
@@ -259,7 +302,7 @@ internal class TimelineActivity : ServiceScreen() {
             val p = active?.let { selected(it) }
             write("TV guide    /    ${date.format(Date(at*1000))}",w*.034f,h*.079f,28f,tv.accent,w*.76f,true)
             write("${if (active == null) 0 else index+1} / ${stations.size}",w*.84f,h*.079f,19f,tv.muted,w*.12f)
-            val subtitle = if (p == null || active == null) active?.name ?: "" else {
+            val subtitle = if (p == null) active?.name ?: "" else {
                 val shift = rules.offset(active)
                 "${active.name}    ·    ${clock.format(Date((p.start+shift)*1000))} – ${clock.format(Date((p.end+shift)*1000))}   ${p.title}" +
                     if (active.canReplay(p,epochNow())) "   ·   Replay" else ""
@@ -270,7 +313,17 @@ internal class TimelineActivity : ServiceScreen() {
                 val y = h*(.225f + .088f*j)
                 val focus = start+j == index
                 val shift = rules.offset(c)
-                write(c.name,w*.034f,y+h*.049f,18f,if (focus) tv.accent else tv.text,x0-w*.043f,focus)
+                val logo = if (showLogos) StationLogos.cached(c) else null
+                if (logo!=null) {
+                    val scale = minOf(w*.039f/logo.width,h*.060f/logo.height)
+                    val cx = w*.052f
+                    val cy = y+h*.04f
+                    val dx = logo.width*scale/2
+                    val dy = logo.height*scale/2
+                    canvas.drawBitmap(logo,null,android.graphics.RectF(cx-dx,cy-dy,cx+dx,cy+dy),null)
+                }
+                val left = if (logo==null) w*.034f else w*.079f
+                write(c.name,left,y+h*.049f,18f,if (focus) tv.accent else tv.text,x0-left-w*.009f,focus)
                 pen.color = if (focus) 0xff443356.toInt() else 0xff1a1622.toInt()
                 canvas.drawRoundRect(x0,y,right,y+h*.08f,6f,6f,pen)
                 val list = visible[c.id].orEmpty()

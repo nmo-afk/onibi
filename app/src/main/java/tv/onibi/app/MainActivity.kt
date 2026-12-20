@@ -104,6 +104,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         BrowsePerformance.configure(this)
         tv = TvStyle(this)
+        val start = getSharedPreferences("onibi_settings",MODE_PRIVATE).getString("start_tab","tv")
+        section = DemoCatalog.sections.firstOrNull { it.id == start } ?: section
         savedInstanceState?.let { saved ->
             section = DemoCatalog.sections.firstOrNull { it.id == saved.getString("section") } ?: section
             liveGroup = saved.getString("liveGroup", Guide.ALL)
@@ -227,7 +229,7 @@ class MainActivity : Activity() {
 
     private fun loadDetailArtwork(destination: Page.Detail) {
         val item = destination.item
-        if (section.id == "anime-otaku" || !item.fromAccount ||
+        if (section.id.startsWith("anime-") || !item.fromAccount ||
             (item.tmdbId == null && item.imdbId == null) ||
             (item.imdbId != null && (item.logoUrl != null || item.kind == ItemKind.EPISODE && item.backdropUrl != null))
         ) return
@@ -278,7 +280,7 @@ class MainActivity : Activity() {
             updateHome?.invoke()
         }
         if (connection == null) {
-            BrowsePerformance.catalogue = "Sample catalogue · No connection configured"
+            BrowsePerformance.catalogue = "No connection configured"
             return
         }
         val snapshot = shelves[id]?.takeIf { it.connection == connection }
@@ -311,7 +313,7 @@ class MainActivity : Activity() {
                             else -> "Updated"
                         }
                         BrowsePerformance.catalogue = "${tabLabel(section)}  ·  $count cards  ·  $state"
-                        if (result.incomplete) loadFailures.add(id) else loadFailures.remove(id)
+                        if (result.incomplete || result.spotlight==null) loadFailures.add(id) else loadFailures.remove(id)
                     }
                     if (result.spotlight != null) {
                         val stamp = if (complete) SystemClock.elapsedRealtime() else -120_000L
@@ -344,7 +346,15 @@ class MainActivity : Activity() {
         return focusViews[key]
     }
 
+    private fun library(page: String = "") {
+        startActivity(Intent(this,MediaHubActivity::class.java).putExtra("page",page))
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_MENU && page == Page.Home) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) library()
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN) {
             remoteGeneration++
             if (page == Page.Home) {
@@ -444,13 +454,11 @@ class MainActivity : Activity() {
             val selected = page != Page.Live && target == section
             navButton(tabLabel(target), "nav:${target.id}", selected) { switchTo(target) }
         } + navButton("Live TV", "nav:live", page == Page.Live) {
-            if (OnibiSecrets(this).read(XtreamActivity.KEY) != null) {
-                startActivity(Intent(this, XtreamActivity::class.java))
-            } else if (page == Page.Live) {
-                focusViews["guide:group:$liveGroup"]?.requestFocus()
-            } else {
-                open(Page.Live)
-            }
+            val target = if (xtream()!=null && M3uProfile.current(this)==null) XtreamActivity::class.java
+                else LivePlaylistActivity::class.java
+            startActivity(Intent(this,target))
+        } + navButton("My library","nav:library",false) {
+            library()
         } + navButton("Settings", "nav:settings", false) {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
@@ -458,6 +466,14 @@ class MainActivity : Activity() {
             controls.addView(button, tv.wrap().apply { marginEnd = tv.dp(7) })
         }
         header.addView(horizontal(controls), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        if (resources.configuration.screenWidthDp >= 900) {
+            header.addView(android.widget.TextClock(this).apply {
+                setTextColor(tv.muted)
+                textSize = 15f
+                format24Hour = "EEE  HH:mm"
+                format12Hour = "EEE  h:mm a"
+            },tv.wrap().apply { marginStart=tv.dp(10) })
+        }
         parent.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, tv.dp(if (compactTv) 60 else 68)))
         return buttons
     }
@@ -475,19 +491,26 @@ class MainActivity : Activity() {
         header.addView(hero.shell, fullWidth(tv.dp(285)))
         fun loading() = currentConnection != null && accountShelves() == null && section.id !in loadFailures
         bind(hero.action, "spotlight") {
-            if (loading()) refreshShelves() else hero.displayed?.let(::select)
+            if (loading()) refreshShelves()
+            else if (hero.displayed?.id == "setup") library("setup")
+            else hero.displayed?.let(::select)
         }
-        val anime = section.id == "anime-otaku"
+        val anime = section.id.startsWith("anime-")
         val account = bind(tv.control(if (anime) "Browse AniList" else "Browse Trakt"), "account:${section.id}") {
             startActivity(Intent(this, if (anime) AniListActivity::class.java else TraktActivity::class.java))
         }
         val refresh = bind(tv.control("Refresh"), "refresh") { refreshShelves(force = true) }
         val controls = mutableListOf<View>(account, refresh)
-        if (!anime) {
-            controls += bind(tv.control("Search"), "search:quick") { open(Page.Search()) }
+        controls += bind(tv.control("Watch later"),"home:later") { library("later") }
+        controls += bind(tv.control(if (anime) "Search Anime" else "Search"),"search:quick") {
+            if (anime) startActivity(Intent(this,SearchActivity::class.java).putExtra("anime_only",true))
+            else open(Page.Search())
         }
         controls += bind(tv.control("Search all"),"global:search") { startActivity(Intent(this,SearchActivity::class.java)) }
-        if (xtream()!=null) controls += bind(tv.control("Sports"),"home:sports") { startActivity(Intent(this,SportsBoard::class.java)) }
+        val hasXtream = xtream()!=null
+        if (hasXtream || M3uProfile.current(this)?.xml?.isNotBlank()==true) controls += bind(tv.control("Sports"),"home:sports") {
+            startActivity(Intent(this,SportsBoard::class.java).putExtra("playlist",!hasXtream))
+        }
         val status = tv.label("", 13, tv.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         val actions = tv.row()
         for (button in controls) actions.addView(button, tv.wrap().apply { marginEnd = tv.dp(9) })
@@ -508,9 +531,14 @@ class MainActivity : Activity() {
                 val placeholder = MediaItem("loading", tabLabel(section), "", "Loading titles and artwork…", ItemKind.CATEGORY)
                 hero.show(placeholder, "Spotlight", false)
             } else {
-                val item = data?.spotlight ?: section.spotlight
-                val source = if (data == null) "Sample  ·  ${section.spotlightSource}" else data.source
-                hero.show(decorated(item), "Spotlight  ·  $source", false)
+                val item = data?.spotlight
+                if (item == null) {
+                    val offline = section.id in loadFailures
+                    hero.show(MediaItem("setup", if (offline) "Catalogue unavailable" else "Welcome to Onibi", "",
+                        if (offline) "Try Refresh or press Menu to open your saved titles, files and TV channels."
+                        else "Connect your catalogue and playback services. Press Menu for your library, files and TV apps.",
+                        ItemKind.CATEGORY),tabLabel(section),false)
+                } else hero.show(decorated(item),"Spotlight  ·  ${data.source}",false)
             }
         }
         val artCheck = Runnable {
@@ -567,12 +595,12 @@ class MainActivity : Activity() {
             val saved = shelfFocus()
             val focus = currentFocus
             val waiting = loading()
-            hero.action.text = if (waiting) "Loading…" else "Details"
+            hero.action.text = if (waiting) "Loading…" else if (data?.spotlight == null) "Connections" else "Details"
             status.text = when {
                 requestedSection?.first == section.id || waiting -> "Updating…"
-                section.id in loadFailures && data == null -> "Offline samples  ·  Retry with Refresh"
+                section.id in loadFailures && data == null -> "Offline  ·  Refresh to retry"
                 section.id in loadFailures -> "Some lists unavailable  ·  Refresh to retry"
-                data == null -> "Sample catalogue"
+                data == null -> "Connect a catalogue"
                 anime -> "AniList"
                 currentConnection?.startsWith("/") == true -> "TMDb  ·  Connect Trakt for your lists"
                 currentConnection?.endsWith("/") == true -> "Trakt"
@@ -581,7 +609,7 @@ class MainActivity : Activity() {
             for ((index, widget) in widgets.withIndex()) {
                 val next = when {
                     waiting -> null
-                    data == null -> widget
+                    data == null -> null
                     else -> data.homeRow(widget)?.let { row ->
                         if (widget.title.startsWith("Random Because You Watched")) {
                             val active = data.rows[if (section.id=="tv") "In Progress Episodes" else "In Progress"].orEmpty()
@@ -603,7 +631,29 @@ class MainActivity : Activity() {
                         newCards.forEachIndexed { column, card ->
                             val entry = next.items[column]
                             media[card] = entry
+                            var expand: Runnable? = null
+                            var wide: View? = null
                             card.setOnFocusChangeListener { _, focused ->
+                                if (card is FrameLayout && next.style == RowStyle.POSTER) {
+                                    expand?.let(card::removeCallbacks)
+                                    expand = null
+                                    if (!focused && wide != null) {
+                                        card.removeView(wide)
+                                        wide = null
+                                        card.layoutParams = card.layoutParams.apply { width = tv.dp(118) }
+                                    } else if (focused) {
+                                        val action = Runnable {
+                                            if (!card.isAttachedToWindow || !card.isFocused || homeSpotlight !== hero || wide != null) return@Runnable
+                                            val art = Artwork.forItem(decorated(entry),true)
+                                            if (art.first == null || art.first == art.poster || card.getChildAt(0) !is TmdbArtworkView) return@Runnable
+                                            wide = TmdbArtworkView(this,art)
+                                            card.addView(wide,1,FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+                                            card.layoutParams = card.layoutParams.apply { width = tv.dp(258) }
+                                        }
+                                        expand = action
+                                        card.postDelayed(action,if (BrowsePerformance.light) 260L else 145L)
+                                    }
+                                }
                                 if (focused && homeSpotlight === hero) {
                                     val target = decorated(entry)
                                     hero.show(target, target.reason ?: "${next.title}  ·  ${column + 1} / ${next.items.size}", true)
@@ -652,7 +702,7 @@ class MainActivity : Activity() {
     }
 
     private fun requestVisibleArtwork(media: Map<View, MediaItem>, hero: HomeSpotlight) {
-        if (section.id == "anime-otaku" || currentConnection?.substringAfter('/')?.isBlank() != false) return
+        if (section.id.startsWith("anime-") || currentConnection?.substringAfter('/')?.isBlank() != false) return
         val visible = Rect()
         val targets = buildList {
             hero.displayed?.let { add(it) }
@@ -781,14 +831,14 @@ class MainActivity : Activity() {
 
     private fun artwork(): Int = when (section.id) {
         "movies" -> R.drawable.hero_movies
-        "anime-otaku" -> if (page is Page.Detail) R.drawable.hero_anime else R.drawable.hero_otaku
+        "anime-otaku","anime-lists" -> if (page is Page.Detail) R.drawable.hero_anime else R.drawable.hero_otaku
         else -> R.drawable.hero_tv
     }
 
     private fun sectionMedia(): List<MediaItem> {
-        val account = accountShelves()
-        return (listOf(account?.spotlight ?: section.spotlight) +
-            HomeLayout(this).rows(section).flatMap { if (account == null) it.items else account.homeRow(it)?.items.orEmpty() })
+        val account = accountShelves() ?: return emptyList()
+        return (listOfNotNull(account.spotlight) +
+            HomeLayout(this).rows(section).flatMap { account.homeRow(it)?.items.orEmpty() })
             .filter { it.kind != ItemKind.CATEGORY && it.kind != ItemKind.SEARCH }
             .distinctBy { it.id }
     }
@@ -796,15 +846,15 @@ class MainActivity : Activity() {
     private fun detail(content: LinearLayout, rows: MutableList<List<View>>, item: MediaItem): View {
         val playable = item.imdbId?.let {
             PlaybackTitle(item.title,item.subtitle,it,item.season,item.episode,item.progressPercent,item.year,item.tmdbId,
-                item.released,item.progressTime,item.lookupSeason,item.lookupEpisode,item.anime,item.mapping)
+                item.released,item.progressTime,item.lookupSeason,item.lookupEpisode,item.anime,item.mapping,item.absolute,item.tvdbSeason,item.tvdbEpisode)
         }
-        val anime = section.id == "anime-otaku"
+        val anime = section.id.startsWith("anime-")
         val checking = item.fromAccount && playable == null && !anime && item.tmdbId != null &&
             (page as? Page.Detail)?.checked == false && shelfLoader.metadataConnection != null
         val action = when {
             checking -> "Checking title…"
             !item.fromAccount -> "Play preview"
-            playable == null && anime -> "Match series and episodes"
+            playable == null && anime -> "Find my next episode"
             playable == null -> "Back"
             item.kind == ItemKind.SHOW -> "Browse episodes"
             item.progressPercent != null -> "Resume"
@@ -817,7 +867,7 @@ class MainActivity : Activity() {
                 playable == null && anime -> {
                     val id = item.id.substringAfter("anilist:","").toIntOrNull()
                     if (id!=null) startActivity(AnimeMappingActivity.request(this,AnimeTitle(id,item.title,item.description,
-                        item.subtitle,item.posterUrl,item.backdropUrl,item.tags,item.total,item.next,item.unaired)))
+                        item.subtitle,item.posterUrl,item.backdropUrl,item.tags,item.total,item.next,item.unaired,item.romaji,item.malId)))
                     else startActivity(Intent(this,AniListActivity::class.java))
                 }
                 playable == null -> {
@@ -843,6 +893,19 @@ class MainActivity : Activity() {
             content.addView(tv.label(note, 14, tv.muted), tv.wrap().apply { topMargin = tv.dp(12) })
         }
 
+        if (item.fromAccount && playable != null) {
+            val pins = WatchLater(this)
+            val show = item.kind == ItemKind.SHOW
+            fun pinLabel() = if (pins.contains(playable,show)) "Remove from Watch later" else "Save to Watch later"
+            val save = tv.control(pinLabel())
+            bind(save,"detail:save") {
+                val message = pins.toggle(playable,show)
+                save.text = pinLabel()
+                android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_SHORT).show()
+            }
+            content.addView(save,tv.wrap().apply { topMargin=tv.dp(8) })
+            rows += listOf(save)
+        }
         if (item.fromAccount && playable!=null && TraktClient(this).connected) {
             val bar = tv.row()
             val actions = mutableListOf<View>()
@@ -1099,7 +1162,7 @@ class MainActivity : Activity() {
         }
         val track = tv.row()
         val (width, height) = when (style) {
-            RowStyle.POSTER -> 147 to 169
+            RowStyle.POSTER -> 118 to 169
             RowStyle.LANDSCAPE -> 235 to 113
             RowStyle.TILE -> 160 to 82
         }
@@ -1145,6 +1208,15 @@ class MainActivity : Activity() {
                 }, tv.wrap().apply { topMargin = tv.dp(4) })
             }
             addView(labels, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            item.progressPercent?.takeIf { it > 0 }?.let { percent ->
+                addView(android.widget.ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 1000
+                    progress = (percent.coerceIn(0.0,100.0)*10).toInt()
+                    progressTintList = android.content.res.ColorStateList.valueOf(tv.accent)
+                }, FrameLayout.LayoutParams(MATCH_PARENT,tv.dp(5),Gravity.BOTTOM).apply {
+                    bottomMargin=tv.dp(5); marginStart=tv.dp(10); marginEnd=tv.dp(10)
+                })
+            }
             contentDescription = listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString(", ")
             bind(this, key) { select(decorated(item)) }
         }
@@ -1153,6 +1225,10 @@ class MainActivity : Activity() {
     private fun select(item: MediaItem) {
         if (item.id.startsWith("provider/") && item.kind==ItemKind.CATEGORY) {
             startActivity(Intent(this,VideoLibrary::class.java).putExtra("category",item.title).putExtra("series",section.id=="tv"))
+            return
+        }
+        if (item.kind==ItemKind.SEARCH && section.id.startsWith("anime-")) {
+            startActivity(Intent(this,SearchActivity::class.java).putExtra("anime_only",true))
             return
         }
         open(when (item.kind) {

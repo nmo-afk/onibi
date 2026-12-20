@@ -12,6 +12,8 @@ internal fun Intent.withDiscovery(item: MediaItem) = apply {
     putExtra("seed_id", item.tmdbId ?: 0)
     putExtra("seed_name", if (item.kind == ItemKind.EPISODE) item.subtitle.substringBefore("  ·") else item.title)
     putExtra("seed_tags", item.tags.take(12).toTypedArray())
+    Artwork.address(item.backdropUrl)?.let { putExtra("series_backdrop",it.toString()) }
+    Artwork.address(item.logoUrl)?.let { putExtra("series_logo",it.toString()) }
 }
 
 internal fun Intent.carryDiscovery(from: Intent) = apply {

@@ -22,6 +22,7 @@ internal class TvStyle(private val context: Context) {
     val text = Color.rgb(250, 247, 255)
     val muted = Color.rgb(188, 181, 199)
     val accent = Color.rgb(207, 188, 255)
+    private val focusColor = Color.rgb(255,212,118)
     private val border = Color.rgb(65, 55, 83)
     private val palettes = arrayOf(
         intArrayOf(0xff253848.toInt(), 0xff141825.toInt()),
@@ -73,7 +74,7 @@ internal class TvStyle(private val context: Context) {
                 )
             )
             this.background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), shape(accent, 12))
+                addState(intArrayOf(android.R.attr.state_focused), shape(focusColor, 12))
                 addState(intArrayOf(), shape(idle, 12, if (selected) accent else Color.TRANSPARENT))
             }
         }
@@ -83,7 +84,7 @@ internal class TvStyle(private val context: Context) {
         view.foreground = StateListDrawable().apply {
             addState(
                 intArrayOf(android.R.attr.state_focused),
-                shape(Color.TRANSPARENT, radius, accent, width = 3)
+                shape(Color.TRANSPARENT, radius, focusColor, width = 3)
             )
             addState(intArrayOf(), shape(Color.TRANSPARENT, radius, border))
         }

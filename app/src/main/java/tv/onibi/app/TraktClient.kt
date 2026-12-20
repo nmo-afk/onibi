@@ -68,6 +68,8 @@ internal class TraktClient(context: Context) {
         secrets.write(SESSION, null)
         if (previous != null) {
             LocalProgress.detach(app,previous)
+            for (prefix in listOf("watch_later_", "source_history_", "file_progress_"))
+                app.getSharedPreferences(prefix + previous,Context.MODE_PRIVATE).edit().clear().apply()
             app.getSharedPreferences("pending_$previous",Context.MODE_PRIVATE).edit().clear().apply()
             app.getSharedPreferences("rows_$previous",Context.MODE_PRIVATE).edit().clear().apply()
             app.getSharedPreferences("viewing_seeds_$previous",Context.MODE_PRIVATE).edit().clear().apply()
@@ -144,7 +146,8 @@ internal class TraktClient(context: Context) {
             if (episode <= 0) return@mapNotNull null
             PlaybackTitle(info.optString("title").ifBlank { "Episode $episode" },
                 "${show.title}  ·  S$season E$episode", show.imdbId, season, episode, releaseYear = show.releaseYear,
-                tmdbId=show.tmdbId,released=aired(info.optString("first_aired")))
+                tmdbId=show.tmdbId,released=aired(info.optString("first_aired")),
+                overview=(info.opt("overview") as? String)?.take(360))
         }
     }
 

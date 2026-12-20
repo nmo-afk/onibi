@@ -95,7 +95,7 @@ internal class XtreamAccount private constructor(
 internal data class XtreamGroup(val id: String?, val name: String)
 internal data class XtreamChannel(
     val id: String, val name: String, val number: String?,
-    val guideId: String = "", val archiveDays: Int = 0, val groupId: String = ""
+    val guideId: String = "", val archiveDays: Int = 0, val groupId: String = "", val logo: String? = null
 ) {
     fun canReplay(show: XtreamProgramme, now: Long) =
         archiveDays > 0 && show.start >= now - archiveDays * 86400L &&
@@ -105,7 +105,7 @@ internal data class XtreamProgramme(val title: String, val start: Long, val end:
     fun shift(seconds: Long) = if (seconds==0L) this else copy(start=start+seconds,end=end+seconds)
     val categories by lazy { Sports.categories(title) }
 }
-internal class XtreamError(message: String) : Exception(message)
+internal class XtreamError(message: String,val rateLimited: Boolean=false) : Exception(message)
 
 internal class XtreamClient {
     fun connect(account: XtreamAccount): XtreamAccount {
@@ -147,7 +147,8 @@ internal class XtreamClient {
                 item["tv_archive_duration"]?.toIntOrNull()?.coerceIn(0, 31) ?: 0 else 0
             val guide = item["epg_channel_id"].orEmpty().take(200)
                 .takeUnless { it.lowercase() in setOf("0","null","none","n/a","-") }.orEmpty()
-            result[id] = XtreamChannel(id, name, item["num"], guide, days, item["category_id"].orEmpty())
+            result[id] = XtreamChannel(id, name, item["num"], guide, days, item["category_id"].orEmpty(),
+                StationLogos.address(account.base,item["stream_icon"],account.username,account.password))
         }
         return result.values.toList()
     }

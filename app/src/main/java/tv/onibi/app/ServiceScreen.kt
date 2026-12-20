@@ -68,10 +68,40 @@ internal abstract class ServiceScreen : Activity() {
 
     protected fun LinearLayout.action(title: String, key: String = title, onClick: () -> Unit) {
         val button = tv.control(title).apply {
+            gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            setPadding(tv.dp(18),tv.dp(9),tv.dp(18),tv.dp(9))
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
             register(this, key)
             setOnClickListener { if (!busy) onClick() }
         }
         addView(button, full(top = 9))
+    }
+
+    protected fun LinearLayout.episodeRow(item: PlaybackTitle,heading: String,onClick: () -> Unit) {
+        val preview = Artwork.address(item.still)
+        if (preview==null && item.overview.isNullOrBlank()) {
+            if (item.released==false) note(heading) else action(heading,item.providerId,onClick)
+            return
+        }
+        val line = tv.row()
+        if (preview!=null && !BrowsePerformance.light) {
+            val image = TmdbArtworkView(this@ServiceScreen,Artwork(preview,null))
+            line.addView(image,LinearLayout.LayoutParams(tv.dp(144),tv.dp(81)).apply { marginEnd=tv.dp(12) })
+        }
+        val text = heading + item.overview?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+        val label = if (item.released==false) tv.label(text,16,tv.muted) else tv.control(text).apply {
+            register(this,item.providerId)
+            setOnClickListener { if (!busy) onClick() }
+        }
+        label.gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+        label.setPadding(tv.dp(14),tv.dp(9),tv.dp(14),tv.dp(9))
+        label.setSingleLine(false)
+        label.maxLines = 3
+        label.ellipsize = android.text.TextUtils.TruncateAt.END
+        label.contentDescription = text
+        line.addView(label,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
+        addView(line,full(top=8))
     }
 
     protected fun LinearLayout.note(text: String) {
@@ -110,6 +140,7 @@ internal abstract class ServiceScreen : Activity() {
                 url -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
                 else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             }
+            if (privateValue) isSaveEnabled = false
             setText(value)
             setTextColor(tv.text)
             contentDescription = label

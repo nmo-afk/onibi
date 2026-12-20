@@ -9,6 +9,8 @@ import com.google.zxing.qrcode.QRCodeWriter
 internal object PairingQr {
     fun page(link: String): String? {
         val uri = runCatching { OnibiHttp.parseUrl(link) }.getOrNull() ?: return null
+        if (link.matches(Regex("""https://anilist\.co/api/v2/oauth/authorize\?client_id=[1-9][0-9]{0,9}&response_type=token""")))
+            return link
         if (uri.scheme != "https" || uri.port !in listOf(-1, 443) ||
             uri.rawQuery != null || uri.rawPath.length > 100 || uri.rawPath != uri.normalize().rawPath
         ) return null

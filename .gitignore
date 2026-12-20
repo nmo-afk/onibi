@@ -5,3 +5,10 @@
 **/build/
 /local.properties
 /.onibi-local.properties
+
+*.jks
+*.keystore
+*.p12
+*.apk
+!/dist/Onibi-1.0.4-dev.apk
+/signing.properties

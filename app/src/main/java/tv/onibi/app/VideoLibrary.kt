@@ -7,9 +7,43 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class ProviderVideo(val id:String, val name:String, val series:Boolean, val extension:String,
-    val year:Int?=null, val imdb:String?=null, val tmdb:Int?=null, val season:Int?=null, val episode:Int?=null) {
+    val year:Int?=null, val imdb:String?=null, val tmdb:Int?=null, val season:Int?=null, val episode:Int?=null, val seriesName:String?=null) {
     val label get() = listOfNotNull(name,year?.toString(),season?.let { "S$it E$episode" }).joinToString(" · ")
     fun url(account:XtreamAccount) = account.videoUrl(if (series) "series" else "movie", id, extension)
+}
+
+/** Check the series envelope. Episode-level external IDs can belong to the episode itself. */
+internal object XtreamEdition {
+    fun details(parent: ProviderVideo, data: JSONObject?): ProviderVideo? {
+        if (data==null) return parent
+        val id = data.optString("series_id").takeIf { it.matches(Regex("[0-9]{1,20}")) }
+        val imdb = listOf("imdb_id","imdb").mapNotNull { key ->
+            data.optString(key).takeIf { it.matches(Regex("tt[0-9]{6,12}")) }
+        }.distinct()
+        val tmdb = listOf("tmdb_id","tmdb").mapNotNull { key ->
+            data.optString(key).toIntOrNull()?.takeIf { it>0 }
+        }.distinct()
+        val year = listOf("year","releaseDate","release_date").mapNotNull { key ->
+            data.optString(key).take(4).toIntOrNull()?.takeIf { it in 1900..2099 }
+        }.distinct()
+        if (id!=null && id!=parent.id || imdb.size>1 || tmdb.size>1 || year.size>1) return null
+        if (parent.imdb!=null && imdb.isNotEmpty() && parent.imdb!=imdb.first() ||
+            parent.tmdb!=null && tmdb.isNotEmpty() && parent.tmdb!=tmdb.first() ||
+            parent.year!=null && year.isNotEmpty() && parent.year!=year.first()) return null
+        return parent.copy(name=(data.opt("name") as? String)?.take(180)?.takeIf { it.isNotBlank() } ?: parent.name,
+            imdb=parent.imdb ?: imdb.singleOrNull(),tmdb=parent.tmdb ?: tmdb.singleOrNull(),year=parent.year ?: year.singleOrNull())
+    }
+
+    fun fingerprint(scope: String,p: ProviderVideo): String = opaque(
+        "xtream|$scope|${p.id}|${p.series}|${p.imdb}|${p.tmdb}|${p.year}|${p.name}")
+
+    fun offer(t: PlaybackTitle,scope: String,parent: ProviderVideo,item: ProviderVideo): StreamChoice {
+        val match = providerMatch(t,parent,item)
+        val resolution = StreamSources.pixels(item.name+" "+parent.name)
+        return StreamChoice("Xtream",item.label,resolution,null,null,SourceRegistry.XTREAM,
+            video=item,match=match,owner=scope,hls=item.extension.equals("m3u8",true),
+            catalogPack=if (t.series && match==Match.CHECKED) fingerprint(scope,parent) else null)
+    }
 }
 
 internal class ProviderCatalog(private val context: Context, private val account: XtreamAccount) {
@@ -96,18 +130,25 @@ internal class ProviderCatalog(private val context: Context, private val account
     fun episodes(show: ProviderVideo): List<ProviderVideo> {
         val result = ProviderData.request(account.apiUrl("get_series_info","series_id" to show.id))
         if (result.code !in 200..299) throw XtreamError("This series is unavailable.")
-        val root = JSONObject(result.body).opt("episodes")
+        val payload = JSONObject(result.body)
+        val parent = XtreamEdition.details(show,payload.optJSONObject("info"))
+            ?: throw CatalogueConflict()
+        val root = payload.opt("episodes")
         val resultList = mutableListOf<ProviderVideo>()
         fun collect(array: JSONArray, fallback: Int?) {
             for (i in 0 until array.length()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val row = array.optJSONObject(i) ?: continue
+                if (row.has("series_id") && row.optString("series_id").matches(idPattern) &&
+                    row.optString("series_id")!=show.id) continue
                 val season = row.optInt("season",fallback ?: -1)
+                if (fallback!=null && season!=fallback) continue
                 val episode = row.optInt("episode_num",-1)
                 val id = row.optString("id")
                 val ext = row.optString("container_extension")
                 if (season<0 || episode<=0 || !id.matches(idPattern) || !ext.matches(format)) continue
-                resultList += ProviderVideo(id,row.optString("title").ifBlank { show.name },true,ext,show.year,
-                    show.imdb,show.tmdb,season,episode)
+                resultList += ProviderVideo(id,(row.opt("title") as? String)?.take(200)?.ifBlank { parent.name } ?: parent.name,
+                    true,ext,parent.year,parent.imdb,parent.tmdb,season,episode,seriesName=parent.name)
             }
         }
         when (root) {
@@ -117,7 +158,10 @@ internal class ProviderCatalog(private val context: Context, private val account
                 for (i in 0 until root.length()) root.optJSONArray(i)?.let { collect(it,null) }
             }
         }
-        return resultList.sortedWith(compareBy({it.season},{it.episode}))
+        val repeated = resultList.groupBy { it.id }.filterValues { entries ->
+            entries.map { it.season to it.episode }.distinct().size>1
+        }.keys
+        return resultList.filterNot { it.id in repeated }.distinct().sortedWith(compareBy({it.season},{it.episode}))
     }
 }
 
@@ -217,7 +261,8 @@ internal class VideoLibrary : ServiceScreen() {
     }
     private fun confirm(v:ProviderVideo) {
         AlertDialog.Builder(this).setTitle(v.label).setMessage("Play this provider file without updating Trakt?")
-            .setPositiveButton("Play") { _,_ -> play(v.name,"Provider library",v.url(account)) }
+            .setPositiveButton("Play") { _,_ -> startActivity(playbackIntent(v.name,"Provider library",v.url(account))
+                .resumeFile(this,"provider/${account.scope}/${v.series}/${v.id}")) }
             .setNegativeButton("Cancel",null).show()
     }
     override fun onStop() {

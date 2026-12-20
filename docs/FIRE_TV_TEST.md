@@ -1,8 +1,54 @@
 # Fire TV test plan
 
-## 0.6.0-dev · Awaiting approval
+## 1.0.4-dev · Proposed only
 
-No build, test, installation or live provider work has been completed for these sources. Start the relevant phase only after approval. Record the exact source revision, package, device, settings and outcome. A prior APK cannot validate this revision.
+Leave these steps pending until the owner explicitly approves the relevant checks. The offline examples in ProviderContinuationTest.kt use synthetic data.
+
+1. Include the previous playback, provider and account isolation cases. Check that a restored installation starts with all applicable source switches on, later exclusions persist and Pause public indexes and anime sites leaves configured services alone.
+2. Check Easynews with synthetic records for a wrong year, wrong episode, multipart file, invalid farm, untrusted host and stale account. Check a local simulated range response, ignored seek, 429 and redirect. A redirect must drop member authorization. Check Jellyfin still rejects redirects. No logs or diagnostics may contain login data.
+3. For mapped anime, check IMDb priority, resource-specific prefixes, Kitsu and MyAnimeList IDs, absent or ambiguous mappings, changed account and corrections. Verify ID refresh cancellation, malformed data and removal preserve existing episode mappings. Verify exactly one stream request per manifest.
+4. Check exact series, season, film and episode choices, conflicting external IDs, language labels, specials, changed page format, no browser, blocked links and Back during inspection. Confirm a website launch never marks a title watched. Confirm an explicit same-site progressive video uses the normal player with the quality limit.
+5. Check public release choices, held-back inspection and confirmation. Include a single file and a pack, private metadata, oversized or truncated input, duplicate keys, wrong file, wrong size and two matching files. Reject ambiguous metadata. No TorBox call is allowed at inspection time. Recheck the original TorBox path, request lock, persisted pause and episode-only autoplay.
+6. Separate account or device work needs explicit approval. Use authorized content and start with broad searches paused. Check one provider at a time. Log only provider name, result state and timing. Monitor Fire Stick memory on the optional ID update and large searches.
+
+## 1.0.3-dev · Proposed only
+
+Wait for explicit approval. No live service, device, Gradle, lint or test execution has been authorized.
+
+1. Start with offline fixtures including IndexCoverageTest. The existing empty-setup resume case explicitly pauses the public presets. Keep the test device offline for this phase.
+2. Cover a fresh install and an upgrade with disabled providers, disabled categories and explicit playback options. Check Enable all, Pause built-in public indexes, reordering, later individual disables and the separate cloud lookup switch across restarts.
+3. Exercise each response format with fixtures. Check rejected host changes, 429, authentication errors, XML declarations, invalid identifiers, nested scripts, truncated pages, unrelated titles, duplicate hashes and file indexes. Confirm no index credential reaches another host or the media player.
+4. Simulate a saturated search. Keep three concurrent workers, the shared deadline and the difference between an expired active request and one that never started. Request remaining indexes only. Cancel on Back. Confirm manual TorBox access can interrupt a search and never automatically repeats a cloud call.
+5. Verify paired anime names and SeaDex against correct and wrong AniList IDs, missing files, duplicate episode files, wrong seasons and ambiguous packs. Compare direct TorBox playback to the previous release before testing new account paths.
+6. With separate live approval use only authorized sources, one at a time. Start with the public presets paused, then check status, provider compatibility and file resolution. Check account changes, expired links, AllDebrid delayed links and saved session removal. Avoid stress and forced rate limits.
+
+7. Using offline HTML fixtures, verify that no detail page is fetched as part of discovery. Select one row and reject a different host, changed episode, conflicting hashes, quality above the cap, redirect, script-only magnet or canceled response. Confirm a separate user choice is required for TorBox. Check that Offcloud ignores pending and folder entries, and that an invalid server name cannot supply a video URL.
+
+## 1.0.2-dev · Proposed only
+
+Keep all execution paused until the owner approves. Include the prior regression plan below. No live stress or deliberate throttling.
+
+1. After approval use the offline SourceContinuationTest examples alongside ProviderAndMappingTest, TorBoxRequestsTest, ReleaseRulesTest, EditionTest and the full existing suite. Include lint and the approved build. Review any failures before installation.
+2. With fixtures, check the search and file-link paths for torrent, Usenet and web downloads, including overlapping IDs, missing fields, denied access, blocked accounts, stale links, queued cancellations and account changes. Confirm a 429 with Retry-After persists across restarts. Confirm no time-based retry, no extra download-list calls, no link during search and no next-episode preload.
+3. Check manifest migration and refresh, per-category exclusions, priority after empty and slow results, cancellation, unsupported headers and direct URLs with contradictory names. Check Xtream detail conflicts and repeated episode IDs, saved choices after server change, both supported Jellyfin episode orders and no TVDB lookup without a mapping.
+4. Verify permission revocation, renamed documents, cancellation mid-scan, unavailable system picker, large folders, process restart and M3U group changes. A stale revision must refuse the old selection. Check the live channel, guide and replay paths independently.
+5. Use a test profile to verify progress 538 → AniList 539. Check absolute files, season boundaries, specials, release dates, missing metadata, cour restarts and range removal. Confirm a user can go from the end of playback to the next mapping with no automatic write. Check local gaps, rewatch, completed titles, account switch and index replacement.
+6. With separate device and account approval, verify package and signing continuity before installation. Compare direct TorBox playback to the working baseline, then test seeking, subtitles, audio, resume, Back and home/reopen during failures and buffering. Verify one automatic attempt for a checked episode and manual movie selection. Include an ambiguous Ghosts or Avatar release and a film with no available files.
+
+## 1.0.1-dev · Proposed checks only
+
+Do not build, run tests or use a Fire Stick before explicit approval. The sections below this one describe older versions. Use the following expectations for this revision.
+
+1. Use JDK 17, Android SDK 35 and Build Tools 35.0.0. After approval compile, run the new ProviderAndMappingTest fixtures, then the existing suites and lint. Cover provider cancellation and timeouts, account swaps, stale mappings and 429 with offline fixtures. Never manufacture live rate limits.
+2. Confirm the package, version code and signing certificate of both the candidate and installed app before installation. Stop for a mismatch. Preserve sign-ins, custom rows, audio preferences, explicit autoplay choices and the previous guide database. Check the v2 to v3 stations table migration before and after refreshing listings.
+3. With authorised media, verify one checked TV attempt, manual movie selection, and manual choice for ambiguous editions. Check Ghosts, both Avatar adaptations, cached files, conflicting years, direct TorBox playback, 429 persistence, Back, resume, tracks and first frame. Disable automatic fallback for the initial pass. Exercise enabled fallback separately with direct fixtures.
+4. Compare a mapped long-running episode, cour boundary, special, film and missing mapping against the source. Check correction, undo, offline index retention, unavailable metadata, unaired limits and a confirmed AniList update. Verify that different TV orders do not send the wrong Trakt progress.
+5. Open each home tab, browse seasons and check focus on return. Confirm channel, group and programme search without online title queries. Verify missing guide states, optional images, reminders, catch-up and memory use on the target device.
+6. Record build identity, results, exact failures and deferred checks. Keep Kodi installed until the agreed workflows work end to end.
+
+## 1.0.0 · Historical plan
+
+The owner reported playback on a 1.0.0 installation. Its exact package and signing provenance remain unconfirmed. Start the relevant phase only after approval. Record the exact source revision, package, device, settings and outcome. A prior APK cannot validate this revision.
 
 | Phase | Proposed work | Expected result |
 | --- | --- | --- |
@@ -14,6 +60,11 @@ No build, test, installation or live provider work has been completed for these 
 | Guide | Use a controlled guide across a clock change. Interrupt import, relabel a channel, shift time and try a replay inside and outside its archive. | The previous import survives. Only the displayed time shifts. The archive receives the original instant. |
 | Player | Compare a cold and warm start, pause, seek, switch source and review Info. Try one primary live feed and an explicitly selected alternate. | Only the selected stream is opened. Channel navigation keeps one player. Compare first picture, stalls, dropped frames and sound. |
 | Accounts | With separate approval for live calls, verify sign-in, guide coverage and one authorised cached selection. | Record request counts and errors without recording secrets, playback links or account details. Stop at the first refusal. |
+| Upgrade | Check clean installation and upgrade from the ordinary 0.5.1 package. | Settings and account data stay intact. The installed app reports 1.0.0. |
+| Library | Press Menu from Home. Pin a movie and series, search offline and return to a long episode list. | Correct editions open, focus returns and pins stay separate from Trakt watchlists. |
+| Playlists | Import two synthetic M3U groups, match XMLTV, change channels, refresh, import bad data and remove. | Only the target provider is used. Invalid input preserves saved channels. Both providers stay isolated. |
+| Files | Check picker availability, grant a folder, resume a video, add SRT and WebVTT, change speed and revoke access. | The optional device browser requests permission only on selection. Missing pickers or revoked access do not crash the app. |
+| Anime | Use a mock list entry and exercise mapping changes, completed status and a newer remote episode. | Only a confirmed forward change to an existing list entry is submitted. |
 
 ## Historical instructions for the 0.5.1 build
 

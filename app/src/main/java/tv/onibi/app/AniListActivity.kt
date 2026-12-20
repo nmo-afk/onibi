@@ -7,7 +7,9 @@ import org.json.JSONObject
 import java.time.LocalDate
 
 internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String,
-    val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null)
+    val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null, val romaji: String?=null, val malId: Int?=null)
+
+internal data class AnimePoint(val next: Int,val total: Int?,val unaired: Int?)
 
 internal class AniListClient(context: Context) {
     private val secrets = OnibiSecrets(context)
@@ -30,12 +32,52 @@ internal class AniListClient(context: Context) {
 
     fun disconnect() = secrets.write(CONNECTION, null)
 
+    /** Read progress only when the viewer opens a public title without a list position. */
+    fun position(id: Int): AnimePoint? {
+        val profile = secrets.read(CONNECTION)?.let(::JSONObject) ?: return null
+        val document = "query(\$id:Int!){Viewer{id} Media(id:\$id,type:ANIME){id episodes nextAiringEpisode{episode} mediaListEntry{progress}}}"
+        val data = query(document,JSONObject().put("id",id),profile.getString("token"))
+        val media = data.optJSONObject("Media") ?: return null
+        val owner = profile.getInt("id")
+        if (media.optInt("id")!=id || data.optJSONObject("Viewer")?.optInt("id")!=owner ||
+            connectionKey()!=owner.toString()) return null
+        val progress = media.optJSONObject("mediaListEntry")?.optInt("progress") ?: 0
+        return AnimePoint(progress.coerceIn(0,10000)+1,media.optInt("episodes").takeIf { it>0 },
+            media.optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it>0 })
+    }
+
+    /** Explicit action only. Re-read progress and numbering before writing to an existing list. */
+    fun markThrough(id: Int,episode: Int,owner: String) {
+        val profile = secrets.read(CONNECTION)?.let(::JSONObject) ?: throw ServiceError("Connect AniList first.")
+        if (owner != profile.getInt("id").toString() || id<=0 || episode<=0) throw ServiceError("Review the AniList account and title.")
+        val token = profile.getString("token")
+        val document = "query(\$id:Int!){Viewer{id} Media(id:\$id,type:ANIME){id episodes nextAiringEpisode{episode} mediaListEntry{id status progress}}}"
+        val data = query(document,JSONObject().put("id",id),token)
+        val media = data.optJSONObject("Media") ?: throw ServiceError("AniList could not confirm the series.")
+        val entry = media.optJSONObject("mediaListEntry") ?: throw ServiceError("Add this anime to your AniList list first.")
+        val count = media.optInt("episodes")
+        val next = media.optJSONObject("nextAiringEpisode")?.optInt("episode") ?: 0
+        if (data.optJSONObject("Viewer")?.optInt("id")?.toString()!=owner || media.optInt("id")!=id ||
+            (count>0 && episode>count) || (next>0 && episode>=next) || entry.optInt("id")<=0 || !entry.has("progress"))
+            throw ServiceError("AniList could not confirm the account or episode.")
+        if (entry.optInt("progress") >= episode) throw ServiceError("AniList is already at or beyond this episode.")
+        if (entry.optString("status") in listOf("COMPLETED","DROPPED"))
+            throw ServiceError("Review this list status on AniList before updating.")
+        if (Thread.currentThread().isInterrupted || connectionKey()!=owner) throw ServiceError("Update cancelled.")
+        val args = JSONObject().put("entry",entry.getInt("id")).put("n",episode)
+        val mutation = "mutation(\$entry:Int!,\$n:Int!){SaveMediaListEntry(id:\$entry,progress:\$n){id progress}}"
+        val saved = query(mutation,args,token).optJSONObject("SaveMediaListEntry")
+        if (saved?.optInt("id")!=entry.getInt("id") || saved.optInt("progress")!=episode)
+            throw ServiceError("Update unconfirmed. Check AniList before retrying.")
+    }
+
     fun list(row: String): List<AnimeTitle> {
         val today = LocalDate.now()
         when (row) {
             "Airing This Season" -> return catalogue(today, status = "RELEASING")
             "Airing Last Season" -> return catalogue(today.minusMonths(3))
             "Airing Next Season" -> return catalogue(today.plusMonths(3))
+            "Trending" -> return catalogue(sort = "TRENDING_DESC")
             "Trending This Year" -> return catalogue(year = today.year, sort = "TRENDING_DESC")
             "Popular" -> return catalogue(sort = "POPULARITY_DESC")
             "Top Rated" -> return catalogue(sort = "SCORE_DESC")
@@ -56,7 +98,7 @@ internal class AniListClient(context: Context) {
               Page(perPage: 20) {
                 mediaList(userId: ${'$'}id, type: ANIME, status: ${'$'}status, sort: UPDATED_TIME_DESC) {
                   progress media {
-                    id title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
+                    id idMal title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
                     nextAiringEpisode { episode }
                   }
                 }
@@ -84,7 +126,7 @@ internal class AniListClient(context: Context) {
             query (${'$'}term: String!) {
                 Page(perPage: 15) {
                     media(type: ANIME, isAdult: false, search: ${'$'}term) {
-                        id title { english romaji } episodes seasonYear genres isAdult nextAiringEpisode { episode }
+                        id idMal title { english romaji } episodes seasonYear genres isAdult nextAiringEpisode { episode }
                     }
                 }
             }
@@ -116,7 +158,7 @@ internal class AniListClient(context: Context) {
               Page(perPage: 20) {
                 media(type: ANIME, isAdult: false, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
                       sort: ${'$'}sort, genre: ${'$'}genre) {
-                  id title { english romaji } episodes nextAiringEpisode { episode } seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
+                  id idMal title { english romaji } episodes nextAiringEpisode { episode } seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
                 }
               }
             }
@@ -149,6 +191,8 @@ internal class AniListClient(context: Context) {
             media.optJSONArray("genres")?.let { list ->
                 (0 until list.length()).mapNotNull { list.opt(it) as? String }
             }.orEmpty(), total=media.optInt("episodes").takeIf { it>0 },
+            malId=media.optInt("idMal").takeIf { it>0 },
+            romaji=(name.opt("romaji") as? String)?.trim()?.takeIf { it.isNotBlank() },
             unaired=media.optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it>0 })
     }
 
@@ -181,6 +225,7 @@ internal class AniListActivity : ServiceScreen() {
     }
 
     private fun account() {
+        connecting = false
         chosenList = null
         chosenTitle = null
         genres = null
@@ -228,13 +273,40 @@ internal class AniListActivity : ServiceScreen() {
         }
     }
 
-    private fun connect() {
-        screen("Connect AniList", "Enter the OAuth access token from your AniList application.") {
+    private var connecting = false
+    private fun connect(link: String?=null) {
+        connecting = true
+        screen("Connect AniList","Sign in on your phone. Keep your password and client secret off the TV.") {
+            if (link==null) {
+                note("For your own AniList app, open anilist.co/settings/developer and set the redirect to https://anilist.co/api/v2/oauth/pin")
+                val idField = field("Public client ID  ·  numbers only").apply {
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                }
+                action("Show phone sign-in QR") {
+                    val value = idField.text.toString().trim()
+                    if (!value.matches(Regex("[1-9][0-9]{0,9}"))) message("Use the numeric client ID from AniList.")
+                    else connect("https://anilist.co/api/v2/oauth/authorize?client_id=$value&response_type=token")
+                }
+            } else {
+                PairingQr.bitmap(link,tv.dp(180).coerceIn(180,480))?.let { bitmap ->
+                    addView(android.widget.ImageView(this@AniListActivity).apply {
+                        setImageBitmap(bitmap)
+                        contentDescription = "Scan with your phone to open AniList"
+                    })
+                }
+                note("Scan or open $link")
+                note("Check the app name, approve it, then copy the access token. If shown in the address, copy the value after access_token= up to the next &.")
+            }
+            note("Already have a token? Paste it below with the Fire TV remote keyboard. Onibi checks your account before saving it.")
             val token = field("AniList access token", privateValue = true)
             action("Check and connect") {
-                val value = token.text.toString()
-                load("Checking AniList…", { client.connect(value) }) { account() }
+                val value = token.text.toString().trim()
+                token.text.clear()
+                if (value.contains("://") || '=' in value || value.all { it.isDigit() })
+                    message("Enter only the access token, without the link, client ID or password.")
+                else load("Checking AniList…", { client.connect(value) }) { account() }
             }
+            if (link!=null) action("Change client ID") { connect() }
             action("Back to Anime") { if (genres == null) account() else showGenres() }
         }
     }
@@ -254,7 +326,7 @@ internal class AniListActivity : ServiceScreen() {
         chosenTitle = title
         screen(title.title, title.subtitle) {
             if (title.description.isNotBlank()) note(title.description)
-            action("Match series and choose episode") { startActivity(AnimeMappingActivity.request(this@AniListActivity,title)) }
+            action(title.next?.let { "Find episode $it  ·  AniList" } ?: "Find my episode  ·  AniList") { startActivity(AnimeMappingActivity.request(this@AniListActivity,title)) }
             action("Back to list") { list("anime:${title.id}") }
         }
     }
@@ -263,6 +335,7 @@ internal class AniListActivity : ServiceScreen() {
     override fun onBackPressed() {
         cancelRequest()
         when {
+            connecting -> account()
             chosenTitle != null -> list("anime:${chosenTitle?.id}")
             chosenList != null -> if (genres == null) account() else showGenres()
             genres != null -> account()

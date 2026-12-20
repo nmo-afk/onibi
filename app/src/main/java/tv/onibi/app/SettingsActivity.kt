@@ -12,7 +12,13 @@ internal class SettingsActivity : ServiceScreen() {
     }
 
     private fun showSettings() {
-        screen("Settings", "Accounts, stream providers and playback preferences") {
+        screen("Settings", "Onibi ${BuildConfig.VERSION_NAME}   ·   Accounts, sources and playback") {
+            action("Connections and start screen","connections") {
+                startActivity(Intent(this@SettingsActivity,MediaHubActivity::class.java).putExtra("page","setup"))
+            }
+            destination("My library and shortcuts", "hub", MediaHubActivity::class.java)
+            destination("Video files and folders", "files", LocalFilesActivity::class.java)
+            destination("Live playlists and guide", "m3u", LivePlaylistActivity::class.java)
             destination("TorBox  ·  ${connection(TorBoxClient(this@SettingsActivity).connected)}", "torbox", TorBoxActivity::class.java)
             destination("Trakt  ·  ${connection(TraktClient(this@SettingsActivity).connected)}", "trakt", TraktActivity::class.java)
             val metadata = TmdbClient(this@SettingsActivity)
@@ -23,18 +29,21 @@ internal class SettingsActivity : ServiceScreen() {
                 "Xtream Codes  ·  ${connection(OnibiSecrets(this@SettingsActivity).read(XtreamActivity.KEY) != null)}",
                 "xtream", XtreamActivity::class.java
             )
-            destination("Stream providers", "providers", SourceProvidersActivity::class.java)
+            destination("Sources and libraries", "providers", SourceProvidersActivity::class.java)
             destination("Browsing diagnostics  ·  ${BrowsePerformance.label()}", "diagnostics", DiagnosticsActivity::class.java)
             action("Play test clip  ·  Offline", "preview") {
                 startActivity(Intent(this@SettingsActivity, PreviewActivity::class.java))
             }
             toggle("Play movies automatically", "autoplay_movie")
-            toggle("Play episodes automatically", "autoplay_episode")
+            toggle("Play verified episodes automatically", "autoplay_episode",true)
             toggle("Try another source if playback cannot start", "autoplay_fallback")
-            toggle("Require edition evidence for all autoplay", "strict_edition")
+            toggle("Use strict edition labels for provider results", "strict_edition", true)
             toggle("Autoplay from the fastest provider", "fast_provider")
             action("Clear device playback history and recommendations") {
                 getSharedPreferences("device_progress", MODE_PRIVATE).edit().clear().apply()
+                val user = TraktClient(this@SettingsActivity).connectionKey() ?: "local"
+                for (prefix in listOf("source_history_", "file_progress_"))
+                    getSharedPreferences(prefix + user,MODE_PRIVATE).edit().clear().apply()
                 getSharedPreferences("source_history", MODE_PRIVATE).edit().clear().apply()
                 getSharedPreferences("viewing_seeds", MODE_PRIVATE).edit().clear().apply()
                 TraktClient(this@SettingsActivity).connectionKey()?.let {

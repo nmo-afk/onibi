@@ -43,6 +43,9 @@ internal fun Intent.copyIdentity(t: PlaybackTitle) = apply {
     t.updatedAt?.let { putExtra("progress_time",it) }
     t.anime?.let { putExtra("anime_id",it) }
     t.mapping?.let { putExtra("anime_binding",it) }
+    t.absolute?.let { putExtra("anime_number",it) }
+    t.tvdbSeason?.let { putExtra("tvdb_season",it) }
+    t.tvdbEpisode?.let { putExtra("tvdb_episode",it) }
     t.lookupSeason?.let { putExtra("lookup_season",it) }
     t.lookupEpisode?.let { putExtra("lookup_episode",it) }
     t.releaseYear?.let { putExtra("release_year",it) }
@@ -54,6 +57,9 @@ internal fun PlaybackTitle.fromRequest(i: Intent) = copy(
     updatedAt=i.getLongExtra("progress_time",0).takeIf { it>0 },
     anime=i.getIntExtra("anime_id",0).takeIf { it>0 },
     mapping=i.getStringExtra("anime_binding"),
+    absolute=i.getIntExtra("anime_number",0).takeIf { it>0 },
+    tvdbSeason=i.getIntExtra("tvdb_season",-1).takeIf { it>=0 },
+    tvdbEpisode=i.getIntExtra("tvdb_episode",0).takeIf { it>0 },
     lookupSeason=i.getIntExtra("lookup_season",-1).takeIf { it>=0 },
     lookupEpisode=i.getIntExtra("lookup_episode",-1).takeIf { it>0 })
 

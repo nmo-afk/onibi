@@ -17,6 +17,26 @@ class ReleaseRulesTest {
         assertEquals(Match.PACK,Edition.evaluate(us,"S01E01.mkv",saved=true))
     }
 
+    @Test fun finalCachedFilenameCanVetoAutoplayEvenWhenStrictModeIsOff() {
+        val episode = PlaybackTitle("Pilot", "Example  ·  S1 E1", "tt1234567", 1, 1, releaseYear = 2021)
+        val hint = StreamChoice("Provider", "S01E01", 1080, null, null, fileIndex = 0)
+        val combined = TorBoxFile(42, "Example.S01E01E02.mkv", 800, sourceIndex = 0)
+        val pack = TorBoxItem(7, "Example", listOf(combined))
+        assertNull(TorBoxClient.selectCachedFile(pack, episode, hint, automatic = true, strict = false))
+        assertNull(TorBoxClient.selectCachedFile(pack, episode, hint.copy(match = Match.PACK),
+            automatic = true, strict = false))
+        assertEquals(combined, TorBoxClient.selectCachedFile(pack, episode, hint, automatic = false, strict = false))
+
+        val single = combined.copy(name = "Example.S01E01.mkv")
+        val singlePack = pack.copy(files = listOf(single))
+        assertEquals(single, TorBoxClient.selectCachedFile(singlePack, episode, hint, automatic = true, strict = false))
+        assertNull(TorBoxClient.selectCachedFile(singlePack, episode, hint, automatic = true, strict = true))
+        assertNull(TorBoxClient.selectCachedFile(singlePack, episode, hint.copy(match = Match.CHECKED),
+            automatic = true, strict = false))
+        assertNull(TorBoxClient.selectCachedFile(singlePack, episode.copy(episode = 2), hint,
+            automatic = false, strict = false))
+    }
+
     @Test fun aliasesAndPackFilesHaveDifferentResponsibilities() {
         val first = StreamChoice("A","Episode",1080,null,"magnet:?xt=urn:btih:abc",fileIndex=0)
         val second = first.copy(fileIndex=1)

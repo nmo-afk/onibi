@@ -11,8 +11,17 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
 import java.util.zip.GZIPInputStream
 
-internal fun opaque(value: String) = MessageDigest.getInstance("SHA-256")
-    .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
+internal fun opaque(value: String): String {
+    val hex = "0123456789abcdef"
+    val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
+    return buildString(bytes.size*2) {
+        for (byte in bytes) {
+            val unsigned = byte.toInt() and 255
+            append(hex[unsigned ushr 4])
+            append(hex[unsigned and 15])
+        }
+    }
+}
 
 internal fun epochNow() = System.currentTimeMillis() / 1000L
 
@@ -34,7 +43,7 @@ internal object ProviderData {
                 val wait = gate.next - SystemClock.elapsedRealtime()
                 if (wait > 0) Thread.sleep(wait)
                 if (SystemClock.elapsedRealtime() < gate.until)
-                    throw XtreamError("Guide or catalogue requests are limited. Try later.")
+                    throw XtreamError("Guide or catalogue requests are limited. Try later.",rateLimited=true)
                 gate.next = SystemClock.elapsedRealtime() + 300
             }
             return block(gate)
@@ -48,7 +57,7 @@ internal object ProviderData {
             gate.until = maxOf(gate.until, SystemClock.elapsedRealtime() +
                 (seconds ?: 120L).coerceIn(120L, 31536000L) * 1000L)
         }
-        throw XtreamError("The provider is limiting requests. Try again later.")
+        throw XtreamError("The provider is limiting requests. Try again later.",rateLimited=true)
     }
 
     fun request(url: String) = runAt(url) { gate ->

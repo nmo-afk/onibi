@@ -1,5 +1,47 @@
 # Onibi — Changelog
 
+## 1.0.4-dev · 20 December 2026 · Built, testing pending
+
+- Add Easynews member video search, scoped playback, seek handling and device-side account removal.
+- Add ApacheTorrent and Zooqle release choices, selected NNMClub file metadata and a configurable BitLord-compatible HTTPS search.
+- Add five partial anime site searches with explicit website handoff or manual same-site video selection. Browser activity never starts progress tracking.
+- Use advertised AniList, MyAnimeList and Kitsu IDs for compatible manifests. Retain the IMDb route when supported. Offer a separate optional ID list and an alphabetical source shortcut.
+- See [development notes](DEVELOPMENT_1.0.4.md) and [coverage](PROVIDER_COVERAGE.csv). The owner subsequently approved the build and GitHub sync. [Build details](BUILD_1.0.4.md) cover the signing change. No application tests or device deployment were performed.
+
+## 1.0.3-dev · 20 December 2026 · Source only
+
+- Enable all supported sources and categories on upgrade. Keep later changes, provider priority, permissions, playback settings and TorBox lookup policy.
+- Add 42 public search presets, configurable index servers and feeds, 24 manifest slots, and access to existing Real-Debrid downloads, Premiumize files, Offcloud individual downloads and AllDebrid saved links.
+- Request one metadata result page per selected index. Match translated and romanized anime titles, use SeaDex file lists and merge duplicate release hashes.
+- Show which searches timed out or never started. A separate user action covers the remaining indexes without repeating earlier results.
+- Inspect a single selected same-host release page for eight providers. Require confirmation before a cached-file request. Batch screen updates while searches arrive.
+- [Development notes](DEVELOPMENT_1.0.3.md) and [coverage](PROVIDER_COVERAGE.csv) describe what still needs setup or validation. No build or test has been run.
+
+## 1.0.2-dev · 20 December 2026 · Source only
+
+- Search saved TorBox downloads by explicit request. Keep the original torrent browser and reuse the shared cooldown.
+- Match selected folder scans and saved M3U on-demand groups. Check manifest capabilities and let each provider opt into movie, TV and anime searches separately.
+- Check returned Xtream series details and distinguish unavailable or incompatible sources. Keep verified season preferences scoped to the edition and account.
+- Support TVDB order in Jellyfin and Xtream, bounded anime range corrections and a user-requested next episode. Keep AniList progress updates explicit.
+- Keep playback failures across activity recreation and prevent automatic search repeats. Add offline fixture sources for a future approved pass.
+- [Read the handover](DEVELOPMENT_1.0.2.md). Compilation, testing, hardware checks and release remain pending.
+
+## 1.0.1-dev · 19 December 2026 · Source only
+
+- Combine manifest, saved Xtream, TorBox library, Jellyfin and device search in one ordered picker. Show which source responded, returned no matches or needs attention.
+- Default to one checked episode attempt. Keep film selection manual and preserve existing preferences. Check episode, edition, account and file evidence at handoff.
+- Match AniList progress to mapped seasons, specials and films. Keep original confirmed seasons and allow a correction for one episode. Add optional QR-assisted authorisation.
+- Add the seven Anime Lists templates from the November backup, Live TV and group search, optional station logos, remote language ordering, episode summaries and supported stills.
+- Add offline fixture sources. No build or validation was run. See [development notes](DEVELOPMENT_1.0.1.md).
+
+## 1.0.0 · Personal sideload
+
+- Add My library with local pins, watch history, episode queues, connections, TV shortcuts and startup settings.
+- Add M3U channels and XMLTV alongside Xtream, with search, favourite channels, a time grid, sports filters and channel switching.
+- Add videos and folders through a document picker, direct network video, file resume, playback speed and external subtitle selection for compatible videos.
+- Show quality counts, edition checks on the final TorBox file, paged season and cloud lists, and optional manual AniList updates.
+- Use the configured public TMDb and Trakt defaults for release builds. Keep credentials and signing material out of source.
+
 ## 0.6.0-dev — Unreleased source
 
 - Bring saved provider offers, incremental manifest results and explicitly requested TorBox matches into one picker. Preserve file indexes and sizes and keep temporary URLs in memory.

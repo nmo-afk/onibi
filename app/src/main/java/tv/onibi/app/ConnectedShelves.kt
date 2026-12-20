@@ -15,7 +15,7 @@ internal data class ConnectedShelves(
     fun homeRow(row: MediaRow): MediaRow? {
         val name = row.title
         if (row.items.firstOrNull()?.kind == ItemKind.SEARCH) return row
-        if (name == "Genres" || name == "Genres & Tags") {
+        if (name in listOf("Genres","Genres & Tags","Anime Genres")) {
             val genres = rows.values.flatten().flatMap { it.tags }.distinct().sorted()
             return if (genres.isEmpty()) null else row.copy(items = genres.map {
                 MediaItem("genre:$it", it, "Browse collection", "From the current shelves",
@@ -51,6 +51,7 @@ internal class ConnectedShelfLoader(context: Context) {
             if (account == null && metadata == null && provider==null) null
             else "${account.orEmpty()}${provider?.let { "|$it" }.orEmpty()}/${metadata.orEmpty()}"
         }
+        "anime-lists" -> "anime-lists:${trakt.connectionKey().orEmpty()}/${aniList.connectionKey().orEmpty()}"
         "anime-otaku" -> "anime/${aniList.connectionKey().orEmpty()}"
         else -> null
     }
@@ -62,6 +63,14 @@ internal class ConnectedShelfLoader(context: Context) {
     )
 
     private fun feeds(section: String): List<Feed> = buildList {
+        if (section=="anime-lists") {
+            add(Feed("Anime Trending",spotlightPriority=2) { aniList.list("Trending").map(::media) })
+            if (aniList.connected) {
+                add(Feed("Anime Watchlist","Anime Watchlist  ·  Plan to Watch") { aniList.list("Plan to Watch").map(::media) })
+                add(Feed("Anime Next Episodes","Anime Next Episodes  ·  AniList") { aniList.list("Next Up").map(::media) })
+            }
+            return@buildList
+        }
         if (section == "anime-otaku") {
             val signedIn = aniList.connected
             add(Feed("Airing This Season", spotlightPriority = 1) { aniList.list("Airing This Season").map(::media) })
@@ -165,6 +174,22 @@ internal class ConnectedShelfLoader(context: Context) {
     private fun progressCard(t: PlaybackTitle) = media(TraktEntry(t,false,Edition.label(t),t.tmdbId))
     fun local(section: String,source: ConnectedShelves): ConnectedShelves {
         if (section=="anime-otaku") return source
+        if (section=="anime-lists") {
+            val saved = LocalProgress(app)
+            val history = saved.latest(true).filter { it.anime!=null }
+            val rows = source.rows.toMutableMap()
+            val paused = history.filter { it.progressPercent!=null }.distinctBy { it.anime }
+            rows["Anime In Progress Episodes"] = paused.take(30).map(::progressCard)
+            rows["Anime Most Watched"] = history.filter { saved.finished(it) }.groupBy { it.anime }
+                .values.sortedByDescending { it.size }.take(20).map { episodes ->
+                    val t = episodes.first()
+                    MediaItem("anilist:${t.anime}",Edition.name(t),"${episodes.size} watched here",
+                        "Based on completed episodes saved on this device.",ItemKind.SHOW,fromAccount=true,
+                        next=if (aniList.connected) null else t.absolute?.let { it+1 })
+                }
+            val labels = source.labels + ("Anime Most Watched" to "Anime Most Watched  ·  On this device")
+            return source.copy(rows=rows,labels=labels,spotlight=source.spotlight ?: rows.values.flatten().firstOrNull())
+        }
         val tv = section=="tv"
         val store = LocalProgress(app)
         val rows = source.rows.toMutableMap()
@@ -282,14 +307,15 @@ internal class ConnectedShelfLoader(context: Context) {
             imdbId = title.imdbId, season = title.season, episode = title.episode,
             fromAccount = true, progressPercent = title.progressPercent, tmdbId = entry.tmdbId,
             year=title.releaseYear,progressTime=title.updatedAt,released=title.released,network=entry.network,
-            anime=title.anime,mapping=title.mapping,lookupSeason=title.lookupSeason,lookupEpisode=title.lookupEpisode
+            anime=title.anime,mapping=title.mapping,lookupSeason=title.lookupSeason,lookupEpisode=title.lookupEpisode,
+            absolute=title.absolute,tvdbSeason=title.tvdbSeason,tvdbEpisode=title.tvdbEpisode
         )
     }
 
     private fun media(entry: AnimeTitle) = MediaItem(
         "anilist:${entry.id}", entry.title, entry.subtitle, entry.description, ItemKind.SHOW,
         tags = entry.genres, fromAccount = true, posterUrl = entry.posterUrl, backdropUrl = entry.backdropUrl,
-        total=entry.total,next=entry.next,unaired=entry.unaired
+        total=entry.total,next=entry.next,unaired=entry.unaired,romaji=entry.romaji,malId=entry.malId
     )
 
     private companion object {
@@ -307,6 +333,7 @@ internal fun MediaItem.withTmdbDetails(details: TmdbTitle): MediaItem {
         imdbId = imdbId ?: details.imdbId,
         tmdbId = details.id,
         year = year ?: details.year.toIntOrNull(),
+        released = if (kind==ItemKind.MOVIE) released ?: details.released else released,
         posterUrl = details.posterUrl ?: posterUrl,
         backdropUrl = details.backdropUrl ?: backdropUrl,
         rating = details.rating.takeUnless { episodeDetails },

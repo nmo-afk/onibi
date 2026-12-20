@@ -16,31 +16,60 @@ internal fun PlaybackTitle.encodeTitle() = JSONObject().put("title",title).put("
     .put("s",season).put("e",episode).put("percent",progressPercent).put("year",releaseYear)
     .put("tmdb",tmdbId).put("released",released).put("time",updatedAt).put("as",lookupSeason)
     .put("ae",lookupEpisode).put("anime",anime).put("binding",mapping)
+    .put("absolute",absolute).put("ts",tvdbSeason).put("te",tvdbEpisode)
 
 internal fun JSONObject.decodeTitle(): PlaybackTitle {
     fun int(key: String) = optInt(key,-1).takeIf { it >= 0 }
     return PlaybackTitle(getString("title"),getString("sub"),getString("id"),int("s"),int("e"),
         optDouble("percent").takeIf { it.isFinite() && it > 0 },int("year"), int("tmdb"),
-        opt("released") as? Boolean,optLong("time").takeIf { it>0 },int("as"),int("ae"),int("anime"),opt("binding") as? String)
+        opt("released") as? Boolean,optLong("time").takeIf { it>0 },int("as"),int("ae"),int("anime"),opt("binding") as? String,int("absolute"),int("ts"),int("te"))
+}
+
+internal fun contiguousEpisode(start: Int, last: Int, done: (Int) -> Boolean): Int? {
+    if (start !in 1 until last || last>10000) return null
+    var n = start
+    while (n<=last && n-start<=400 && done(n)) n++
+    return n.takeIf { it in (start+1)..last && it-start<=400 }
 }
 
 internal class LocalProgress(private val context: Context, private val owner: String? = TraktClient(context).connectionKey()) {
     private val prefs = context.getSharedPreferences("device_progress",Context.MODE_PRIVATE)
     private val prefix = (owner ?: "local")+"/"
-    private fun key(t: PlaybackTitle) = prefix+t.providerId
+    private val animeUser by lazy { AniListClient(context).connectionKey() }
+    private val animeScope by lazy { opaque("anilist/"+(animeUser ?: "device")) }
+    private fun previousKey(t: PlaybackTitle) = prefix+t.providerId +
+        if (t.absolute!=null) "/ani/${t.anime}/${t.absolute}/${t.mapping}" else ""
+    private fun key(t: PlaybackTitle) = previousKey(t) + if (t.absolute==null) "" else "/viewer/$animeScope"
+    private fun progress(t: PlaybackTitle): JSONObject? = data(key(t)) ?:
+        if (t.absolute!=null && animeUser==null) data(previousKey(t)) else null
+
+    fun captureAnimeViewer() = animeUser
+    fun sameViewer() = animeUser==AniListClient(context).connectionKey()
+
+    // A local suggestion never changes the account's progress or fills a missing episode.
+    fun resumeAnimeAt(id: Int, start: Int, last: Int): Int? {
+        val routes = AnimeRoutes(context)
+        if (start !in 1 until last || !sameViewer()) return null
+        return contiguousEpisode(start,last) { n ->
+            val route = routes.get(id,n)?.title
+            route!=null && route.series && route.released==true && AnimeBinding.permits(context,route) &&
+                data(key(route))?.optBoolean("done")==true
+        }
+    }
+
     private fun data(k: String) = prefs.getString(k,null)?.let { runCatching { JSONObject(it) }.getOrNull() }
-    private fun point(t: PlaybackTitle) = runCatching { data(key(t))?.decodeTitle() }.getOrNull()
-    fun read(title: PlaybackTitle) = point(title)?.progressPercent ?: if (owner == null && !prefs.contains(key(title)))
+    private fun point(t: PlaybackTitle) = runCatching { progress(t)?.decodeTitle() }.getOrNull()
+    fun read(title: PlaybackTitle) = point(title)?.progressPercent ?: if (title.absolute==null && owner == null && !prefs.contains(key(title)))
         prefs.getFloat(title.providerId,0f).takeIf { it>0 }?.toDouble() else null
-    fun finished(title: PlaybackTitle) = data(key(title))?.optBoolean("done")
-        ?: (owner == null && prefs.getBoolean("done:${title.providerId}",false))
+    fun finished(title: PlaybackTitle) = progress(title)?.optBoolean("done")
+        ?: (title.absolute==null && owner == null && prefs.getBoolean("done:${title.providerId}",false))
     fun resume(title: PlaybackTitle): Double? {
         val local = point(title) ?: return title.progressPercent ?: read(title)
         return if ((title.updatedAt ?: 0L) > (local.updatedAt ?: 0L)) title.progressPercent else local.progressPercent
     }
 
     fun save(title: PlaybackTitle,position: Long,duration: Long) {
-        if (!AnimeBinding.permits(context,title)) return
+        if (!AnimeBinding.permits(context,title) || (title.absolute!=null && !sameViewer())) return
         val amount = resumePoint(position,duration) ?: return
         val done = position.toDouble()/duration >= .95
         if (!done && amount <= 0) return
@@ -68,7 +97,7 @@ internal class LocalProgress(private val context: Context, private val owner: St
     fun remember(episodes: List<PlaybackTitle>, seasons: List<Int> = emptyList()) {
         val first = episodes.firstOrNull() ?: return
         if (!first.series || TraktClient(context).connectionKey() != owner) return
-        val k = prefix+"season/"+first.imdbId+"/"+first.season
+        val k = prefix+"season/"+first.imdbId+"/"+(first.mapping?.let { "$it/" } ?: "")+first.season
         val values = JSONArray()
         episodes.sortedBy { it.episode }.take(500).forEach { values.put(it.encodeTitle()) }
         val data = JSONObject().put("entries",values).put("time",System.currentTimeMillis())
@@ -87,7 +116,11 @@ internal class LocalProgress(private val context: Context, private val owner: St
     }
 
     fun latest(tv: Boolean) = prefs.all.keys.asSequence().filter { it.startsWith(prefix+"tt") }
-        .mapNotNull { runCatching { data(it)?.decodeTitle() }.getOrNull() }
+        .mapNotNull { k ->
+            val t = runCatching { data(k)?.decodeTitle() }.getOrNull() ?: return@mapNotNull null
+            t.takeIf { it.absolute==null || k==key(it) ||
+                (animeUser==null && k==previousKey(it) && !prefs.contains(key(it))) }
+        }
         .filter { it.series == tv && it.season != 0 && it.released != false && AnimeBinding.permits(context,it) }
         .sortedByDescending { it.updatedAt }.toList()
 
@@ -96,6 +129,8 @@ internal class LocalProgress(private val context: Context, private val owner: St
 
     fun nextAfter(t: PlaybackTitle): PlaybackTitle? {
         if (!t.series || t.season==0 || !finished(t) || !AnimeBinding.permits(context,t)) return null
+        if (t.absolute!=null && t.anime!=null) return AnimeRoutes(context).get(t.anime,t.absolute+1)?.title
+            ?.takeIf { it.imdbId==t.imdbId && it.series && it.released==true && !finished(it) && AnimeBinding.permits(context,it) }
         return upcoming().firstOrNull { next ->
             next.imdbId==t.imdbId && t.mapping==next.mapping &&
                 ((next.season==t.season && next.episode==(t.episode ?: 0)+1) ||
@@ -105,9 +140,8 @@ internal class LocalProgress(private val context: Context, private val owner: St
 
     fun upcoming(): List<PlaybackTitle> {
         val all = latest(true)
-        val unfinished = all.filter { it.progressPercent != null }.map { it.imdbId }.toSet()
-        return all.distinctBy { it.imdbId }.filter { it.imdbId !in unfinished }.mapNotNull { last ->
-            val index = prefix+"season/"+last.imdbId+"/"
+        return all.distinctBy { it.imdbId to it.mapping }.filter { it.progressPercent == null && finished(it) }.mapNotNull { last ->
+            val index = prefix+"season/"+last.imdbId+"/"+(last.mapping?.let { "$it/" } ?: "")
             val season = data(index+last.season) ?: return@mapNotNull null
             fun rows(o: JSONObject): List<PlaybackTitle> {
                 val entries = o.optJSONArray("entries") ?: return emptyList()

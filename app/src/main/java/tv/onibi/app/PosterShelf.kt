@@ -32,12 +32,13 @@ internal class PosterShelf(private val track: LinearLayout) : HorizontalScrollVi
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
-        if (changed || motion == null) track.focusedChild?.let { align(it, animate = false) }
+        track.focusedChild?.let { align(it, animate = false) }
     }
 
     private fun align(card: View, animate: Boolean) {
         if (width == 0 || card.width == 0) return
-        val step = card.width + (card.layoutParams as LinearLayout.LayoutParams).marginEnd
+        val anchor = track.getChildAt((track.indexOfChild(card)-1).coerceAtLeast(0)) ?: card
+        val step = anchor.width + (anchor.layoutParams as LinearLayout.LayoutParams).marginEnd
         val end = shelfOffset(card.left, step, track.width, width)
         motion?.cancel()
         motion = null

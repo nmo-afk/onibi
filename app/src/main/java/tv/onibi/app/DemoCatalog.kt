@@ -33,6 +33,11 @@ data class MediaItem(
     val lookupSeason: Int? = null,
     val lookupEpisode: Int? = null,
     val reason: String? = null,
+    val absolute: Int? = null,
+    val tvdbSeason: Int? = null,
+    val tvdbEpisode: Int? = null,
+    val romaji: String? = null,
+    val malId: Int? = null,
 )
 
 data class MediaRow(val title: String, val style: RowStyle, val items: List<MediaItem>)
@@ -56,7 +61,7 @@ data class Channel(
 )
 
 object DemoCatalog {
-    val sections: List<Section> = listOf(tvShows(), movies(), otakuAnime())
+    val sections: List<Section> = listOf(tvShows(), movies(), otakuAnime(), animeLists())
 
     val channels: List<Channel> = listOf(
         Channel(
@@ -244,6 +249,20 @@ object DemoCatalog {
                     category("otaku", "Slice of Life"), category("otaku", "Coming of Age")),
             ),
         )
+    }
+
+    private fun animeLists(): Section {
+        val original = otakuAnime()
+        fun row(label: String,slot: String) = original.rows.first { it.title==slot }.copy(title=label)
+        return Section("anime-lists","Anime Lists",original.spotlight,"Anime Trending",listOf(
+            row("Anime Trending","Airing This Season"),
+            row("Anime In Progress Episodes","Next Up"),
+            row("Anime Next Episodes","Next Up"),
+            row("Anime Watchlist","Plan to Watch"),
+            row("Anime Genres","Genres & Tags"),
+            row("Anime Most Watched","Current"),
+            tile("Search Anime",search("anime-lists","Search Anime"))
+        ))
     }
 
     private fun poster(title: String, vararg items: MediaItem) = MediaRow(title, RowStyle.POSTER, items.toList())

@@ -15,6 +15,7 @@ internal class TraktActivity : ServiceScreen() {
     private var season: Int? = null
     private var grant: DeviceGrant? = null
     private var lastCheck = 0L
+    private var episodeStart = 0
     private var visibleEpisodes = emptyList<PlaybackTitle>()
     override fun onResume() {
         super.onResume()
@@ -53,6 +54,8 @@ internal class TraktActivity : ServiceScreen() {
                 catalogue("TV recommendations", "recommended", true)
                 catalogue("In-progress films", "progress", false)
                 catalogue("In-progress episodes", "progress", true)
+                catalogue("Recently watched films", "history", false)
+                catalogue("Recently watched episodes", "history", true)
                 catalogue("Trending films", "trending", false)
                 catalogue("Trending shows", "trending", true)
                 action("Review pending updates") { startActivity(Intent(this@TraktActivity,SyncActivity::class.java)) }
@@ -141,7 +144,20 @@ internal class TraktActivity : ServiceScreen() {
 
     private fun showSeasons(entry: TraktEntry, restore: String? = null) {
         season = null
+        episodeStart = 0
         screen(entry.title.title, "Seasons", restore) {
+            val backdrop = Artwork.address(intent.getStringExtra("series_backdrop"))
+            val logo = Artwork.address(intent.getStringExtra("series_logo"))
+            if (!BrowsePerformance.light && (backdrop!=null || logo!=null)) {
+                val band = android.widget.FrameLayout(this@TraktActivity)
+                if (backdrop!=null) band.addView(TmdbArtworkView(this@TraktActivity,Artwork(backdrop,null)),
+                    android.widget.FrameLayout.LayoutParams(-1,-1))
+                if (logo!=null) band.addView(TmdbArtworkView(this@TraktActivity,Artwork(logo,null),ArtRole.LOGO).apply {
+                    setBackgroundColor(0x800e0b14.toInt())
+                    setPadding(tv.dp(14),tv.dp(10),tv.dp(14),tv.dp(10))
+                },android.widget.FrameLayout.LayoutParams(tv.dp(230),tv.dp(94),android.view.Gravity.CENTER_VERTICAL))
+                addView(band,android.widget.LinearLayout.LayoutParams(-1,tv.dp(124)))
+            }
             if (selectedSeasons.isEmpty()) note("No seasons are available.")
             for (number in selectedSeasons) {
                 action(if (number == 0) "Specials" else "Season $number", "season:$number") {
@@ -160,19 +176,27 @@ internal class TraktActivity : ServiceScreen() {
         val progress = LocalProgress(this)
         progress.remember(episodes,selectedSeasons)
         val next = progress.nextEpisode(episodes)
-        screen(entry.title.title, "Season $number") {
+        val done = episodes.count { progress.finished(it) }
+        val upcoming = episodes.count { it.released == false }
+        val label = if (number==0) "Specials" else "Season $number"
+        if (episodeStart >= episodes.size) episodeStart = 0
+        screen(entry.title.title, "$label   ·   $done of ${episodes.size} watched" + if (upcoming>0) "   ·   $upcoming upcoming" else "") {
+            if (episodes.isEmpty()) note("No episodes found for this season.")
             if (next != null) {
                 val label = if (progress.read(next) == null) "Next on this device" else "Resume on this device"
                 action("$label  ·  ${next.episode}. ${next.title}", "continue") {
                     startActivity(TitleSourcesActivity.intent(this@TraktActivity, next).carryDiscovery(this@TraktActivity.intent))
                 }
             }
-            for (episode in episodes) {
-                val mark = if (progress.finished(episode)) "  ✓" else if (episode.released == false) "  ·  Upcoming" else ""
-                action("${episode.episode}. ${episode.title}$mark", episode.providerId) {
+            if (episodeStart > 0) action("Previous episodes") { episodeStart-=40; showEpisodes(entry,number,episodes) }
+            for (episode in episodes.drop(episodeStart).take(40)) {
+                val mark = if (progress.finished(episode)) "  ✓" else if (episode.released == false) "  ·  Upcoming"
+                    else progress.read(episode)?.let { "  ·  ${it.toInt()}%" }.orEmpty()
+                episodeRow(episode,"${episode.episode}. ${episode.title}$mark") {
                     startActivity(TitleSourcesActivity.intent(this@TraktActivity, episode).carryDiscovery(this@TraktActivity.intent))
                 }
             }
+            if (episodes.size > episodeStart+40) action("More episodes") { episodeStart+=40; showEpisodes(entry,number,episodes) }
             if (client.connected && episodes.any { it.released != false }) action("Mark an episode watched…") {
                 val options = episodes.filter { it.released != false }
                 android.app.AlertDialog.Builder(this@TraktActivity).setTitle("Mark watched")
@@ -185,6 +209,12 @@ internal class TraktActivity : ServiceScreen() {
     }
 
     private fun android.widget.LinearLayout.syncActions(t: PlaybackTitle, show: Boolean) {
+        val pins = WatchLater(this@TraktActivity)
+        action(if (pins.contains(t,show)) "Remove from Watch later" else "Save to Watch later","pin") {
+            val result = pins.toggle(t,show)
+            selected?.let { showTitle(it) }
+            message(result)
+        }
         if (!client.connected) return
         if (!show) action("Mark watched") { sendChange("watched",t,false) }
         if (!t.series) {

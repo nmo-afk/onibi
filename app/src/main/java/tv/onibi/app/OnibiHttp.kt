@@ -32,7 +32,8 @@ internal object OnibiHttp {
         val body: String,
         val contentType: String? = null,
         val cloudflareChallenge: Boolean = false,
-        val retryAfterSeconds: Long? = null
+        val retryAfterSeconds: Long? = null,
+        val metadata: ByteArray? = null
     )
 
     fun request(
@@ -41,8 +42,11 @@ internal object OnibiHttp {
         headers: Map<String, String> = emptyMap(),
         body: String? = null,
         followRedirects: Boolean = true,
-        group: RequestGroup? = null
+        group: RequestGroup? = null,
+        indexSearch: Boolean = false,
+        metadataOnly: Boolean = false
     ): Response {
+        val maxSize = if (indexSearch) 2 * 1024 * 1024 else MAX_RESPONSE_SIZE
         var location = parseUrl(url)
         repeat(4) {
             val connection = location.toURL().openConnection() as HttpURLConnection
@@ -50,8 +54,8 @@ internal object OnibiHttp {
                 group?.attach(connection)
                 if (Thread.currentThread().isInterrupted) throw ServiceError("Request cancelled.")
                 connection.instanceFollowRedirects = false
-                connection.connectTimeout = 8_000
-                connection.readTimeout = 12_000
+                connection.connectTimeout = if (indexSearch) 3_000 else 8_000
+                connection.readTimeout = if (indexSearch) 4_000 else 12_000
                 connection.requestMethod = method
                 connection.setRequestProperty("Accept", "application/json")
                 headers.forEach(connection::setRequestProperty)
@@ -82,18 +86,22 @@ internal object OnibiHttp {
                         if (Thread.currentThread().isInterrupted) throw ServiceError("Request cancelled.")
                         val count = input.read(buffer)
                         if (count < 0) break
-                        if (bytes.size() + count > MAX_RESPONSE_SIZE) {
+                        if (bytes.size() + count > maxSize) {
                             throw ServiceError("The service returned too much data.")
                         }
                         bytes.write(buffer, 0, count)
                     }
                 }
+                val type = connection.getHeaderField("Content-Type")
+                val encoding = if (indexSearch && type?.contains("windows-1251",true)==true)
+                    "windows-1251" else Charsets.UTF_8.name()
                 return Response(
                     code,
-                    bytes.toString(Charsets.UTF_8.name()),
-                    connection.getHeaderField("Content-Type"),
+                    if (metadataOnly) "" else bytes.toString(encoding),
+                    type,
                     connection.getHeaderField("cf-mitigated")?.trim().equals("challenge", ignoreCase = true),
-                    retryAfterSeconds(connection.getHeaderField("Retry-After"))
+                    retryAfterSeconds(connection.getHeaderField("Retry-After")),
+                    if (metadataOnly) bytes.toByteArray() else null
                 )
             } catch (error: ServiceError) {
                 throw error

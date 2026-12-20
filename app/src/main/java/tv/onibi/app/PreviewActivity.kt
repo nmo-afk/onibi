@@ -44,8 +44,13 @@ import java.util.concurrent.Executors
 
 @OptIn(UnstableApi::class)
 internal object PlaybackLoadPolicy : DefaultLoadErrorHandlingPolicy() {
-    fun status(error: Throwable) = generateSequence(error) { it.cause }.take(10)
-        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+    fun status(error: Throwable): Int? = generateSequence(error) { it.cause }.take(10).firstNotNullOfOrNull {
+        when (it) {
+            is ProviderPause -> 429
+            is HttpDataSource.InvalidResponseCodeException -> it.responseCode
+            else -> null
+        }
+    }
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long =
         if (loadErrorInfo.exception is LivePlaylist || status(loadErrorInfo.exception) == 429) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
@@ -88,11 +93,20 @@ class PreviewActivity : Activity() {
             progress.visibility = time.visibility
             if (timed) {
                 val now = active.currentPosition.coerceIn(0L, duration)
-                time.text = listOf(playbackTime(now), playbackTime(duration)).joinToString("  /  ")
+                val rate = active.playbackParameters.speed
+                val end = System.currentTimeMillis() + ((duration-now)/rate).toLong()
+                val finish = android.text.format.DateFormat.getTimeFormat(this@PreviewActivity).format(java.util.Date(end))
+                val remaining = if (active.isPlaying) "   ·   Ends at $finish" else ""
+                time.text = "${playbackTime(now)}  /  ${playbackTime(duration)}   ·   ${rate}×$remaining"
                 progress.progress = (now * progress.max / duration).toInt()
             }
             if (details.visibility == View.VISIBLE) details.text = diagnostics()
             if (active.isPlaying) panel.postDelayed(this, 500)
+            else if (issue==null && active.playbackState==Player.STATE_BUFFERING) {
+                val waited = (SystemClock.elapsedRealtime()-openedAt).coerceAtLeast(0)/1000
+                if (!rendered && waited>=5) status.text = "Opening video  ·  ${waited}s  ·  Back to cancel"
+                panel.postDelayed(this,1000)
+            }
         }
     }
     private var rendered = false
@@ -115,11 +129,12 @@ class PreviewActivity : Activity() {
             if (previousTime >= 0L) {
                 val delta = current - previousPosition
                 val wall = (now-previousTime).coerceIn(0L,2_000L)
-                if (delta in 1L..(wall+300L)) viewingMs += minOf(delta,wall)
+                if (delta in 1L..((wall * active.playbackParameters.speed).toLong()+300L)) viewingMs += wall
             }
             previousPosition = current
             previousTime = now
-            if (!remembered && viewingMs >= 10_000 && AnimeBinding.permits(this@PreviewActivity,title)) {
+            if (!remembered && viewingMs >= 10_000 && accountKey==tracker.connectionKey() &&
+                (title.absolute==null || progressStore.sameViewer()) && AnimeBinding.permits(this@PreviewActivity,title)) {
                 remembered = true
                 intent.getStringExtra("source_hash")?.let { SourceMemory(this@PreviewActivity).remember(title,it) }
                 ViewingHistory(this@PreviewActivity).record(title.series,intent)
@@ -153,7 +168,7 @@ class PreviewActivity : Activity() {
     private var firstFrameAt: Long? = null
     private var recovery = ""
     private val isTorBox by lazy {
-        val host = streamToken?.let { PlaySession.read(it) }?.let { runCatching { Uri.parse(it).host?.lowercase() }.getOrNull() }
+        val host = streamToken?.let { PlaySession.read(it) }?.let { runCatching { Uri.parse(it).host?.trimEnd('.')?.lowercase() }.getOrNull() }
         intent.getBooleanExtra("torbox_playback",false) || host=="torbox.app" || host?.endsWith(".torbox.app")==true
     }
     private val streamToken by lazy { intent.getStringExtra("play_token") }
@@ -173,8 +188,17 @@ class PreviewActivity : Activity() {
     private val liveAccount by lazy {
         OnibiSecrets(this).read(XtreamActivity.KEY)?.let { runCatching { XtreamAccount.fromPreference(it) }.getOrNull() }
     }
+    private val feed by lazy { LiveFeed.open(this,intent) }
+    private var channelStream: Pair<String,String>? = null
+    private fun channelUrl(id: String): String? {
+        channelStream?.takeIf { it.first == id }?.let { return it.second }
+        return feed?.url(this,id)?.also { channelStream = id to it }
+    }
+    private val fileId by lazy { intent.getStringExtra("file_id") }
+    private var speed = 1f
+    private var externalText: MediaItem.SubtitleConfiguration? = null
     private val streamUrl: String? get() = when {
-        live && channelIndex in channelIds.indices -> liveAccount?.playbackUrl(channelIds[channelIndex]).orEmpty()
+        live && channelIndex in channelIds.indices -> channelUrl(channelIds[channelIndex]).orEmpty()
         intent.hasExtra("archive_id") -> archive.orEmpty()
         intent.hasExtra("play_token") -> streamToken?.let { PlaySession.read(it) }.orEmpty()
         else -> intent.getStringExtra(EXTRA_STREAM_URL)
@@ -197,12 +221,18 @@ class PreviewActivity : Activity() {
         channelIndex = savedInstanceState?.getInt("channel") ?: intent.getIntExtra("channel_index", -1)
         rendered = false
         accountKey
+        if (intent.hasExtra("anime_number")) progressStore.captureAnimeViewer()
         nextOffered = savedInstanceState?.getBoolean("nextOffered") == true
         correctedLive = savedInstanceState?.getBoolean("corrected") == true
         liveRecovered = savedInstanceState?.getBoolean("recovered") == true
-        position = savedInstanceState?.getLong("position") ?: 0L
+        position = savedInstanceState?.getLong("position") ?: intent.getLongExtra("file_start",0L)
+        speed = savedInstanceState?.getFloat("speed",1f) ?: 1f
         playWhenReady = savedInstanceState?.getBoolean("resume") ?: true
         resumeApplied = savedInstanceState?.getBoolean("resumeApplied") ?: false
+        retryCount = savedInstanceState?.getInt("manual_retries",0)?.coerceIn(0,MAX_RETRIES) ?: 0
+        if (!live) issue = savedInstanceState?.getString("video_error")?.let { code ->
+            PlaybackIssue.values().firstOrNull { it.name==code }
+        }
         if (savedInstanceState?.getBoolean("rate_limited") == true) issue = PlaybackIssue.RATE_LIMITED
 
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -248,6 +278,16 @@ class PreviewActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        // A lifecycle transition after an error is not permission to open the failed stream again.
+        if (!live && issue!=null) {
+            showPanel()
+            return
+        }
+        startPlayer()
+    }
+
+    private fun startPlayer() {
+        if (player!=null || isFinishing) return
         if (issue == PlaybackIssue.RATE_LIMITED || (isTorBox && TorBoxRequests(applicationContext).blocked())) {
             issue = PlaybackIssue.RATE_LIMITED
             showPanel()
@@ -257,12 +297,14 @@ class PreviewActivity : Activity() {
             finish()
             return
         }
-        if (intent.hasExtra(EXTRA_TRAKT_IMDB) && trackedTitle==null) {
+        if (intent.hasExtra(EXTRA_TRAKT_IMDB) && (trackedTitle==null || tracker.connectionKey()!=accountKey ||
+            trackedTitle?.let { !AnimeBinding.permits(this,it) || (it.absolute!=null && !progressStore.sameViewer()) }==true)) {
             finish()
             return
         }
         val localClip = streamUrl == null
         val uri = if (localClip) Uri.parse("android.resource://$packageName/${R.raw.onibi_preview}")
+            else if (intent.getBooleanExtra("local_document",false)) Uri.parse(streamUrl.orEmpty()).takeIf { it.scheme == "content" }
             else runCatching { Uri.parse(OnibiHttp.parseUrl(streamUrl.orEmpty()).toString()) }.getOrNull()
         if (uri == null) {
             issue = PlaybackIssue.UNAVAILABLE
@@ -274,24 +316,54 @@ class PreviewActivity : Activity() {
         if (BrowsePerformance.light) TmdbArtworkView.trimCache()
         val transport = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(10_000).setReadTimeoutMs(15_000)
-        val base = DefaultDataSource.Factory(this,transport)
+        val jellyId = intent.getStringExtra("jelly_item")
+        val authenticated = jellyId?.let { id ->
+            JellySession.read(this)?.takeIf { it.scope==intent.getStringExtra("jelly_scope") &&
+                JellySession.valid(id) && it.stream(id)==uri.toString() }
+        }
+        val news = intent.getStringExtra("news_scope")
+        val siteName = intent.getStringExtra("anime_site")
+        val site = AnimeSite.values().firstOrNull { it.name==siteName }
+        if ((siteName!=null && (jellyId!=null || news!=null || site?.address(uri.toString())!=uri.toString())) ||
+            (jellyId!=null && authenticated==null) || (news!=null && (jellyId!=null ||
+            !Easynews.validDownload(uri.toString()) || !Easynews.current(applicationContext,news)))) {
+            issue = PlaybackIssue.UNAVAILABLE
+            showPanel()
+            return
+        }
+        val httpFactory: androidx.media3.datasource.DataSource.Factory = when {
+            site!=null -> androidx.media3.datasource.DataSource.Factory {
+                AnimeFileSource(site,uri.toString())
+            }
+            news!=null -> androidx.media3.datasource.DataSource.Factory {
+                EasynewsFileSource(applicationContext,news,uri.toString())
+            }
+            authenticated!=null -> androidx.media3.datasource.DataSource.Factory {
+                JellyFileSource(authenticated,uri.toString())
+            }
+            else -> transport
+        }
+        val base = DefaultDataSource.Factory(this,httpFactory)
         val input = if (live && channelIndex >= 0) androidx.media3.datasource.DataSource.Factory {
             LiveFormat(base.createDataSource()) { ambiguousLive }
         } else base
         ambiguousLive = uri.toString().takeIf { live && !correctedLive && !isHls(it,null) && !intent.getBooleanExtra("hls",false) }
-        val policy = if (isTorBox) object : DefaultLoadErrorHandlingPolicy(0) {
+        val policy = if (isTorBox || authenticated!=null || news!=null || site!=null) object : DefaultLoadErrorHandlingPolicy(0) {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo) = C.TIME_UNSET
             override fun isEligibleForFallback(exception: java.io.IOException) = false
         } else PlaybackLoadPolicy
         val sources = DefaultMediaSourceFactory(input).setLoadErrorHandlingPolicy(policy)
         val media = MediaItem.Builder().setUri(uri).apply {
+            externalText?.let { setSubtitleConfigurations(listOf(it)) }
             if (correctedLive || intent.getBooleanExtra("hls", false) || isHls(uri.toString(), null)) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
         val session = ExoPlayer.Builder(this).setMediaSourceFactory(sources).build()
         player = session
         playerView.player = session
         session.setAudioAttributes(AudioAttributes.DEFAULT, true)
+        if (!live) session.setPlaybackSpeed(speed)
         session.trackSelectionParameters = selectedTracks ?: PlaybackPreferences.defaults(this, session.trackSelectionParameters)
+        if (externalText != null && selectedTracks == null) enableText(session)
         session.addAnalyticsListener(object : AnalyticsListener {
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
                 if (player === session) stats.dropped += droppedFrames
@@ -408,6 +480,9 @@ class PreviewActivity : Activity() {
         active?.let {
             selectedTracks = it.trackSelectionParameters
             position = it.currentPosition
+            if (rendered && it.isCurrentMediaItemSeekable && accountKey == tracker.connectionKey()) {
+                fileId?.let { id -> FileProgress(this,accountKey).save(id,position,it.duration) }
+            }
             pauseTracking(it)
             if (resumeApplied || resumePercent == null) playWhenReady = it.playWhenReady
             it.release()
@@ -425,6 +500,24 @@ class PreviewActivity : Activity() {
         val current = trackedTitle ?: return
         if (nextOffered || !current.series || !rendered || viewingMs<1000 || menu!=null) return
         nextOffered = true
+        // Return to the original AniList entry. Do not read future metadata or prepare a stream here.
+        val n = current.absolute
+        if (n!=null && current.anime!=null && intent.hasExtra("find_next_anime") &&
+            intent.getBooleanExtra("from_anime_map",false)) {
+            if (!intent.getBooleanExtra("find_next_anime",false) || !progressStore.sameViewer() || !progressStore.finished(current) ||
+                !AnimeBinding.permits(this,current)) return
+            menu = AlertDialog.Builder(this).setTitle("Finished AniList episode $n")
+                .setMessage("Look up episode ${n+1}? AniList progress stays unchanged.")
+                .setOnKeyListener(RemoteGuard()).setNegativeButton("Stay here",null)
+                .setPositiveButton("Find next episode") { _,_ ->
+                    if (player===active && active.playbackState==Player.STATE_ENDED &&
+                        accountKey==tracker.connectionKey() && AnimeBinding.permits(this,current)) {
+                        setResult(RESULT_OK,Intent().putExtra("next_number",n+1))
+                        finish()
+                    }
+                }.setOnDismissListener { menu=null }.show()
+            return
+        }
         guideWorker.execute {
             val next = progressStore.nextAfter(current) ?: return@execute
             runOnUiThread {
@@ -455,7 +548,10 @@ class PreviewActivity : Activity() {
         val entry = trackedTitle ?: return false
         val client = tracker
         val key = accountKey ?: return false
-        if (!AnimeBinding.permits(this,entry)) return false
+        if (!AnimeBinding.permits(this,entry) || (entry.absolute!=null && !progressStore.sameViewer())) return false
+        // Keep AniList progress local when the remote show's episode order isn't corroborated.
+        if (entry.series && entry.absolute!=null &&
+            (entry.tvdbSeason!=entry.season || entry.tvdbEpisode!=entry.episode)) return false
         val duration = session.duration
         if (duration <= 0) return false
         val progress = session.currentPosition * 100.0 / duration.toDouble()
@@ -471,6 +567,7 @@ class PreviewActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("channel", channelIndex)
+        outState.putFloat("speed",speed)
         outState.putBoolean("nextOffered",nextOffered)
         outState.putBoolean("corrected",correctedLive)
         outState.putBoolean("recovered",liveRecovered)
@@ -480,6 +577,8 @@ class PreviewActivity : Activity() {
         outState.putBoolean("resume", playing)
         outState.putBoolean("resumeApplied", resumeApplied)
         outState.putBoolean("rate_limited", issue == PlaybackIssue.RATE_LIMITED)
+        outState.putInt("manual_retries",retryCount)
+        if (!live) outState.putString("video_error",issue?.name)
         super.onSaveInstanceState(outState)
     }
 
@@ -502,7 +601,17 @@ class PreviewActivity : Activity() {
         val code = event.keyCode
         if (code !in playbackKeys) return super.dispatchKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN) return true
-        val active = player ?: return true
+        val active = player
+        if (active==null) {
+            if (event.repeatCount==0 && code in retryKeys && issue?.canRetryNow==true && retryCount<MAX_RETRIES) {
+                retryCount++
+                issue = null
+                recovery = "Manual retry $retryCount"
+                playWhenReady = true
+                startPlayer()
+            }
+            return true
+        }
         val forward = code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
         val rewind = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_MEDIA_REWIND
         if (event.repeatCount != 0 && !(forward || rewind)) return true
@@ -513,6 +622,12 @@ class PreviewActivity : Activity() {
             live && error != PlaybackIssue.RATE_LIMITED && code == KeyEvent.KEYCODE_DPAD_DOWN && channelIds.isNotEmpty() -> chooseChannel(active)
             error != null -> {
                 if (error.canRetryNow && retryCount < MAX_RETRIES && code in retryKeys) {
+                    if (isTorBox && TorBoxRequests(applicationContext).blocked()) {
+                        issue = PlaybackIssue.RATE_LIMITED
+                        setResult(RESULT_CANCELED,Intent().putExtra("rate_limited",true))
+                        showPanel()
+                        return true
+                    }
                     retryCount++
                     issue = null
                     openedAt = SystemClock.elapsedRealtime()
@@ -589,11 +704,16 @@ class PreviewActivity : Activity() {
 
     private fun chooseChannel(active: Player) {
         if (menu != null) return
-        val account = liveAccount ?: return
+        val source = feed ?: return
         val adapter = android.widget.ArrayAdapter(this,android.R.layout.select_dialog_singlechoice,channelLabels.toMutableList())
         val dialogWindow = AlertDialog.Builder(this).setTitle("Channels · Select to tune").setOnKeyListener(RemoteGuard())
             .setSingleChoiceItems(adapter, channelIndex) { dialog, index ->
                 if (player === active && channelIndex != index && issue != PlaybackIssue.RATE_LIMITED) {
+                    val target = channelUrl(channelIds[index])
+                    if (target == null) {
+                        android.widget.Toast.makeText(this,"Channel unavailable. Refresh the playlist.",android.widget.Toast.LENGTH_SHORT).show()
+                        return@setSingleChoiceItems
+                    }
                     channelIndex = index
                     heading.text = channelLabels[index]
                     retryCount = 0
@@ -608,9 +728,9 @@ class PreviewActivity : Activity() {
                     active.clearMediaItems()
                     correctedLive = false
                     liveRecovered = false
-                    ambiguousLive = account.playbackUrl(channelIds[index]).takeUnless { isHls(it,null) }
+                    ambiguousLive = target.takeUnless { isHls(it,null) }
                     active.trackSelectionParameters = PlaybackPreferences.defaults(this,active.trackSelectionParameters)
-                    active.setMediaItem(MediaItem.fromUri(account.playbackUrl(channelIds[index])))
+                    active.setMediaItem(MediaItem.fromUri(target))
                     active.prepare()
                     active.play()
                 }
@@ -624,7 +744,7 @@ class PreviewActivity : Activity() {
         val guides = intent.getStringArrayExtra("channel_guides")
         guideWorker.execute {
             val labels = runCatching {
-                GuideStore(applicationContext, account.scope).use { db ->
+                GuideStore(applicationContext, source.scope).use { db ->
                     val now = epochNow()
                     channelLabels.mapIndexed { index,label ->
                         val channel = XtreamChannel(channelIds[index],label,null,guides?.getOrNull(index).orEmpty())
@@ -646,6 +766,49 @@ class PreviewActivity : Activity() {
                     if (selected >= 0) dialogWindow.listView.setSelection(selected)
                 }
             }
+        }
+    }
+
+    private fun enableText(active: Player) {
+        active.trackSelectionParameters = active.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,false)
+            .setPreferredTextLanguages().setIgnoredTextSelectionFlags(0).setSelectUndeterminedTextLanguage(true).build()
+    }
+
+    private fun chooseSubtitle() {
+        val request = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { startActivityForResult(request,703) }.onFailure {
+            android.widget.Toast.makeText(this,"No document picker available.",android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Deprecated("Activity result")
+    override fun onActivityResult(requestCode: Int,resultCode: Int,data: Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode != 703 || resultCode != RESULT_OK || live || isTorBox) return
+        val uri = data?.data?.takeIf { it.scheme == "content" } ?: return
+        val name = runCatching {
+            contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull().orEmpty()
+        val mime = when (name.substringAfterLast('.').lowercase()) {
+            "srt" -> MimeTypes.APPLICATION_SUBRIP
+            "vtt" -> MimeTypes.TEXT_VTT
+            else -> {
+                android.widget.Toast.makeText(this,"Choose a .srt or .vtt file.",android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
+        val sub = MediaItem.SubtitleConfiguration.Builder(uri).setMimeType(mime).setLabel("Local subtitles")
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+        externalText = sub
+        selectedTracks = null
+        player?.let { active ->
+            val item = active.currentMediaItem ?: return@let
+            enableText(active)
+            active.setMediaItem(item.buildUpon().setSubtitleConfigurations(listOf(sub)).build(),active.currentPosition)
+            active.prepare()
         }
     }
 
@@ -700,7 +863,17 @@ class PreviewActivity : Activity() {
                 }
             }
         }
-        val builder = AlertDialog.Builder(this).setTitle("Audio & subtitles")
+        if (!live) {
+            if (!isTorBox && streamUrl != null) options += "Add local subtitles  ·  SRT or VTT" to { chooseSubtitle() }
+            if (active.isCurrentMediaItemSeekable) options += "Start from the beginning" to { active.seekTo(0) }
+            for (rate in listOf(0.75f,1f,1.25f,1.5f,2f)) {
+                options += ("Speed  ·  $rate×" + if (speed == rate) "   ✓" else "") to {
+                    speed = rate
+                    active.setPlaybackSpeed(rate)
+                }
+            }
+        }
+        val builder = AlertDialog.Builder(this).setTitle("Playback")
         if (options.isEmpty()) builder.setMessage("No selectable tracks in this video.")
         else builder.setItems(options.map { it.first }.toTypedArray()) { _, index ->
             if (player === active) options[index].second()

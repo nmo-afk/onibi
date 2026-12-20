@@ -49,21 +49,21 @@ internal class GuideRules(context: Context, scope: String) {
 }
 
 internal class GuideStore(context: Context, val scope: String = "device") :
-    SQLiteOpenHelper(context.applicationContext, "guide.db", null, 2) {
+    SQLiteOpenHelper(context.applicationContext, "guide.db", null, 3) {
     val rules = GuideRules(context, scope)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE programmes(owner TEXT, feed TEXT, start INTEGER, end_time INTEGER, title TEXT, PRIMARY KEY(owner,feed,start))")
         db.execSQL("CREATE INDEX by_time ON programmes(owner,end_time)")
         db.execSQL("CREATE TABLE feeds(owner TEXT,id TEXT,name TEXT,PRIMARY KEY(owner,id))")
         db.execSQL("CREATE TABLE freshness(owner TEXT,id TEXT,at_time INTEGER, PRIMARY KEY(owner,id))")
-        db.execSQL("CREATE TABLE stations(owner TEXT,id TEXT,name TEXT,num TEXT,guide TEXT,archive INTEGER,category TEXT, PRIMARY KEY(owner,id))")
+        db.execSQL("CREATE TABLE stations(owner TEXT,id TEXT,name TEXT,num TEXT,guide TEXT,archive INTEGER,category TEXT,logo TEXT, PRIMARY KEY(owner,id))")
         db.execSQL("CREATE TABLE catalog(owner TEXT,kind TEXT,id TEXT,name TEXT,year INTEGER,ext TEXT,imdb TEXT,tmdb TEXT,category TEXT, PRIMARY KEY(owner,kind,id))")
     }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         if (old < 2) {
             db.execSQL("DROP TABLE IF EXISTS listings")
             onCreate(db)
-        }
+        } else if (old<3) db.execSQL("ALTER TABLE stations ADD COLUMN logo TEXT")
     }
 
     fun <T> transaction(block: (SQLiteDatabase) -> T): T {
@@ -100,8 +100,8 @@ internal class GuideStore(context: Context, val scope: String = "device") :
             else db.delete("stations","owner=? AND category=?",arrayOf(scope,group))
             for (c in items) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                db.execSQL("INSERT OR REPLACE INTO stations VALUES(?,?,?,?,?,?,?)",
-                    arrayOf<Any>(scope,c.id,c.name,c.number.orEmpty(),c.guideId,c.archiveDays,group ?: c.groupId))
+                db.execSQL("INSERT OR REPLACE INTO stations VALUES(?,?,?,?,?,?,?,?)",
+                    arrayOf<Any>(scope,c.id,c.name,c.number.orEmpty(),c.guideId,c.archiveDays,group ?: c.groupId,c.logo.orEmpty()))
             }
             if (group == null) db.delete("freshness","owner=? AND id LIKE 'channels:%'",arrayOf(scope))
             mark(db,"channels:${group.orEmpty()}")
@@ -110,10 +110,10 @@ internal class GuideStore(context: Context, val scope: String = "device") :
 
     fun channels(group: String? = null): List<XtreamChannel> = buildList {
         val filter = if (group == null) "" else " AND category=?"
-        readableDatabase.rawQuery("SELECT id,name,num,guide,archive,category FROM stations WHERE owner=?$filter ORDER BY rowid",
+        readableDatabase.rawQuery("SELECT id,name,num,guide,archive,category,logo FROM stations WHERE owner=?$filter ORDER BY rowid",
             listOfNotNull(scope, group).toTypedArray()).use { cursor ->
             while (cursor.moveToNext()) add(XtreamChannel(cursor.getString(0),cursor.getString(1),
-                cursor.getString(2).ifEmpty { null },cursor.getString(3),cursor.getInt(4),cursor.getString(5)))
+                cursor.getString(2).ifEmpty { null },cursor.getString(3),cursor.getInt(4),cursor.getString(5),cursor.getString(6)?.ifEmpty { null }))
         }
     }
 
@@ -242,10 +242,12 @@ internal class GuideStore(context: Context, val scope: String = "device") :
     }
 
     /** Write the new generation atomically. A truncated document or cancellation rolls back the whole import. */
-    fun importGuide(account: XtreamAccount): Int {
+    fun importGuide(account: XtreamAccount) = importGuide(account.xmlUrl(),account.zone)
+
+    fun importGuide(url: String, zoneName: String): Int {
         val now = epochNow()
         if (now-stamp("xml") in 0L..599L) throw XtreamError("Guide refreshed recently. Use the saved guide.")
-        return ProviderData.read(account.xmlUrl(),true) { input ->
+        return ProviderData.read(url,true) { input ->
             val parser = Xml.newPullParser()
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false)
             parser.setInput(input,null)
@@ -260,7 +262,7 @@ internal class GuideStore(context: Context, val scope: String = "device") :
                 var title = ""
                 var root = false
                 var ended = false
-                val zone = ZoneId.of(account.zone)
+                val zone = ZoneId.of(zoneName)
                 db.compileStatement("INSERT OR REPLACE INTO programmes VALUES(?,?,?,?,?)").use { write ->
                     while (parser.eventType != XmlPullParser.END_DOCUMENT) {
                         if (Thread.currentThread().isInterrupted) throw InterruptedException()

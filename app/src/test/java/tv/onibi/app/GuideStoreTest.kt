@@ -16,6 +16,8 @@ class GuideStoreTest {
 
     @Test fun deviceResumeScreenCanOpenWithoutANetworkOrProvider() {
         val context = RuntimeEnvironment.getApplication()
+        // Reproduce an empty, offline installation even though the public indexes now default on.
+        SourceRegistry(context).pausePublicIndexes()
         val movie = PlaybackTitle("Film", "", "tt1234567")
         LocalProgress(context).save(movie, 50_000, 100_000)
         val request = TitleSourcesActivity.intent(context, movie, manual = true)
@@ -24,7 +26,7 @@ class GuideStoreTest {
         val resume = activity.window.decorView.findViewWithTag<android.view.View>("Resume on this device · 50%")
         assertNotNull(resume)
         resume.performClick()
-        assertNotNull(activity.window.decorView.findViewWithTag<android.view.View>("Set up stream providers"))
+        assertNotNull(activity.window.decorView.findViewWithTag<android.view.View>("setup"))
         controller.pause().stop().destroy()
     }
 

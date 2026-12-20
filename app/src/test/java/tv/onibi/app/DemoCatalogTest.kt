@@ -19,12 +19,14 @@ class DemoCatalogTest {
             "anime-otaku" to listOf(
                 "Airing This Season", "Next Up", "Current", "Rewatching", "Plan to Watch", "Genres & Tags"
             ),
+            "anime-lists" to listOf("Anime Trending","Anime In Progress Episodes","Anime Next Episodes",
+                "Anime Watchlist","Anime Genres","Anime Most Watched","Search Anime")
         )
         val actual = DemoCatalog.sections.associate { it.id to it.rows.map(MediaRow::title) }
         assertEquals(expected.keys.toList(), actual.keys.toList())
         assertEquals(expected, actual)
         assertEquals(
-            listOf("Trakt Trending Recent", "Trakt Top 10 Box Office", "Trending This Year"),
+            listOf("Trakt Trending Recent", "Trakt Top 10 Box Office", "Trending This Year", "Anime Trending"),
             DemoCatalog.sections.map(Section::spotlightSource)
         )
     }

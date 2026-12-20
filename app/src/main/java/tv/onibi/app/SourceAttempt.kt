@@ -4,8 +4,19 @@ import android.content.Context
 import java.security.MessageDigest
 import java.util.Base64
 
+internal val StreamChoice.needsCloud: Boolean
+    get() = url==null && video==null && jelly==null && document==null && playlist==null && saved==null && easynews==null && animePage==null
+
+internal val StreamChoice.torBoxStream: Boolean
+    get() {
+        if (needsCloud) return true
+        val link = url ?: return false
+        val host = runCatching { java.net.URI(link).host?.trimEnd('.')?.lowercase() }.getOrNull() ?: return false
+        return host=="torbox.app" || host.endsWith(".torbox.app")
+    }
+
 internal val StreamChoice.identity: String
-    get() = video?.let { "xtream:${it.series}:${it.id}" } ?: libraryFile?.let { "cloud:${it.first}:${it.second}" }
+    get() = animePage?.identity ?: easynews?.identity ?: releasePage?.identity ?: saved?.identity ?: playlist?.let { "m3u:${it.revision}:${it.id}" } ?: jelly?.let { "jelly:${it.scope}:${it.id}" } ?: document ?: video?.let { "xtream:$owner:${it.series}:${it.id}" } ?: libraryFile?.let { "cloud:$owner:${cloudKind.wire}:${it.first}:${it.second}" }
         ?: url ?: (packIdentity + when {
             fileIndex != null -> "#$fileIndex"
             fileName.isNotBlank() -> "#${fileName.lowercase()}"
@@ -15,12 +26,32 @@ internal val StreamChoice.identity: String
 internal val StreamChoice.packIdentity: String
     get() = magnet.orEmpty().substringBefore('&').lowercase()
 
+// Preserve existing remembered pack and file keys. Normalize only while merging search results.
+internal val StreamChoice.resultKey: String
+    get() {
+        if (url!=null || magnet==null) return identity
+        val hash = IndexResults.btih(magnet) ?: return identity
+        return "magnet:?xt=urn:btih:$hash"+identity.removePrefix(packIdentity)
+    }
+
+internal fun StreamChoice.betterThan(other: StreamChoice,order: List<String>): Boolean {
+    fun strength(offer: StreamChoice) = when {
+        offer.pending -> -1
+        offer.match==Match.PACK -> 3
+        offer.match==Match.CHECKED -> 2
+        else -> 0
+    }
+    fun rank(key: String) = order.indexOf(key).takeIf { it>=0 } ?: Int.MAX_VALUE
+    return if (strength(this)==strength(other)) rank(providerId)<rank(other.providerId)
+        else strength(this)>strength(other)
+}
+
 internal class SourceAttempt(private val fallback: Boolean) {
     private val tried = mutableSetOf<String>()
     val canAdvance get() = tried.size < if (fallback) 4 else 1
 
     fun available(choice: StreamChoice, connected: Boolean) =
-        !choice.pending && choice.match.auto && (choice.url != null || connected) && choice.identity !in tried
+        !choice.pending && choice.releasePage==null && choice.animePage==null && choice.match.auto && (choice.url != null || choice.video!=null || choice.jelly!=null || choice.document!=null || choice.playlist!=null || choice.saved!=null || choice.easynews!=null || connected) && choice.identity !in tried
 
     fun next(choices: List<StreamChoice>, connected: Boolean): StreamChoice? {
         if (!canAdvance) return null
@@ -30,7 +61,7 @@ internal class SourceAttempt(private val fallback: Boolean) {
 
 // Persist only opaque fingerprints, never signed links, magnet strings or credentials.
 internal class SourceMemory(context: Context) {
-    private val prefs = context.getSharedPreferences("source_history", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("source_history_" + (TraktClient(context).connectionKey() ?: "local"), Context.MODE_PRIVATE)
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray()).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) }
 
@@ -41,16 +72,25 @@ internal class SourceMemory(context: Context) {
     fun savePack(title: PlaybackTitle, value: String?) {
         if (title.series) prefs.edit().putString(packKey(title), value).apply()
     }
-    fun packHash(choice: StreamChoice) = if (choice.url == null && choice.magnet != null)
-        digest(choice.packIdentity) else null
+    fun packHash(choice: StreamChoice): String? {
+        if (choice.url!=null || choice.match==Match.UNKNOWN || choice.match.blocked) return null
+        if (choice.video!=null && choice.owner!=null) return choice.catalogPack
+        if (choice.magnet!=null) return digest(choice.packIdentity)
+        if (choice.owner==null || choice.cloudPack==null || choice.cloudKind!=CloudKind.TORRENT) return null
+        return digest("cloud|${choice.owner}|${choice.cloudPack}")
+    }
 
-    fun preferred(title: PlaybackTitle) = prefs.getString(digest(title.providerId), null)
+    private fun key(title: PlaybackTitle) = digest(title.providerId + title.mapping?.let { "|$it" }.orEmpty())
+    fun preferred(title: PlaybackTitle) = prefs.getString(key(title), null)
     fun remember(title: PlaybackTitle, fingerprint: String) {
         val edit = prefs.edit()
         if (prefs.all.size >= 200) prefs.all.keys.firstOrNull()?.let { edit.remove(it) }
-        edit.putString(digest(title.providerId), fingerprint).apply()
+        edit.putString(key(title), fingerprint).apply()
     }
 }
+
+internal fun completedProviders(order: List<String>,finished: Set<String>): Set<String> =
+    order.takeWhile { it in finished }.toSet()
 
 internal fun isHls(url: String, hint: String?): Boolean {
     val path = url.substringBefore('?').substringBefore('#')
@@ -69,23 +109,28 @@ internal fun resumePoint(position: Long, duration: Long): Float? {
 
 // File names are suggestions only. They cannot establish the IMDb identity of an edition.
 internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit: Int): List<StreamChoice> {
-    fun tokens(text: String) = text.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-    val name = tokens(if (title.series) title.subtitle.substringBefore("  ·") else title.title)
-    if (name.isBlank()) return emptyList()
+    val name = searchText(Edition.name(title))
+    fun relevant(clean: String) = (name.isNotBlank() && " $name " in " $clean ") ||
+        (title.imdbId.isNotBlank() && " ${title.imdbId} " in " $clean ")
     val seriesCode = Regex("""(?i)\b(s\d+e\d+|\d+x\d+)\b""")
-    val quality = Regex("""(?i)\b(2160|1080|720|480)p?\b""")
     return items.asSequence().flatMap { item ->
+        val parent = searchText(item.name)
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val pack by lazy {
+            if (!title.series || item.files.size<2 || item.kind!=CloudKind.TORRENT) null
+            else opaque(item.key + "|" + item.name + "|" + item.files.sortedBy { it.id }
+                .joinToString("|") { "${it.id}:${it.bytes}:${it.name}" })
+        }
         item.files.asSequence().mapNotNull { file ->
-            val clean = tokens(file.name)
-            if (!(" $clean ").contains(" $name ") && !(" ${tokens(item.name)} ").contains(" $name ")) return@mapNotNull null
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val clean = searchText(file.name)
+            if (!relevant(clean) && !relevant(parent)) return@mapNotNull null
             if (!title.series && seriesCode.containsMatchIn(clean)) return@mapNotNull null
-            if (TorBoxClient.chooseFile(listOf(file), title.lookupSeason ?: title.season, title.lookupEpisode ?: title.episode) == null) return@mapNotNull null
-            val pixels = if (" 4k " in " $clean ") 2160 else quality.find(clean)?.groupValues?.get(1)?.toInt()
+            val match = FileEvidence.match(title,item.name,file) ?: return@mapNotNull null
+            val pixels = StreamSources.pixels(file.name) ?: StreamSources.pixels(item.name)
             if (limit > 0 && (pixels ?: 0) > limit) return@mapNotNull null
-            val match = Edition.evaluate(title, "${item.name} ${file.name}", strict = true)
-            if (match.blocked) return@mapNotNull null
             StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = match,
-                fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex)
+                fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex,cloudKind=item.kind,cloudPack=pack)
         }
     }.take(30).toList()
 }

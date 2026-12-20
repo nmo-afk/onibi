@@ -85,7 +85,7 @@ internal class HomeRowsActivity : ServiceScreen() {
                 }
             }
             val client = TraktClient(this@HomeRowsActivity)
-            if (s.id != "anime-otaku" && client.connected && custom.size<6) action("Add a personal Trakt list") {
+            if (!s.id.startsWith("anime-") && client.connected && custom.size<6) action("Add a personal Trakt list") {
                 load("Reading Trakt lists…",client::userLists) { lists ->
                     if (lists.isEmpty()) message("No personal lists available.")
                     else AlertDialog.Builder(this@HomeRowsActivity).setTitle("Choose a list")

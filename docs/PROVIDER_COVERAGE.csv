@@ -1,0 +1,81 @@
+Module ID,CocoScrapers 1.0.45,GearsScrapers 1.6.6,Red Light 3.1.3,Otaku Testing 5.3.4,Otaku Testing 5.3.6 registry,Gears groups,Onibi 1.0.4-dev route,Default switch,Scope or dependency,Verification
+1337x,Yes,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
+ad_cloud,,,Yes,,,,Account library,On after setup,AllDebrid saved links. Confirm before unlocking one file.,Untested
+aiostreams,Yes,Yes,Yes,,,Pack Providers,Server or manifest,On after setup,Authorized AIOStreams search API or compatible manifest,Untested
+anikoto,,,,Yes,Yes,,No direct adapter,N/A,The supplied adapter depends on an embedded external player. No supported direct stream route established.,N/A
+animekai,,,,Bundled only,,,Inactive in backup,N/A,Bundled page outside the active Otaku registry.,N/A
+animepahe,,,,Yes,Yes,,Anime site · partial,On,Name search and a selected release page by episode number. Interactive playback needs an external browser.,Untested
+animetosho,,Yes,Yes,Yes,Yes,Anime Providers,Built-in preset,On,Anime feed JSON,Untested
+animeworld,,,,,Yes,,Anime site · partial,On,Search and inspect episode links within the selected series. May return only a series page. A browser may be required.,Untested
+animixplay,,,,Yes,Yes,,Anime site · partial,On,Search and inspect explicit series episode links. May return only a series page. A browser may be required.,Untested
+aniwave,,,,Bundled only,,,Inactive in backup,N/A,Bundled page outside the active Otaku registry.,N/A
+apachetorrent,,Yes,,,,Providers,Release page preset,On,Select a result to see named releases. Select one matching hash and confirm before checking the cached file.,Untested
+bitcq,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+bitlord,,Yes,,,,Providers,Server,On after setup,Supply a trusted BitLord-compatible HTTPS index returning named magnets. No built-in server.,Untested
+bitmagnet,Yes,Yes,,,,Recommended Providers,Server,On after setup,Provide a compatible Torznab endpoint. Only entries returning a hash or magnet.,Untested
+bitsearch,Yes,Yes,,,,Dmm Setup,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+bittorrented,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+btdig,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+cleanbay,,Yes,,,,Providers,Built-in preset,On,Release search JSON,Untested
+comet,Yes,Yes,Yes,,,Recommended Providers,Built-in preset,On,"IMDb stream response, torrent metadata only",Untested
+damagnet,,Yes,,,,Providers,No direct adapter,N/A,A separate form session and selected detail request are required. No single search interface integrated.,N/A
+debrid_cloudfiles,,,,Yes,Yes,,Dispatcher,N/A,Account library routes are counted separately. No additional provider.,N/A
+dmm,Yes,Yes,,,,Dmm Setup,No direct adapter,N/A,A separately configured Zilean index is available. No direct DMM integration.,N/A
+easynews,,,Yes,Yes,Yes,,Account search,On after setup,Separate Easynews membership. Member video search and direct playback. The account data allowance applies.,Untested
+external,,,Yes,,,,Dispatcher,N/A,Routes requests to other modules in Kodi. No additional provider.,N/A
+extto,,Yes,,,,Providers,No direct adapter,N/A,The supplied integration depends on external access cookies and a separate link lookup. No verified native route.,N/A
+eztv,Yes,Yes,,,,Pack Providers,Built-in preset,On,TV by IMDb ID,Untested
+filemood,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+folders,,,Yes,,,,Local library,On after setup,Existing selected folder access and explicit scan.,Untested
+glodls,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+gogoanime,,,,Bundled only,,,Inactive in backup,N/A,Bundled page outside the active Otaku registry.,N/A
+hianime,,,,Yes,Yes,,Anime site · partial,On,Inspect series IDs and episode links. A page derived from a matching ID requires confirmation. May need a browser.,Untested
+kickass2,Yes,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+knaben,Yes,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+kontrast,,Yes,,,,Providers,Built-in preset,On,Recent RSS releases matched locally,Untested
+limetorrents,Yes,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+localfiles,,,,Yes,Yes,,Local library,On after setup,Device media permission or selected folder access and scan.,Untested
+magnetdl,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+mediafusion,Yes,Yes,Yes,,,Pack Providers,Manifest,On after setup,A personal compatible stream manifest is required. No default instance.,Untested
+meteor,Yes,Yes,,,,Pack Providers / Providers,Server or manifest,On after setup,HTTPS stream service base or compatible install link,Untested
+nekobt,,Yes,,Yes,Yes,Anime Providers,Built-in preset,On,Anime release JSON,Untested
+nnmclub,,Yes,,,,Anime Providers,Selected metadata preset,On,Mapped anime only. One explicit public v1 metadata inspection. Require a unique matching video and check file name and size in TorBox on confirmation.,Untested
+nyaa,Yes,Yes,Yes,Yes,Yes,Anime Providers,Built-in preset,On,Anime RSS,Untested
+nzb,,,Yes,,,,No direct adapter,N/A,Existing saved TorBox Usenet downloads remain accessible. No separate NZB search.,N/A
+oc_cloud,,,Yes,,,,Account library,On after setup,Offcloud access token. Completed individual downloads only. No folders or transfers.,Untested
+peerflix,,Yes,,,,Pack Providers,Built-in preset,On,"IMDb stream response, torrent metadata only",Untested
+piratebay,Yes,Yes,Yes,,,Providers,Built-in preset,On,Release search JSON,Untested
+pm_cloud,,,Yes,,,,Account library,On after setup,Premiumize file list. Fetch item details on selection.,Untested
+prowlarr,Yes,Yes,,,,Prowlarr,Server,On after setup,Prowlarr HTTPS base and API key. Searches available indexers.,Untested
+rarbgdump,,Yes,,,,Providers,Built-in preset,On,Release search JSON,Untested
+rd_cloud,,,Yes,,,,Account library,On after setup,"Existing Real-Debrid download links only, up to 200 recent entries.",Untested
+redetorrent,,Yes,,,,Providers,No direct adapter,N/A,Requires a session and form submission. ApacheTorrent results are not counted as this module.,N/A
+rutor,Yes,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+seadex,,,,,Yes,,Built-in preset,On,AniList ID and one matching file with length in a public release,Untested
+snowfl,,Yes,,,,Providers,No direct adapter,N/A,The supplied adapter depends on a changing site script. No stable search interface integrated.,N/A
+subsplease,,Yes,,,,Anime Providers,Built-in preset,On,Anime episode and quality JSON,Untested
+tb_cloud,,,Yes,,,,Account library,On after setup,Existing direct TorBox file selection. Manual saved search includes Usenet and web.,Untested
+telegrambot,,Yes,,,,Providers,No direct adapter,N/A,No bot credentials or messaging workflow integrated. Onibi sends no bot messages.,N/A
+therarbg,,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
+torlock,Yes,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
+torrent9,,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
+torrentdownload,Yes,Yes,,,,Pack Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+torrentdownloads,,Yes,Yes,,,Recommended Providers,Built-in preset,On,RSS by category,Untested
+torrentfunk,,Yes,,,,Providers,Built-in preset,On,Category search JSON,Untested
+torrentgalaxy,Yes,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
+torrentio,Yes,Yes,Yes,Yes,Yes,Recommended Providers,Built-in preset,On,"IMDb stream response, torrent metadata only",Untested
+torrentkitty,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+torrentproject2,Yes,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
+torrentscsv,,Yes,,,,Providers,Built-in preset,On,Release search JSON,Untested
+torrentsdb,Yes,Yes,,,,Recommended Providers / Pack Providers,Built-in preset,On,"IMDb stream response, torrent metadata only",Untested
+torrentz2,Yes,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
+torseek,,Yes,,,,Providers,No direct adapter,N/A,Search requires a deployment-specific action. No supported stable interface integrated.,N/A
+torz,Yes,Yes,Yes,,,Recommended Providers,Server,On after setup,StremThru server offering the torrents API,Untested
+tsukihime,,Yes,,,Yes,Anime Providers,Built-in preset,On,Anime release JSON,Untested
+watchnixtoons2,,,,Yes,Yes,,Anime site · partial,On,WCO series search with episode number checks in link and label. May require browser playback.,Untested
+youplex,,Yes,,,,Providers,Built-in preset,On,Release search JSON,Untested
+yourbittorrent,,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
+ytsmx,Yes,Yes,,,,Providers,Built-in preset,On,Movies by IMDb ID,Untested
+zeromag,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
+zilean,Yes,Yes,Yes,,,Pack Providers / Dmm Setup,Server,On after setup,Zilean HTTPS base. Filtered release search.,Untested
+zooqle,,Yes,,,,Providers,Release page preset,On,Movies only. Inspect one selected page. Read hash labels without fetching the linked downloads. Choose a release and confirm.,Untested

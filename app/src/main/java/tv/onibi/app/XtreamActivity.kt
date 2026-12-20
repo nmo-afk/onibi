@@ -73,7 +73,8 @@ internal class XtreamActivity : ServiceScreen() {
         group = null
         channel = null
         screen("Live TV", "Xtream channel groups", restore) {
-            action("My Sports") { selectSportsGroup(Sport.MINE) }
+            action("Search channels and programmes") { startActivity(liveSearch("Xtream")) }
+            action("My Sports  ·  My teams, F1 and major fights","My Sports") { selectSportsGroup(Sport.MINE) }
             action("Sports") { sportsMenu() }
             action("TV guide   ·   All channels") { timeline(null) }
             action("Download full guide and channel list") { importAll() }
@@ -301,6 +302,11 @@ internal class XtreamActivity : ServiceScreen() {
         screen(selected.name, "${channels.size} channels", restore) {
             if (channels.isEmpty()) note("Star a channel to keep it in Favourites.")
             if (channels.isNotEmpty()) {
+                action("Search this group and its programmes") {
+                    val fav = selected.id==FAVOURITE_GROUP
+                    startActivity(liveSearch("Xtream",if (fav) null else selected.id,selected.name,
+                        if (fav) favourites.map { it.id }.toTypedArray() else null))
+                }
                 action("TV guide   ·   Browse and replay") { timeline(selected) }
                 action("Now & next") { guide(start, null) }
                 action("My Sports") { guide(start, Sport.MINE) }

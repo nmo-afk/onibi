@@ -76,7 +76,8 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
         displayed = item
         sampleArt.visibility = if (item.fromAccount) View.GONE else View.VISIBLE
         scrim.background = if (item.fromAccount) backdropScrim else sampleScrim
-        kicker.text = source
+        val score = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }
+        kicker.text = if (browsing) listOfNotNull(score,item.year?.toString(),source).joinToString("  ·  ") else source
         title.text = item.title
         if (!browsing) {
             val rating = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }

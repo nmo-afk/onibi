@@ -88,6 +88,7 @@ internal fun Context.liveIntent(stations: List<XtreamChannel>, c: XtreamChannel)
     return Intent(this,PreviewActivity::class.java)
         .putExtra(PreviewActivity.EXTRA_TITLE,c.name)
         .putExtra(PreviewActivity.EXTRA_LIVE,true)
+        .putExtra("playlist",c.id.startsWith("m3u_"))
         .putExtra("channel_ids",slice.map { it.id }.toTypedArray())
         .putExtra("channel_labels",slice.map { it.name.take(100) }.toTypedArray())
         .putExtra("channel_guides",slice.map { it.guideId }.toTypedArray())
@@ -124,7 +125,7 @@ internal object MatchReminders {
 }
 
 internal class SportsBoard : ServiceScreen() {
-    private lateinit var account: XtreamAccount
+    private lateinit var feed: LiveFeed
     private var stations = emptyList<XtreamChannel>()
     private var events = emptyList<Airing>()
     private var page = 0
@@ -133,7 +134,7 @@ internal class SportsBoard : ServiceScreen() {
     private val modes = listOf("Next 24 hours","Live now","Starting in 2 hours")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        account = xtream() ?: return finish()
+        feed = LiveFeed.open(this,intent) ?: return finish()
         screen(sport.label,"Browse saved listings from all channels.") {
             action("Open saved guide") { read() }
             action("Download guide") { update() }
@@ -144,7 +145,7 @@ internal class SportsBoard : ServiceScreen() {
     private fun read() {
         val context = applicationContext
         load("Looking for events…", {
-            GuideStore(context,account.scope).use { db ->
+            GuideStore(context,feed.scope).use { db ->
                 val all = db.channels()
                 Triple(all,db.sports(all,epochNow(),sport,TeamFilter(context)),db.stamp("xml"))
             }
@@ -158,9 +159,9 @@ internal class SportsBoard : ServiceScreen() {
     private fun update() {
         val context = applicationContext
         load("Updating channel list and XMLTV guide…", {
-            GuideStore(context,account.scope).use {
-                it.loadChannels(account,XtreamGroup(null,"All channels"))
-                it.importGuide(account)
+            GuideStore(context,feed.scope).use {
+                feed.channels(it,XtreamGroup(null,"All channels"))
+                feed.download(it)
             }
         }) { read() }
     }
@@ -226,7 +227,7 @@ internal class SportsBoard : ServiceScreen() {
 
     override fun onRestart() {
         super.onRestart()
-        if (::account.isInitialized) read()
+        if (::feed.isInitialized) read()
     }
 
     override fun onStop() {

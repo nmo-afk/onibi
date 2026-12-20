@@ -15,6 +15,10 @@ internal class OnibiSecrets(context: Context) {
 
     fun read(name: String): String? = synchronized(lock) {
         val encoded = preferences.getString(name, null) ?: return@synchronized null
+        decode(name,encoded)
+    }
+
+    fun decode(name: String, encoded: String): String? = synchronized(lock) {
         runCatching {
             val payload = Base64.decode(encoded, Base64.NO_WRAP)
             require(payload.size >= IV_LENGTH + TAG_LENGTH / 8)
@@ -25,8 +29,8 @@ internal class OnibiSecrets(context: Context) {
         }.getOrNull()
     }
 
-    fun write(name: String, value: String?) = synchronized(lock) {
-        val stored = if (value == null) null else try {
+    fun encode(name: String, value: String): String = synchronized(lock) {
+        try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key())
             cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
@@ -34,6 +38,10 @@ internal class OnibiSecrets(context: Context) {
         } catch (_: Exception) {
             throw ServiceError("Couldn’t save this connection in the device’s secure storage.")
         }
+    }
+
+    fun write(name: String, value: String?) = synchronized(lock) {
+        val stored = value?.let { encode(name,it) }
         if (!preferences.edit().putString(name, stored).commit()) {
             throw ServiceError("Couldn’t save this connection on the device.")
         }
