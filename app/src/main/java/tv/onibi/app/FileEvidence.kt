@@ -7,6 +7,14 @@ internal object FileEvidence {
     private val absolute = Regex("""(?i)(?:\s[-–]\s*|\b(?:ep(?:isode|isodio)?|e)[. _-]*|(?<![a-z0-9])#\s*)0*(\d{1,4})(?:v\d+)?(?=$|[\s\[()._+-])""")
     private val extra = Regex("""^\s*[-+&]\s*(?:ep?|s)?\d+""",RegexOption.IGNORE_CASE)
 
+    // Use a leaf filename. A folder or the pack title cannot prove there is a second episode.
+    fun episodeCode(path: String): Pair<Int,Int>? {
+        val name = path.substringAfterLast('/').substringAfterLast('\\')
+        val groups = code.find(name)?.groupValues ?: return null
+        if (multiple(name)) return null
+        return groups[1].ifEmpty { groups[3] }.toInt() to groups[2].ifEmpty { groups[4] }.toInt()
+    }
+
     fun multiple(text: String): Boolean = range.containsMatchIn(text) ||
         code.findAll(text).map { m ->
             val g=m.groupValues

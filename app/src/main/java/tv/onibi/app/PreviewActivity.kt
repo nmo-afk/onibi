@@ -117,6 +117,8 @@ class PreviewActivity : Activity() {
     private var previousTime = -1L
     private var previousPosition = 0L
     private var remembered = false
+    private var forgotPack = false
+    private var allowFallback = false
     private var nextOffered = false
     private var lastSavedPosition = -1L
     private val accountKey by lazy { tracker.connectionKey() }
@@ -138,8 +140,11 @@ class PreviewActivity : Activity() {
             if (!remembered && viewingMs >= 10_000 && accountKey==tracker.connectionKey() &&
                 (title.absolute==null || progressStore.sameViewer()) && AnimeBinding.permits(this@PreviewActivity,title)) {
                 remembered = true
+                val working = if (intent.getBooleanExtra("learn_pack",false) && !forgotPack)
+                    intent.getStringExtra("pack_hash")?.let { SeasonPack(it,intent.getStringExtra("pack_torrent")) }
+                    else null
                 intent.getStringExtra("source_hash")?.let { SourceMemory(this@PreviewActivity).remember(title,it,
-                    intent.getStringExtra("winning_provider")) }
+                    intent.getStringExtra("winning_provider"),working) }
                 ViewingHistory(this@PreviewActivity).record(title.series,intent)
             }
             if (viewingMs-lastSave >= 15_000) {
@@ -238,6 +243,8 @@ class PreviewActivity : Activity() {
         channelIndex = if (tuned!=null) lineup.indexOfFirst { it.id==tuned }
             else savedInstanceState?.getInt("channel") ?: intent.getIntExtra("channel_index", -1)
         rendered = false
+        forgotPack = savedInstanceState?.getBoolean("forgot_pack")==true
+        allowFallback = savedInstanceState==null && intent.getBooleanExtra("allow_next",false)
         accountKey
         if (intent.hasExtra("anime_number")) progressStore.captureAnimeViewer()
         nextOffered = savedInstanceState?.getBoolean("nextOffered") == true
@@ -432,6 +439,7 @@ class PreviewActivity : Activity() {
                     lastHttp = null
                 }
                 rendered = true
+                allowFallback = false
                 ambiguousLive = null
                 val now = SystemClock.elapsedRealtime()
                 if (firstFrameAt==null) firstFrameAt = (now-openedAt).coerceAtLeast(0)
@@ -498,7 +506,9 @@ class PreviewActivity : Activity() {
                     TorBoxRequests(applicationContext).blockFor(OnibiHttp.retryAfterSeconds(retry))
                     setResult(RESULT_CANCELED,result.putExtra("rate_limited",true))
                 }
-                if (!isTorBox && shouldSwitch(intent.getBooleanExtra("allow_next", false), rendered, failure)) {
+                val switch = !live && !isTorBox && shouldSwitch(allowFallback,rendered,failure)
+                allowFallback = false
+                if (switch) {
                     setResult(NEXT_SOURCE,result)
                     finish()
                     return
@@ -519,6 +529,7 @@ class PreviewActivity : Activity() {
     }
 
     override fun onStop() {
+        allowFallback=false
         guideGeneration++
         panel.removeCallbacks(updateProgramme)
         panel.removeCallbacks(sample)
@@ -627,6 +638,7 @@ class PreviewActivity : Activity() {
         if (live) lineup.getOrNull(channelIndex)?.let { outState.putString("tuned_id",it.id) }
         outState.putFloat("speed",speed)
         outState.putBoolean("nextOffered",nextOffered)
+        outState.putBoolean("forgot_pack",forgotPack)
         outState.putBoolean("corrected",correctedLive)
         outState.putBoolean("recovered",liveRecovered)
         outState.putLong("position", player?.currentPosition ?: position)
@@ -940,14 +952,18 @@ class PreviewActivity : Activity() {
         val pack = intent.getStringExtra("pack_hash")
         if (episode != null && episode.series && rendered && pack != null) {
             val memory = SourceMemory(this)
-            val saved = memory.pack(episode) == pack
-            val prompt = if (saved) "Forget this season pack" else "Prefer this pack for season ${episode.season}"
-            options += prompt to {
-                memory.savePack(episode, if (saved) null else pack)
-                android.widget.Toast.makeText(this, if (saved) "Pack forgotten" else "Pack preferred for this season",
+            fun setPreference(forget: Boolean) {
+                if (accountKey!=tracker.connectionKey() || (episode.absolute!=null && !progressStore.sameViewer()) ||
+                    !AnimeBinding.permits(this,episode)) return
+                forgotPack = forget
+                memory.savePack(episode,if (forget) null else pack,intent.getStringExtra("pack_torrent"))
+                android.widget.Toast.makeText(this,if (forget) "Pack forgotten" else "Pack preferred for this season",
                     android.widget.Toast.LENGTH_SHORT).show()
-                Unit
             }
+            if (memory.pinned(episode)?.key!=pack)
+                options += "Prefer this pack for season ${episode.season}" to { setPreference(false) }
+            if (memory.pack(episode)==pack)
+                options += "Forget this season pack" to { setPreference(true) }
         }
         for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
             val audio = type == C.TRACK_TYPE_AUDIO

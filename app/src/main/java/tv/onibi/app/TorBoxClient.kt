@@ -25,6 +25,8 @@ internal data class TorBoxItem(val id: Long, val name: String, val files: List<T
     val key get() = "${kind.wire}:$id"
 }
 
+internal class ResolvedTorrent(val url: String, val item: TorBoxItem)
+
 internal class TorBoxClient(context: Context) {
     private val credentials = OnibiSecrets(context)
     private val requests = TorBoxRequests(context.applicationContext)
@@ -139,7 +141,8 @@ internal class TorBoxClient(context: Context) {
             ?: throw ServiceError("TorBox didn’t return a playable HTTPS link.")
     }
 
-    fun resolve(magnet: String, title: PlaybackTitle, hint: StreamChoice, automatic: Boolean, strict: Boolean, expectedOwner: String?=owner): String? {
+    fun resolve(magnet: String, title: PlaybackTitle, hint: StreamChoice, automatic: Boolean,
+                strict: Boolean, expectedOwner: String?=owner, cap: Int=0): ResolvedTorrent? {
         if (hint.pending || hint.match.blocked || (automatic && !hint.match.auto)) return null
         if (!magnet.matches(Regex("magnet:\\?xt=urn:btih:[A-Za-z0-9]{32,40}(&[^\\r\\n]*)?"))) return null
         if (expectedOwner==null) return null
@@ -166,7 +169,9 @@ internal class TorBoxClient(context: Context) {
         if (!fileIsAvailable(response)) return null
         val pack = item(response)?.takeIf { it.id == id } ?: return null
         val selected = selectCachedFile(pack, title, hint, automatic, strict) ?: return null
-        return fileUrl(pack.id, selected.id, expectedOwner)
+        val resolution = StreamSources.pixels(selected.name) ?: StreamSources.pixels(pack.name)
+        if (cap>0 && resolution!=null && resolution>cap) return null
+        return ResolvedTorrent(fileUrl(pack.id, selected.id, expectedOwner),pack)
     }
 
     private fun api(
@@ -269,9 +274,10 @@ internal class TorBoxClient(context: Context) {
             } ?: return null
             if (hint.fileIndex != null && selected.sourceIndex == null && named.isEmpty() &&
                 hint.bytes == null && episode == null && pack.files.size > 1) return null
-            val requireEvidence = strict || Edition.ambiguous(title) || hint.match == Match.CHECKED
+            // A previous episode's success never supplies missing evidence for this file.
+            val requireEvidence = strict || Edition.ambiguous(title) || hint.verified
             val finalMatch = FileEvidence.evidence(
-                title, "${pack.name} ${selected.name}", selected.name, strict = requireEvidence, saved = hint.match == Match.PACK
+                title, "${pack.name} ${selected.name}", selected.name, strict = requireEvidence
             )
             if (finalMatch.blocked || (automatic && !finalMatch.auto)) return null
             return selected

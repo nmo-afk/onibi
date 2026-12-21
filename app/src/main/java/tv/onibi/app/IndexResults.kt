@@ -111,18 +111,19 @@ internal object IndexResults {
             val label = r.indexer.cleanLabel(48).let { if (it.isBlank()) source.label else "${source.label} · $it" }
             val item = StreamChoice(label,title,r.stream?.resolution ?: StreamSources.pixels(description),
                 null,"magnet:?xt=urn:btih:$hash",providerId=source.id,fileName=file,match=match,
-                fileIndex=r.stream?.fileIndex,pending=r.stream?.pending==true,language=r.stream?.language)
+                fileIndex=r.stream?.fileIndex,bytes=r.stream?.bytes,pending=r.stream?.pending==true,language=r.stream?.language)
             val previous = unique[item.identity]
             if (previous==null || (previous.match.blocked && !match.blocked) ||
                 (!match.blocked && item.betterThan(previous,emptyList()))) unique[item.identity]=item
         }
         if (!supported && rows.isNotEmpty()) throw UnsupportedStreams()
-        return unique.values.sortedBy { when {
+        val order = compareBy<StreamChoice> { when {
             it.match.blocked -> 3
             it.pending -> 2
             it.match==Match.CHECKED -> 0
             else -> 1
-        } }.take(MAX_OFFERS)
+        } }.then(SourcePriority.quality)
+        return unique.values.sortedWith(order).take(MAX_OFFERS)
     }
 
     private fun seaDex(source: IndexProfile,t: PlaybackTitle,body: String): List<StreamChoice> {

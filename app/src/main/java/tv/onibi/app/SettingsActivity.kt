@@ -36,7 +36,16 @@ internal class SettingsActivity : ServiceScreen() {
             }
             toggle("Play movies automatically", "autoplay_movie")
             toggle("Play verified episodes automatically", "autoplay_episode",true)
-            toggle("Try another source if playback cannot start", "autoplay_fallback")
+            toggle("Remember working season packs", "remember_season_pack",true)
+            toggle("Try another verified direct link before video starts", "autoplay_fallback")
+            if (settings.getBoolean("autoplay_fallback",false)) {
+                val limit = settings.getInt("direct_attempts",4).coerceIn(2,4)
+                action("Direct playback attempts  ·  $limit total","direct_attempts") {
+                    settings.edit().putInt("direct_attempts",if (limit==4) 2 else limit+1).apply()
+                    showSettings()
+                }
+                note("Includes the first link. TorBox is always limited to one automatic selection.")
+            }
             toggle("Use strict edition labels for provider results", "strict_edition", true)
             toggle("Autoplay from the fastest provider", "fast_provider")
             action("Clear device playback history and recommendations") {

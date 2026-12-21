@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Built_%C2%B7_Untested-orange)
-![Version](https://img.shields.io/badge/Version-1.0.7--step01-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--step02-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,9 +16,9 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with 44 configurable home rows across TV Shows, Movies, Anime and Anime Lists. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.7-step01](dist/Onibi-Playback-1.0.7-step01.apk)** is the first development build for 1.0.7. It updates the Playback installation of 1.0.6. The original Onibi 1.0.0 can stay installed. This build has been assembled and signed. Runtime testing is pending.
+**[Onibi Playback 1.0.7-step02](dist/Onibi-Playback-1.0.7-step02.apk)** is the second development build for 1.0.7. It updates Playback 1.0.6 or Step 1. The original Onibi 1.0.0 can stay installed. This build has been assembled and signed. Runtime testing is pending.
 
-[Standard APK](dist/Onibi-1.0.7-step01.apk) · [Step 1 changes and signing](docs/BUILD_1.0.7-step01.md) · [Release plan](docs/ROADMAP.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-step02.apk) · [Step 2 changes and signing](docs/BUILD_1.0.7-step02.md) · [Release plan](docs/ROADMAP.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -43,7 +43,7 @@ Onibi integrates with external media services for discovery, metadata, watchlist
 
 Onibi checks available IMDb IDs, release years, version labels and episode numbers. *Ghosts* (US and UK) and *Avatar: The Last Airbender* (animated and live action) have extra rules. Their uncertain matches remain manual. **Provider match** means Onibi is relying on the provider’s response to the title query. Autoplay requires a checked edition or a saved matching season pack. Review other offers manually.
 
-For a confirmed TorBox magnet source, open **Menu** during playback and prefer that pack for the season. Onibi saves a fingerprint tied to the IMDb title and season. This helps when the same pack appears again. It does not preload episodes. Metadata checks cannot guarantee the content of a mislabelled link.
+**Remember working season packs** is on by default. After ten seconds of actual viewing, a verified TorBox season pack or a matching Xtream series can become the preferred source for that season. Use **Menu** while playing to pin a specific pack or forget it. A manual pin takes priority. Each new episode still needs its own verified match. Onibi keeps opaque fingerprints and does not preload the next episode. Metadata cannot guarantee the contents of a mislabeled file.
 
 ## Finding a playable file
 
@@ -57,9 +57,13 @@ For a confirmed TorBox magnet source, open **Menu** during playback and prefer t
 
 On a supported title with the TorBox library enabled and connected, Onibi checks the available torrent files first. It reuses a ten-minute account-specific list or reads it once when you request sources. In **Choose a source**, select a file or choose **Run Scrapers** to search the other enabled sources. Existing TorBox matches stay in the results. The separate search for saved Usenet and web downloads remains manual.
 
-Autoplay tries an eligible verified library file before starting any external search. A matching preferred season pack wins, followed by resolution and then the smaller known size. A successful library check with no playable match can start other providers. A timeout, failed check or cooldown needs a decision from the viewer. A disabled or unconnected library leaves normal discovery available.
+Autoplay checks the enabled TorBox library first. It can start the other providers after a completed lookup with no eligible file. A timeout, failure or cooldown requires a new decision. Disabling or disconnecting the library leaves other discovery routes available.
 
-On a fresh install, verified released episodes autoplay. Movies and uncertain matches open the picker. **Try another source if playback cannot start** starts off. Existing explicit settings are kept. With autoplay on and fallback off, Onibi tries a single source. A TorBox magnet selection can add an already cached torrent to the account, read its files once and request one playback link. The player asks for an explicit new choice if that fails. Onibi never warms a stream or queues a future episode. Resolving one file can require several API calls. If you previously switched fallback on, turn it off in Settings to keep the single-source limit.
+**Recommended** and autoplay rank verified matches from the active search in the same order. A working season pack comes first, then TorBox files, then other sources. The highest compatible resolution within the limit wins in each group, followed by the smallest known size at that resolution. Onibi compares the completed provider round by default. **Autoplay from the fastest provider** allows an earlier choice from the results available so far. The picker also offers manual sorting by provider, resolution or size.
+
+Verified released episodes autoplay by default. Movies and uncertain matches open the picker. **Try another verified direct link before video starts** is off by default. When enabled, **Direct playback attempts** allows two to four distinct verified HTTPS files in total. Only a permanent startup failure can switch links. A network interruption, server error, rate limit or first picture stops automatic switching.
+
+TorBox always gets at most one automatic selection. Resolving a cached magnet can add the torrent to the account, read its files and request one playback link. Onibi uses that file list to update an existing library snapshot without extending its lifetime. It does not warm streams, request a future link or start new scrapers after a failed selection.
 
 Onibi sends one TorBox API request at a time per installation. After HTTP 429 it stops automatic selection and pauses TorBox API access for at least one minute, honouring longer Retry-After values. When the wait ends, another request requires a new action. The player also stops on a 429 from the video server. Other apps, devices and third-party providers can still use the same account.
 
@@ -134,7 +138,7 @@ Before distributing the signed APK, check Movies and TV Shows on a fresh install
 
 ## Try it on Fire TV
 
-Both step 1 packages use version code 10007 and the signing certificate from 1.0.6. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
+Both Step 2 packages use version code 10008 and the signing certificate from 1.0.6 and Step 1. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
 
 ### New controls
 

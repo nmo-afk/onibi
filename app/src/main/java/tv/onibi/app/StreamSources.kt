@@ -78,7 +78,8 @@ internal data class StreamChoice(
     val saved: SavedFile? = null,
     val releasePage: ReleasePage? = null,
     val easynews: EasynewsItem? = null,
-    val animePage: AnimePage? = null
+    val animePage: AnimePage? = null,
+    val seasonFiles: Boolean = false
 )
 
 internal class SourceProviders(context: Context) {
@@ -167,7 +168,7 @@ internal class StreamSources(
                 val batch = try { future.get() } catch (_: java.util.concurrent.ExecutionException) { continue }
                 responded = true
                 val added = batch.filter { maxResolution == 0 || (it.resolution ?: 0) <= maxResolution }
-                    .sortedByDescending { it.resolution ?: 0 }.filter { seen.add(it.identity) }
+                    .sortedWith(SourcePriority.quality).filter { seen.add(it.identity) }
                 if (added.isNotEmpty()) {
                     result.addAll(added)
                     partial(added)
@@ -220,11 +221,18 @@ internal class StreamSources(
         }
         private val hash = Regex("(?i)([0-9a-f]{40}|[a-z2-7]{32})")
         private val magnetPrefix = Regex("(?i)^magnet:\\?xt=urn:btih:([0-9a-f]{40}|[a-z2-7]{32})(?:&.*)?$")
-        private val quality = Regex("(?i)\\b(2160p?|4k|1080p?|720p?|480p?)\\b")
+        private val quality = Regex("""(?i)\b(4320p?|2160p?|1440p|1080p?|720p?|576p|480p?|360p|8k|4k|(?:7680|3840|2560|1920|1280)[x×](?:4320|2160|1440|1080|720)p?)\b""")
+        private val qualityName = Regex("""(?i)\b(uhd|fhd|full[ .-]?hd)\b""")
 
         internal fun pixels(text: String): Int? {
-            val label = quality.find(text.replace('_','.'))?.value?.lowercase()
-            return if (label=="4k") 2160 else label?.removeSuffix("p")?.toIntOrNull()
+            val names = text.replace('_','.')
+            val label = quality.find(names)?.value?.lowercase()
+                ?: return qualityName.find(names)?.let { if (it.value.equals("uhd",true)) 2160 else 1080 }
+            return when (label) {
+                "8k" -> 4320
+                "4k" -> 2160
+                else -> label.substringAfterLast('x').substringAfterLast('×').removeSuffix("p").toIntOrNull()
+            }
         }
 
         internal fun parse(provider: String, body: String): List<StreamChoice> {
@@ -247,8 +255,9 @@ internal class StreamSources(
                 val hints = item.optJSONObject("behaviorHints")
                 if (direct!=null && (hints?.optJSONObject("proxyHeaders")!=null || !item.isNull("headers")))
                     return@mapNotNull null
-                val resolution = pixels("$fileName ${item.optString("name")} $label")
-                val size = item.optLong("size",hints?.optLong("videoSize",-1L) ?: -1L).takeIf { it>0L }
+                val resolution = pixels(fileName) ?: pixels("${item.optString("name")} $label")
+                val size = hints?.optLong("videoSize",-1L)?.takeIf { it>0L }
+                    ?: item.optLong("size",-1L).takeIf { it>0L }
                 val pending = item.optBoolean("pending") || item.optString("status").lowercase() in
                     setOf("waiting","queued","downloading","pending","uncached") ||
                     Regex("""(?i)\b(uncached|pending download|downloading|not cached)\b""").containsMatchIn(label)

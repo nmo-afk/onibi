@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 1.0.7-step02 · 21 December 2026 · Development build
+
+- Remember a verified working pack after ten seconds of viewing. Keep manual pins and recheck each new episode.
+- Compare compatible files across the discovery round. Use season pack, TorBox and other sources in that order, then resolution and known file size within each group.
+- Show compact source rows with match status, provider, quality, size and decoder information.
+- Limit optional startup fallback to two through four distinct verified direct links in total. TorBox stays at one automatic selection.
+- See [Step 2 packages and pending verification](BUILD_1.0.7-step02.md).
+
 ## 1.0.7-step01 · 21 December 2026 · Development build
 
 - Check the TorBox library before submitting other providers. Keep the manual picker on the library until the viewer chooses **Run Scrapers**.

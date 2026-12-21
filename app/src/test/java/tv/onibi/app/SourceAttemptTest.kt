@@ -6,7 +6,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SourceAttemptTest {
-    private fun stream(n: Int) = StreamChoice("test", "$n", n, "https://media.example/$n", null)
+    private fun stream(n: Int) = StreamChoice("test", "$n", n, "https://media.example/$n", null,match=Match.CHECKED)
     private val title = PlaybackTitle("Movie", "", "tt1234567")
 
     @Test fun returnsFastProviderWhileSlowOneWaitsAndFiltersDuplicates() {

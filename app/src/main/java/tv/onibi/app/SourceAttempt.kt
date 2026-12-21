@@ -46,16 +46,41 @@ internal fun StreamChoice.betterThan(other: StreamChoice,order: List<String>): B
         else strength(this)>strength(other)
 }
 
-internal class SourceAttempt(private val fallback: Boolean) {
+// Fallback may switch only between direct, verified HTTPS videos. Treat rotating
+// signatures on the same path as one attempt. These identifiers stay in memory.
+internal val StreamChoice.directAttemptKey: String?
+    get() {
+        if (url==null || torBoxStream || !verified || pending || releasePage!=null || animePage!=null ||
+            saved!=null || video!=null || libraryFile!=null || document!=null || jelly!=null || easynews!=null ||
+            playlist!=null) return null
+        val address = runCatching { java.net.URI(url).normalize() }.getOrNull() ?: return null
+        if (!address.scheme.equals("https",true) || address.userInfo!=null) return null
+        val host = address.host?.lowercase()?.trimEnd('.') ?: return null
+        return host + ":" + (address.port.takeIf { it>0 } ?: 443) + address.rawPath.orEmpty().ifBlank { "/" }
+    }
+
+internal class SourceAttempt(fallback: Boolean, limit: Int=4) {
+    private val maximum = if (fallback) limit.coerceIn(2,4) else 1
     private val tried = mutableSetOf<String>()
-    val canAdvance get() = tried.size < if (fallback) 4 else 1
+    private val direct = mutableSetOf<String>()
+    val count get() = tried.size
+    val canAdvance get() = count<maximum && (count==0 || direct.isNotEmpty())
 
     fun available(choice: StreamChoice, connected: Boolean) =
-        !choice.pending && choice.releasePage==null && choice.animePage==null && choice.match.auto && (choice.url != null || choice.video!=null || choice.jelly!=null || choice.document!=null || choice.playlist!=null || choice.saved!=null || choice.easynews!=null || connected) && choice.identity !in tried
+        !choice.pending && choice.releasePage==null && choice.animePage==null && choice.verified &&
+            (!choice.needsCloud || connected) && choice.resultKey !in tried
+
+    fun canFollow(choice: StreamChoice) = canAdvance && direct.isNotEmpty() &&
+        choice.directAttemptKey?.let { it !in direct }==true && choice.resultKey !in tried
 
     fun next(choices: List<StreamChoice>, connected: Boolean): StreamChoice? {
         if (!canAdvance) return null
-        return choices.firstOrNull { available(it, connected) }?.also { tried.add(it.identity) }
+        val candidate = choices.firstOrNull {
+            available(it,connected) && (count==0 || canFollow(it))
+        } ?: return null
+        tried.add(candidate.resultKey)
+        candidate.directAttemptKey?.let { direct.add(it) }
+        return candidate
     }
 }
 
@@ -68,16 +93,41 @@ internal class SourceMemory(context: Context) {
     fun fingerprint(choice: StreamChoice) = digest(choice.providerId + "|" + choice.identity)
 
     private fun packKey(title: PlaybackTitle) = digest("season|${title.imdbId}|${title.season}" + title.mapping?.let { "|$it" }.orEmpty())
-    fun pack(title: PlaybackTitle) = prefs.getString(packKey(title), null)
-    fun savePack(title: PlaybackTitle, value: String?) {
-        if (title.series) prefs.edit().putString(packKey(title), value).apply()
+    private val settings = context.getSharedPreferences("onibi_settings", Context.MODE_PRIVATE)
+    private fun learnedKey(t: PlaybackTitle) = digest("working|${packKey(t)}|" +
+        if (t.anime==null) "" else "${t.anime}|$viewer")
+
+    fun pinned(title: PlaybackTitle) = SeasonPack.decode(prefs.getString(packKey(title),null))
+    fun preference(title: PlaybackTitle): SeasonPack? {
+        if (!title.series) return null
+        pinned(title)?.let { return it }
+        if (!settings.getBoolean("remember_season_pack",true)) return null
+        return SeasonPack.decode(prefs.getString(learnedKey(title),null))
+    }
+    fun pack(title: PlaybackTitle) = preference(title)?.key
+    fun savePack(title: PlaybackTitle, value: String?, torrent: String?=null) {
+        if (!title.series) return
+        val pack = value?.let { SeasonPack(it,torrent) }
+        prefs.edit().remove(learnedKey(title)).putString(packKey(title),pack?.encode()).apply()
+    }
+    fun cloudPack(owner: String, fingerprint: String) = digest("cloud|$owner|$fingerprint")
+    fun torrentPack(owner: String?, choice: StreamChoice): String? {
+        if (owner==null || choice.url!=null || choice.magnet==null) return null
+        val hash = IndexResults.btih(choice.magnet) ?: return null
+        return digest("torrent|$owner|$hash")
+    }
+    fun preferVerified(offer: StreamChoice, preferred: SeasonPack?, owner: String?): StreamChoice {
+        if (preferred==null || offer.match!=Match.CHECKED || offer.pending) return offer
+        val matches = preferred.key==packHash(offer) ||
+            (preferred.torrent!=null && preferred.torrent==torrentPack(owner,offer))
+        return if (matches) offer.copy(match=Match.PACK) else offer
     }
     fun packHash(choice: StreamChoice): String? {
         if (choice.url!=null || choice.match==Match.UNKNOWN || choice.match.blocked) return null
         if (choice.video!=null && choice.owner!=null) return choice.catalogPack
         if (choice.magnet!=null) return digest(choice.packIdentity)
         if (choice.owner==null || choice.cloudPack==null || choice.cloudKind!=CloudKind.TORRENT) return null
-        return digest("cloud|${choice.owner}|${choice.cloudPack}")
+        return cloudPack(choice.owner,choice.cloudPack)
     }
 
     private fun key(title: PlaybackTitle) = digest(title.providerId + title.mapping?.let { "|$it" }.orEmpty())
@@ -86,11 +136,16 @@ internal class SourceMemory(context: Context) {
     private fun providerKey(t: PlaybackTitle) = digest("provider|${t.imdbId}|${t.season}|${t.mapping}|" +
         if (t.anime==null) "" else "${t.anime}|$viewer")
     fun preferredProvider(t: PlaybackTitle): String? = prefs.getString(providerKey(t),null)
-    fun remember(title: PlaybackTitle, fingerprint: String,provider: String?=null) {
+    fun remember(title: PlaybackTitle, fingerprint: String,provider: String?=null,working: SeasonPack?=null) {
         val updates = mutableMapOf(key(title) to fingerprint)
+        if (working!=null && title.series && settings.getBoolean("remember_season_pack",true) && pinned(title)==null) {
+            val previous = preference(title)?.takeIf { it.key==working.key }
+            updates[learnedKey(title)] = working.copy(torrent=working.torrent ?: previous?.torrent).encode()
+        }
         if (!provider.isNullOrBlank()) updates[providerKey(title)] = provider
         val edit = prefs.edit()
-        val keys = prefs.all.keys - updates.keys
+        // Keep this season's manual choice when trimming per-episode history.
+        val keys = prefs.all.keys - updates.keys - packKey(title)
         keys.asSequence().take((keys.size+updates.size-200).coerceAtLeast(0)).forEach { edit.remove(it) }
         updates.forEach { (key,value) -> edit.putString(key,value) }
         edit.apply()
@@ -118,6 +173,7 @@ internal fun resumePoint(position: Long, duration: Long): Float? {
 // File names are suggestions only. They cannot establish the IMDb identity of an edition.
 internal fun libraryMatches(
     title: PlaybackTitle, items: List<TorBoxItem>, limit: Int,
+    compatible: (StreamChoice) -> Boolean = { true },
     prepare: (StreamChoice) -> StreamChoice? = { it }
 ): List<StreamChoice> {
     val name = searchText(Edition.name(title))
@@ -130,11 +186,8 @@ internal fun libraryMatches(
     val matches = items.asSequence().flatMap { item ->
         val parent = searchText(item.name)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val pack by lazy {
-            if (!title.series || item.files.size<2 || item.kind!=CloudKind.TORRENT) null
-            else opaque(item.key + "|" + item.name + "|" + item.files.sortedBy { it.id }
-                .joinToString("|") { "${it.id}:${it.bytes}:${it.name}" })
-        }
+        val pack by lazy { if (title.series) item.packFingerprint() else null }
+        val seasonFiles by lazy { pack!=null && item.containsSeason(title) }
         item.files.asSequence().mapNotNull { file ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val clean = searchText(file.name)
@@ -145,16 +198,19 @@ internal fun libraryMatches(
             val pixels = StreamSources.pixels(file.name) ?: StreamSources.pixels(item.name)
             if (limit > 0 && (pixels ?: 0) > limit) return@mapNotNull null
             StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = if (aliasOnly) Match.UNKNOWN else match,
-                fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex,cloudKind=item.kind,cloudPack=if (aliasOnly) null else pack)
+                fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex,cloudKind=item.kind,
+                cloudPack=if (aliasOnly) null else pack,seasonFiles=!aliasOnly && seasonFiles)
         }
     }
     // Scan the whole snapshot. A matching pack near the end must not be lost
     // because the provider listed lower-quality files or uncertain editions first.
-    val best = java.util.PriorityQueue(TorBoxFirst.fileOrder.reversed())
+    val order = compareBy<Pair<Boolean,StreamChoice>> { !it.first }
+        .thenComparator { a,b -> TorBoxFirst.fileOrder.compare(a.second,b.second) }
+    val best = java.util.PriorityQueue(order.reversed())
     for (file in matches) {
         val offer = prepare(file) ?: continue
-        best.add(offer)
+        best.add(compatible(offer) to offer)
         if (best.size > 120) best.poll()
     }
-    return best.sortedWith(TorBoxFirst.fileOrder)
+    return best.sortedWith(order).map { it.second }
 }

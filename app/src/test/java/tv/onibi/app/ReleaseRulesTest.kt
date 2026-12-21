@@ -38,7 +38,7 @@ class ReleaseRulesTest {
     }
 
     @Test fun aliasesAndPackFilesHaveDifferentResponsibilities() {
-        val first = StreamChoice("A","Episode",1080,null,"magnet:?xt=urn:btih:abc",fileIndex=0)
+        val first = StreamChoice("A","Episode",1080,null,"magnet:?xt=urn:btih:abc",fileIndex=0,match=Match.CHECKED)
         val second = first.copy(fileIndex=1)
         assertEquals(first.packIdentity,second.packIdentity)
         assertNotEquals(first.identity,second.identity)

@@ -95,6 +95,14 @@ internal object CloudIndex {
         if (!Thread.currentThread().isInterrupted)
             last = Snapshot(owner,SystemClock.elapsedRealtime(),rows)
     }
+    // The selected torrent was just returned by the existing cache-only playback request.
+    // Do not create a partial library, extend its lifetime or retain a signed stream link.
+    @Synchronized fun includeSelected(owner: String,item: TorBoxItem) {
+        if (Thread.currentThread().isInterrupted || item.kind!=CloudKind.TORRENT) return
+        val rows = read(owner) ?: return
+        val snapshot = last ?: return
+        last = Snapshot(owner,snapshot.time,listOf(item) + rows.filterNot { it.key==item.key })
+    }
     @Synchronized fun read(owner: String?): List<TorBoxItem>? {
         val value = last ?: return null
         if (SystemClock.elapsedRealtime()-value.time !in 0L..600000L) {
@@ -238,8 +246,9 @@ internal class SourceRegistry(private val app: Context) {
             (t.mapping!=null || (source.index?.format!=IndexFormat.SEADEX && source.index?.format!=IndexFormat.NNMCLUB))
 
     fun plan(origins: List<Origin>,t: PlaybackTitle,cap: Int,strict: Boolean,memory: SourceMemory,
-        pack: String?,cloudOnly: Boolean=false,allDownloads: Boolean=false): List<Adapter> {
+        pack: SeasonPack?,cloudOnly: Boolean=false,allDownloads: Boolean=false): List<Adapter> {
         val manifestSearch = StreamSources(emptyList())
+        val torrentOwner = if (pack?.torrent!=null) TorBoxClient(app).owner else null
         return origins.mapNotNull { source ->
             if (!source.enabled || !permitted(source,t) || source.state in listOf(DiscoveryState.SETUP,DiscoveryState.PAUSED,DiscoveryState.DISABLED) ||
                 (cloudOnly && source.kind!=SourceKind.CLOUD) || (!cloudOnly && !includeCloud && source.state==DiscoveryState.CHECK)) return@mapNotNull null
@@ -264,8 +273,7 @@ internal class SourceRegistry(private val app: Context) {
                                     return@mapNotNull null
                                 return@mapNotNull file.copy(magnet=null,match=FileEvidence.provider(t,file,true))
                             }
-                            val saved = pack!=null && memory.packHash(file)==pack
-                            file.copy(match=FileEvidence.provider(t,file,strict,saved))
+                            file.copy(match=FileEvidence.provider(t,file,strict))
                         }
                         if (t.animeOnly && raw.isNotEmpty() && hits.isEmpty()) SourceResult(DiscoveryState.UNSUPPORTED)
                         else SourceResult(DiscoveryState.EMPTY,hits)
@@ -280,25 +288,28 @@ internal class SourceRegistry(private val app: Context) {
                             ?: if (includeCloud) client.library() else return@discovery SourceResult(DiscoveryState.CHECK)
                         if (owner!=client.owner) return@discovery SourceResult(DiscoveryState.FAILED)
                         var limited = false
-                        val files = libraryMatches(t,rows,0) { file ->
+                        val files = libraryMatches(t,rows,0,compatible={ choice ->
+                            (cap==0 || choice.resolution!=null) && PlaybackRanking.decodable(choice)
+                        }) { file ->
                             if (cap>0 && (file.resolution ?: 0)>cap) {
                                 limited = true
                                 return@libraryMatches null
                             }
                             val offer = file.copy(provider="TorBox · ${file.cloudKind.label}",providerId=CLOUD,owner=owner)
-                            if (pack!=null && offer.match==Match.CHECKED && memory.packHash(offer)==pack)
-                                offer.copy(match=Match.PACK) else offer
+                            memory.preferVerified(offer,pack,owner)
                         }
                         SourceResult(if (limited) DiscoveryState.FILTERED else DiscoveryState.EMPTY,files)
                     }
-                    SourceKind.CATALOGUE -> catalogue(target,pack)
+                    SourceKind.CATALOGUE -> catalogue(target,pack?.key)
                     SourceKind.JELLYFIN -> JellySearch(requireNotNull(JellySession.read(app))).lookup(target,requests)
                     SourceKind.PLAYLIST -> PlaylistVideos.current(app)?.lookup(t) ?: SourceResult(DiscoveryState.SETUP)
                     SourceKind.FOLDERS -> FolderVideos.lookup(app,t)
                     SourceKind.DEVICE -> DeviceVideos.lookup(app,t)
                 }
                 val safe = result.offers.filterNot { it.match.blocked }
-                val offers = safe.filter { cap==0 || (it.resolution ?: 0)<=cap }
+                val capped = safe.filter { cap==0 || (it.resolution ?: 0)<=cap }
+                val offers = if (pack!=null && (source.kind==SourceKind.MANIFEST || source.kind==SourceKind.INDEX))
+                    capped.map { memory.preferVerified(it,pack,torrentOwner) } else capped
                 val excluded = result.offers.size-safe.size
                 val state = when {
                     offers.isNotEmpty() && offers.all { it.releasePage!=null || it.animePage!=null } -> DiscoveryState.LISTED

@@ -20,12 +20,8 @@ internal class TorBoxFirst(
     val remaining: List<Adapter> = if (showLibrary) other else emptyList()
 
     companion object {
-        // Prefer a verified saved pack before considering resolution. An unknown
-        // size cannot beat a known size at the same resolution.
-        val fileOrder = compareByDescending<StreamChoice> { it.match == Match.PACK }
-            .thenByDescending { it.match == Match.CHECKED }
-            .thenByDescending { it.resolution ?: 0 }
-            .thenBy { it.bytes?.takeIf { bytes -> bytes > 0 } ?: Long.MAX_VALUE }
+        val fileOrder = SourcePriority.recommended()
+            .thenBy { it.libraryFile?.first }.thenBy { it.libraryFile?.second }
 
         // A timeout, cancellation, account error or cooldown is not evidence of a miss.
         fun canExpand(state: DiscoveryState?) = when (state) {
