@@ -1,11 +1,6 @@
 # Onibi roadmap
 
-The current source is **1.0.5-dev**, version code 10005. See [playback changes](DEVELOPMENT_1.0.5.md) and [install options](BUILD_1.0.5.md). Leave the existing Fire Stick installation intact and use Onibi Playback alongside it.
-
-## Next development pass
-
-- Address TV navigation, image clarity, genre icons, season and episode presentation and missing home categories.
-- Expand IPTV channel and programme search, channel logos, per-list guides and channel switching. Keep the playback changes separate for device feedback.
+The current build is **1.0.6**, version code 10006. See the [guide and browsing changes](DEVELOPMENT_1.0.6.md), [install options](BUILD_1.0.6.md) and [earlier playback pass](DEVELOPMENT_1.0.5.md). The owner will try this build on Fire TV. Automated and live service testing remain pending.
 
 ## Before switching over from Kodi
 

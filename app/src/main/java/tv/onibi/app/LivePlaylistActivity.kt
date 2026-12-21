@@ -148,6 +148,7 @@ internal class M3uProfile(val url: String, val xml: String, val revision: String
 
 internal class LiveFeed private constructor(val account: XtreamAccount?,private val playlist: M3uProfile?) {
     val scope = playlist?.scope ?: requireNotNull(account).scope
+    val hasGuide get() = account!=null || !playlist?.xml.isNullOrBlank()
     val imageOrigin get() = playlist?.url ?: requireNotNull(account).base
     fun channels(db: GuideStore,g: XtreamGroup) = if (account == null) db.channels(g.id) else db.loadChannels(account,g)
     fun download(db: GuideStore) = playlist?.download(db) ?: db.importGuide(requireNotNull(account))
@@ -242,14 +243,16 @@ internal class LivePlaylistActivity : ServiceScreen() {
             action("Live TV") { home() }
         }
     }
-    private fun guide(group: String? = null,channel: String? = null) {
+    private fun guide(group: String? = null,channel: String? = null,favourites: Boolean=false) {
         startActivity(Intent(this,TimelineActivity::class.java).putExtra("playlist",true)
-            .putExtra("group",group).putExtra("channel",channel))
+            .putExtra("group",group).putExtra("channel",channel).putExtra("starred",favourites)
+            .putExtra("group_name",if (favourites) "Favourites" else group ?: "All channels"))
     }
     private fun browse(mode: String,start: Int = 0) {
         from = if (mode == "group") "groups" else "home"
         page = "channels"
-        val prefs = profile?.favourites(this) ?: return
+        val p=profile ?: return
+        val prefs = p.favourites(this)
         val rows = when (mode) {
             "group" -> stations.filter { it.groupId == group }
             "favourites" -> stations.filter { prefs.contains(it.id) }
@@ -257,19 +260,25 @@ internal class LivePlaylistActivity : ServiceScreen() {
         }
         offset = if (start >= rows.size) (start-40).coerceAtLeast(0) else start
         screen(if (mode=="group") group else "Channels","${rows.size} channels   ·   Select for playback, favourites and listings.") {
-            if (mode=="group") {
-                action("Guide for $group") { guide(group) }
-                action("Search this group and its programmes") { startActivity(liveSearch("M3U",group,group)) }
+            if (rows.isNotEmpty()) {
+                val category=group.takeIf { mode=="group" }
+                val starred=mode=="favourites"
+                val label=if (starred) "Favourites" else category ?: "All channels"
+                action("TV guide  ·  $label") { guide(category,favourites=starred) }
+                action("Search this list and its programmes") {
+                    startActivity(liveSearch("M3U",category,label).putExtra("starred",starred))
+                }
+                logoSwitch(p.scope) { browse(mode,offset) }
             }
             if (offset > 0) action("Previous channels") { browse(mode,offset-40) }
             for (c in rows.drop(offset).take(40)) {
                 val fav = prefs.contains(c.id)
-                action((if (fav) "★   " else "") + c.name,c.id) {
+                stationRow(p.scope,p.url,c,fav) {
                     val choices = arrayOf("Play live","Open in guide",if (fav) "Remove favourite" else "Add favourite")
                     AlertDialog.Builder(this@LivePlaylistActivity).setTitle(c.name).setOnKeyListener(RemoteGuard())
                         .setItems(choices) { _,i -> when(i) {
                             0 -> startActivity(liveIntent(rows,c))
-                            1 -> guide(if (mode=="group") group else null,c.id)
+                            1 -> guide(if (mode=="group") group else null,c.id,mode=="favourites")
                             else -> {
                                 if (fav) prefs.edit().remove(c.id).apply() else prefs.edit().putBoolean(c.id,true).apply()
                                 browse(mode,offset)

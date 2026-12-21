@@ -165,7 +165,10 @@ internal class TmdbArtworkView @JvmOverloads constructor(
     private fun showBitmap(bitmap: Bitmap, uri: URI) {
         showingArtwork = true
         val usePoster = role == ArtRole.SPOTLIGHT && uri == artwork.poster
-        if (usePoster) setImageDrawable(PosterBackdrop(bitmap)) else setImageBitmap(bitmap)
+        if (usePoster) setImageDrawable(PosterBackdrop(bitmap)) else {
+            setImageBitmap(bitmap)
+            drawable?.setFilterBitmap(true)
+        }
         preview = false
         if (!reported && role != ArtRole.LOGO) {
             reported = true
@@ -313,8 +316,9 @@ internal class TmdbArtworkView @JvmOverloads constructor(
             val height = options.outHeight
             if (width !in 1..16_384 || height !in 1..16_384) return null
             var sample = 1
-            val side = if (light) 960 else 1280
-            val pixels = if (light) 560_000L else 960_000L
+            val compact=light && !BrowsePerformance.sharp
+            val side = if (compact) 960 else 1280
+            val pixels = if (compact) 560_000L else 960_000L
             while (maxOf(width, height) > side * sample ||
                 width.toLong() * height > pixels * sample * sample
             ) {
@@ -322,7 +326,10 @@ internal class TmdbArtworkView @JvmOverloads constructor(
             }
             options.inJustDecodeBounds = false
             options.inSampleSize = sample
-            options.inPreferredConfig = Bitmap.Config.RGB_565
+            // Preserve smooth gradients and transparent title art. Use the smaller pixel format for
+            // large photographs on low-memory sticks while retaining the existing bitmap budgets.
+            options.inPreferredConfig = if (light && options.outMimeType=="image/jpeg" &&
+                width.toLong()*height/sample/sample>240_000L) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
             return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         }
     }

@@ -24,7 +24,8 @@ internal class TraktActivity : ServiceScreen() {
         showEpisodes(entry, current, visibleEpisodes)
     }
 
-    private var selectedSeasons = emptyList<Int>()
+    private var seasonInfo=emptyList<SeasonDetails>()
+    private val selectedSeasons get() = seasonInfo.map { it.number }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,8 +35,8 @@ internal class TraktActivity : ServiceScreen() {
         if ((client.connected || catalogueId != null) && imdb?.matches(Regex("tt[0-9]{6,12}")) == true && !title.isNullOrBlank()) {
             val entry = TraktEntry(PlaybackTitle(title, "", imdb, tmdbId = intent.getIntExtra("tmdb_id",0).takeIf { it>0 }).fromRequest(intent), true, "")
             showTitle(entry)
-            load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasons(id) } ?: client.seasons(entry.title) }) {
-                selectedSeasons = it
+            load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasonDetails(id) } ?: client.seasonDetails(entry.title) }) {
+                seasonInfo = it
                 showSeasons(entry)
             }
         } else showAccount()
@@ -132,8 +133,8 @@ internal class TraktActivity : ServiceScreen() {
         season = null
         screen(entry.title.title, entry.summary.ifBlank { entry.title.subtitle }) {
             if (entry.isShow) action("Browse seasons") {
-                load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasons(id) } ?: client.seasons(entry.title) }) {
-                    selectedSeasons = it
+                load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasonDetails(id) } ?: client.seasonDetails(entry.title) }) {
+                    seasonInfo = it
                     showSeasons(entry)
                 }
             } else playbackButtons(entry.title)
@@ -159,8 +160,9 @@ internal class TraktActivity : ServiceScreen() {
                 addView(band,android.widget.LinearLayout.LayoutParams(-1,tv.dp(124)))
             }
             if (selectedSeasons.isEmpty()) note("No seasons are available.")
-            for (number in selectedSeasons) {
-                action(if (number == 0) "Specials" else "Season $number", "season:$number") {
+            for (info in seasonInfo) {
+                val number=info.number
+                seasonRow(info) {
                     load("Loading episodes…", { catalogueId?.let { id -> tmdb.episodes(id, entry.title, number) } ?: client.episodes(entry.title, number) }) {
                         showEpisodes(entry, number, it)
                     }
@@ -170,7 +172,8 @@ internal class TraktActivity : ServiceScreen() {
         }
     }
 
-    private fun showEpisodes(entry: TraktEntry, number: Int, episodes: List<PlaybackTitle>) {
+    private fun showEpisodes(entry: TraktEntry, number: Int, episodes: List<PlaybackTitle>,
+                             restore: String?=currentFocus?.tag as? String) {
         season = number
         visibleEpisodes = episodes
         val progress = LocalProgress(this)
@@ -180,13 +183,21 @@ internal class TraktActivity : ServiceScreen() {
         val upcoming = episodes.count { it.released == false }
         val label = if (number==0) "Specials" else "Season $number"
         if (episodeStart >= episodes.size) episodeStart = 0
-        screen(entry.title.title, "$label   ·   $done of ${episodes.size} watched" + if (upcoming>0) "   ·   $upcoming upcoming" else "") {
+        screen(entry.title.title, "$label   ·   $done of ${episodes.size} watched" + if (upcoming>0) "   ·   $upcoming upcoming" else "",restore) {
             if (episodes.isEmpty()) note("No episodes found for this season.")
             if (next != null) {
                 val label = if (progress.read(next) == null) "Next on this device" else "Resume on this device"
                 action("$label  ·  ${next.episode}. ${next.title}", "continue") {
                     startActivity(TitleSourcesActivity.intent(this@TraktActivity, next).carryDiscovery(this@TraktActivity.intent))
                 }
+            }
+            if (episodes.size>12) action("Jump to episode…","jump") {
+                val labels=episodes.map { "${it.episode}. ${it.title}"+if (progress.finished(it)) "  ✓" else "" }
+                android.app.AlertDialog.Builder(this@TraktActivity).setTitle(label)
+                    .setItems(labels.toTypedArray()) { _,i ->
+                        episodeStart=i/40*40
+                        showEpisodes(entry,number,episodes,episodes[i].providerId)
+                    }.setOnKeyListener(RemoteGuard()).setNegativeButton("Back",null).show()
             }
             if (episodeStart > 0) action("Previous episodes") { episodeStart-=40; showEpisodes(entry,number,episodes) }
             for (episode in episodes.drop(episodeStart).take(40)) {

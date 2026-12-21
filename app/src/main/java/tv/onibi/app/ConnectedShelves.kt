@@ -12,11 +12,13 @@ internal data class ConnectedShelves(
     val source: String = "",
     val incomplete: Boolean = false
 ) {
+    private val catalogue by lazy { HomeCollections.titles(rows.values.asSequence().flatten()) }
     fun homeRow(row: MediaRow): MediaRow? {
         val name = row.title
         if (row.items.firstOrNull()?.kind == ItemKind.SEARCH) return row
+        HomeCollections.row(name,catalogue)?.let { list -> return if (list.isEmpty()) null else row.copy(items=list) }
         if (name in listOf("Genres","Genres & Tags","Anime Genres")) {
-            val genres = rows.values.flatten().flatMap { it.tags }.distinct().sorted()
+            val genres = rows.values.flatten().flatMap { it.tags }.distinctBy { it.lowercase() }.sorted()
             return if (genres.isEmpty()) null else row.copy(items = genres.map {
                 MediaItem("genre:$it", it, "Browse collection", "From the current shelves",
                     ItemKind.CATEGORY, listOf(it))
@@ -289,6 +291,9 @@ internal class ConnectedShelfLoader(context: Context) {
         tmdb.title(key.tmdbId, key.imdbId, key.isTv, includeImages)?.let { item.withTmdbDetails(it) }
     } ?: item
 
+    fun animeCollection(label: String,genre: Boolean) =
+        (if (genre) aniList.genre(label) else aniList.list(label)).map(::media)
+
     fun searchMetadata(query: String, isTv: Boolean): List<MediaItem> =
         tmdb.search(query, isTv).map { discoveryItem(it, isTv) }
 
@@ -306,6 +311,7 @@ internal class ConnectedShelfLoader(context: Context) {
             title.providerId, title.title, title.subtitle, entry.summary, kind,
             imdbId = title.imdbId, season = title.season, episode = title.episode,
             fromAccount = true, progressPercent = title.progressPercent, tmdbId = entry.tmdbId,
+            tags=entry.genres,language=entry.language,certificate=entry.certificate,rating=entry.rating,
             year=title.releaseYear,progressTime=title.updatedAt,released=title.released,network=entry.network,
             anime=title.anime,mapping=title.mapping,lookupSeason=title.lookupSeason,lookupEpisode=title.lookupEpisode,
             absolute=title.absolute,tvdbSeason=title.tvdbSeason,tvdbEpisode=title.tvdbEpisode
@@ -315,7 +321,8 @@ internal class ConnectedShelfLoader(context: Context) {
     private fun media(entry: AnimeTitle) = MediaItem(
         "anilist:${entry.id}", entry.title, entry.subtitle, entry.description, ItemKind.SHOW,
         tags = entry.genres, fromAccount = true, posterUrl = entry.posterUrl, backdropUrl = entry.backdropUrl,
-        total=entry.total,next=entry.next,unaired=entry.unaired,romaji=entry.romaji,malId=entry.malId
+        total=entry.total,next=entry.next,unaired=entry.unaired,romaji=entry.romaji,malId=entry.malId,
+        year=entry.year,airingAt=entry.airingAt
     )
 
     private companion object {
@@ -336,7 +343,9 @@ internal fun MediaItem.withTmdbDetails(details: TmdbTitle): MediaItem {
         released = if (kind==ItemKind.MOVIE) released ?: details.released else released,
         posterUrl = details.posterUrl ?: posterUrl,
         backdropUrl = details.backdropUrl ?: backdropUrl,
-        rating = details.rating.takeUnless { episodeDetails },
+        rating = details.rating.takeUnless { episodeDetails } ?: rating,
+        language = details.language ?: language,
+        network = network ?: details.network,
         logoUrl = if (episodeDetails) null else details.logoUrl ?: logoUrl,
         tags = (tags + details.genres).distinct()
     )

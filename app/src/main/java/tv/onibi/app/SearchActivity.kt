@@ -25,6 +25,29 @@ internal fun searchRank(term: String, title: String): Int {
     }
 }
 
+/** Scan the whole list before trimming so exact numbers on late pages still win. */
+internal fun stationMatches(stations: List<XtreamChannel>,query: String): List<XtreamChannel> {
+    val term=searchText(query)
+    if (term.isEmpty()) return emptyList()
+    val tokens=term.split(' ')
+    val buckets=List(6) { ArrayList<XtreamChannel>() }
+    for (c in stations) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val text=searchText(c.name)
+        val rank=when {
+            c.number==query -> 0
+            text==term -> 1
+            text.startsWith("$term ") -> 2
+            " $term " in " $text " -> 3
+            text.contains(term) -> 4
+            tokens.size>1 && tokens.all { " $it " in " $text " } -> 5
+            else -> continue
+        }
+        if (buckets[rank].size<300) buckets[rank].add(c)
+    }
+    return buckets.flatten().take(300)
+}
+
 internal fun android.content.Context.liveSearch(feed: String?=null,group: String?=null,label: String?=null,ids: Array<String>?=null) =
     Intent(this,SearchActivity::class.java).putExtra("live_search",true).putExtra("feed",feed)
         .putExtra("group",group).putExtra("group_name",label).putExtra("favourites",ids)
@@ -38,6 +61,10 @@ internal class SearchActivity : ServiceScreen() {
     private val results = linkedMapOf<String,List<Hit>?>()
     private val errors = mutableSetOf<String>()
     private var term = ""
+    private var liveField: android.widget.EditText?=null
+    private var range=ListingRange.DAY
+    private val pages=mutableMapOf<String,Int>()
+    private val starred by lazy { intent.getBooleanExtra("starred",false) }
     private val animeOnly by lazy { intent.getBooleanExtra("anime_only",false) }
     private val liveOnly by lazy { intent.getBooleanExtra("live_search",false) }
     private val feedFilter by lazy { intent.getStringExtra("feed") }
@@ -49,7 +76,15 @@ internal class SearchActivity : ServiceScreen() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        term=savedInstanceState?.getString("term").orEmpty()
+        range=ListingRange.values().firstOrNull { it.name==savedInstanceState?.getString("range") } ?: ListingRange.DAY
         edit()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        out.putString("term",if (browsing) term else liveField?.text?.toString() ?: term)
+        out.putString("range",range.name)
+        super.onSaveInstanceState(out)
     }
 
     private fun cancelJobs() {
@@ -61,7 +96,7 @@ internal class SearchActivity : ServiceScreen() {
         cancelJobs()
         browsing = false
         choosing = false
-        val hint = if (animeOnly) "Search AniList for an anime title." else if (liveOnly) "$groupLabel  ·  Saved channels and the next 24 hours. Update your guide for missing listings."
+        val hint = if (animeOnly) "Search AniList for an anime title." else if (liveOnly) "$groupLabel  ·  Saved channels and listings. Search by name, number, programme or team."
             else "Search Watch later, recent titles and saved TV data. Online search sends the words to TMDb and AniList."
         screen(if (animeOnly) "Search Anime" else if (liveOnly) "Search Live TV" else "Search all",hint) {
             val query = field(if (liveOnly) "Channel, programme or team" else "Title, channel or event",term)
@@ -69,22 +104,71 @@ internal class SearchActivity : ServiceScreen() {
                 term = query.text.toString().trim().take(120)
                 if (searchText(term).isBlank()) message("Enter a name.") else search(online)
             }
+            if (liveOnly) {
+                liveField=query
+                query.imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                query.setOnEditorActionListener { _,action,_ ->
+                    if (action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) { submit(false); true } else false
+                }
+                action("Search window   ·   ${range.label}","range") {
+                    val options=ListingRange.values().filter { it!=ListingRange.REPLAY || feedFilter!="M3U" && xtream()!=null }
+                    AlertDialog.Builder(this@SearchActivity).setTitle("Saved TV listings")
+                        .setOnKeyListener(RemoteGuard()).setItems(options.map { it.label }.toTypedArray()) { _,i ->
+                            term=query.text.toString()
+                            range=options[i]
+                            edit()
+                        }.setNegativeButton("Back",null).show()
+                }
+            }
             if (!liveOnly) action(if (animeOnly) "Search AniList" else "Search all") { submit(true) }
-            if (!animeOnly) action(if (liveOnly) "Find channels and programmes" else "Search saved data only") { submit(false) }
+            if (!animeOnly) action(when {
+                !liveOnly -> "Search saved data only"
+                range==ListingRange.CHANNELS -> "Find channels"
+                range==ListingRange.REPLAY -> "Find available replays"
+                else -> "Find channels and programmes"
+            }) { submit(false) }
+            if (liveOnly) {
+                val account=xtream()?.takeIf { feedFilter!="M3U" }
+                if (account!=null && stationIds==null) {
+                    val group=XtreamGroup(groupFilter,groupLabel)
+                    action(if (groupFilter==null) "Save all Xtream channels for search" else "Refresh channels in this group") {
+                        term=query.text.toString().trim()
+                        load("Updating the channel index…",{
+                            GuideStore(applicationContext,account.scope).use { it.loadChannels(account,group,force=true).size }
+                        }) { count -> message("Saved $count channels. Search by name or channel number.") }
+                    }
+                }
+                if (account!=null) action("Update Xtream programme listings") {
+                    load("Downloading TV listings…",{
+                        GuideStore(applicationContext,account.scope).use { it.importGuide(account) }
+                    }) { count -> message("Saved $count TV listings.") }
+                }
+                val m3u=M3uProfile.current(this@SearchActivity)?.takeIf { feedFilter!="Xtream" && it.xml.isNotBlank() }
+                if (m3u!=null) action("Update M3U programme listings") {
+                    load("Downloading TV listings…",{
+                        GuideStore(applicationContext,m3u.scope).use { m3u.download(it) }
+                    }) { count -> message("Saved $count TV listings.") }
+                }
+            }
         }
     }
     private fun search(online: Boolean) {
         cancelJobs()
         browsing = true
+        liveField=null
         choosing = false
         val query = term
         results.clear()
+        pages.clear()
         errors.clear()
         val generation = version
-        fun group(name: String, lookup: () -> List<Hit>) {
+        fun group(name: String,ranked: Boolean=false,lookup: () -> List<Hit>) {
             results[name] = null
             jobs += workerPool.submit {
-                val found = runCatching { lookup().distinctBy { it.key }.sortedBy { searchRank(query,it.title) }.take(if (liveOnly) 40 else 12) }
+                val found = runCatching {
+                    val hits=lookup().distinctBy { it.key }
+                    (if (ranked) hits else hits.sortedBy { searchRank(query,it.title) }).take(if (liveOnly) 300 else 12)
+                }
                 runOnUiThread {
                     if (generation!=version || isFinishing) return@runOnUiThread
                     results[name] = found.getOrDefault(emptyList())
@@ -127,43 +211,78 @@ internal class SearchActivity : ServiceScreen() {
             M3uProfile.current(this)?.let { "M3U" to it.scope })
         for ((service,scope) in feeds) {
             if (feedFilter!=null && service!=feedFilter) continue
-            fun saved(db: GuideStore) = db.channels(groupFilter).filter { c -> stationIds?.contains(c.id)!=false }
+            if (range==ListingRange.REPLAY && service!="Xtream") continue
+            val allowed=if (starred) M3uProfile.current(this)?.takeIf { it.scope==scope }
+                ?.favourites(this)?.all?.keys.orEmpty() else stationIds
+            val matches by lazy {
+                GuideStore(applicationContext,scope).use { db ->
+                    val all=db.channels(groupFilter)
+                    if (allowed==null) all else all.filter { it.id in allowed }
+                }
+            }
             fun stillConnected(): Boolean {
                 val current = if (service=="M3U") M3uProfile.current(this)?.scope else xtream()?.scope
                 if (scope==current) return true
                 message("The selected connection changed. Search again.")
                 return false
             }
-            group("$service channels") {
-                GuideStore(applicationContext,scope).use { guide ->
-                    val matches = saved(guide).asSequence().filter {
-                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        searchRank(query,it.name)<4 || it.number==query
-                    }.take(300).toList()
-                    matches.map { c ->
-                        val label = listOfNotNull(c.number,c.name,c.groupId.takeIf { service=="M3U" && it.isNotBlank() }).joinToString("  ·  ")
-                        Hit("live/${c.id}",c.name,label) { if (stillConnected()) startActivity(liveIntent(matches,c)) }
+            fun guide(c: XtreamChannel,time: Long?=null) {
+                if (!stillConnected()) return
+                startActivity(Intent(this,TimelineActivity::class.java).putExtra("playlist",service=="M3U")
+                    .putExtra("group",groupFilter).putExtra("group_name",groupLabel)
+                    .putExtra("favourites",intent.getStringArrayExtra("favourites")).putExtra("starred",starred)
+                    .putExtra("channel",c.id).putExtra("guide_scope",scope).putExtra("saved_only",true)
+                    .apply { if (time!=null) putExtra("guide_time",time) })
+            }
+            if (range!=ListingRange.REPLAY) group("$service channels",true) {
+                val found=stationMatches(matches,query)
+                found.map { c ->
+                    val label=listOfNotNull(c.number,c.name,c.groupId.takeIf { service=="M3U" && it.isNotBlank() }).joinToString("  ·  ")
+                    Hit("$service/live/${c.id}",c.name,label) {
+                        if (stillConnected()) AlertDialog.Builder(this).setTitle(c.name).setOnKeyListener(RemoteGuard())
+                            .setItems(arrayOf("Watch live","Open channel in guide")) { _,i ->
+                                if (i==0 && stillConnected()) startActivity(liveIntent(matches,c)) else if (i==1) guide(c)
+                            }.show()
                     }
                 }
             }
-            group("$service sports and programmes") {
-                GuideStore(applicationContext,scope).use { guide ->
-                    val programmes = guide.findProgrammes(saved(guide),query,epochNow())
-                    programmes.map { row ->
-                            val p = row.programme
-                            val time = if (p.start<=epochNow()) "Live" else java.text.SimpleDateFormat("EEE HH:mm",java.util.Locale.getDefault()).format(Date(p.start*1000))
-                            Hit("$service/show/${p.start}/${p.title}",p.title,"$time · ${p.title} · ${row.channels.first().name} · ${row.feedLabel}") {
-                                if (stillConnected()) AlertDialog.Builder(this).setTitle(p.title).setOnKeyListener(RemoteGuard()).setItems(
-                                    row.channels.map { (if (p.start>epochNow()) "Remind me · " else "Watch · ")+it.name }.toTypedArray()
-                                ) { _,i ->
-                                    val c = row.channels[i]
-                                    if (!stillConnected()) return@setItems
-                                    if (p.start>epochNow()) message(MatchReminders.toggle(this,p,c))
-                                    else if (p.end>epochNow()) startActivity(liveIntent(row.channels,c))
-                                    else message("This programme has ended.")
-                                }.show()
+            if (range!=ListingRange.CHANNELS) group("$service programmes  ·  ${range.label}",true) {
+                GuideStore(applicationContext,scope).use { db ->
+                    val now=epochNow()
+                    val date=java.text.SimpleDateFormat("EEE HH:mm",java.util.Locale.getDefault())
+                    db.findProgrammes(matches,query,now,range).map { row ->
+                        val p=row.programme
+                        val replay=range==ListingRange.REPLAY
+                        val first=row.channels.first()
+                        val archive=if (replay) p.shift(-db.rules.offset(first)) else null
+                        val time=if (!replay && p.start<=now) "Live" else date.format(Date(p.start*1000))
+                        val label="$time  ·  ${p.title}  ·  ${first.name}"+if (row.channels.size>1) "  ·  ${row.feedLabel}" else ""
+                        Hit("$service/show/${p.start}/${first.id}/${p.title}",p.title,label) {
+                            if (stillConnected()) {
+                                val options=mutableListOf<Pair<String,()->Unit>>()
+                                for (channel in row.channels) {
+                                    val name=when { replay -> "Replay"; p.start>epochNow() -> "Remind me"; else -> "Watch" }
+                                    options.add("$name  ·  ${channel.name}" to {
+                                        if (stillConnected()) when {
+                                            archive!=null -> if (channel.canReplay(archive,epochNow())) {
+                                                startActivity(Intent(this,PreviewActivity::class.java)
+                                                    .putExtra(PreviewActivity.EXTRA_TITLE,archive.title)
+                                                    .putExtra(PreviewActivity.EXTRA_SUBTITLE,"Catch-up · ${channel.name}")
+                                                    .putExtra("archive_id",channel.id).putExtra("archive_days",channel.archiveDays)
+                                                    .putExtra("archive_from",archive.start).putExtra("archive_end",archive.end))
+                                            } else message("This replay has expired.")
+                                            p.start>epochNow() -> message(MatchReminders.toggle(this,p,channel))
+                                            p.end>epochNow() -> startActivity(liveIntent(matches,channel))
+                                            else -> message("This programme has ended.")
+                                        }
+                                    })
+                                    options.add("Open guide  ·  ${channel.name}" to { guide(channel,p.start) })
+                                }
+                                AlertDialog.Builder(this).setTitle(p.title).setOnKeyListener(RemoteGuard())
+                                    .setItems(options.map { it.first }.toTypedArray()) { _,i -> options[i].second() }.show()
                             }
                         }
+                    }
                 }
             }
         }
@@ -198,7 +317,7 @@ internal class SearchActivity : ServiceScreen() {
             choosing = false
             display()
             val id = detail?.imdbId
-            if (detail==null || id==null) message("No verified IMDb match. Try another edition.")
+            if (detail==null || id==null) startActivity(TitleRecoveryActivity.request(this,discoveryItem(m,tv)))
             else {
                 val t = PlaybackTitle(detail.title,detail.year,id,releaseYear=detail.year.toIntOrNull(),tmdbId=detail.id,released=detail.released)
                 val target = if (tv) TraktActivity.showIntent(this,t,detail.id) else TitleSourcesActivity.intent(this,t)
@@ -207,17 +326,24 @@ internal class SearchActivity : ServiceScreen() {
         }
     }
 
-    private fun display() {
+    private fun display(changed: String?=null) {
         val waiting = results.values.count { it==null }
-        screen("Results for “$term”",if (waiting>0) "Still searching $waiting sections…" else "Choose a result or change the search.") {
+        screen("Results for “$term”",if (waiting>0) "Still searching $waiting sections…" else "Choose a result or change the search.",
+            changed?.let { results[it]?.getOrNull(pages[it] ?: 0)?.key } ?: currentFocus?.tag as? String) {
             action("Change search") { edit() }
             if (waiting==0 && results.values.all { it.isNullOrEmpty() }) note(if (liveOnly)
-                "No matches in $groupLabel. Save channels and update XMLTV for programme listings." else "No matches. Try a shorter title or check your saved catalogues.")
+                "No matches in $groupLabel. Choose Change search to save channels or update programme listings." else "No matches. Try a shorter title or check your saved catalogues.")
             for ((name,list) in results) {
                 if (name in errors) note("$name · Unavailable")
                 else if (list != null) {
                     note(name+if (list.isEmpty()) " · No matches" else "")
-                    list.forEach { hit -> action(hit.label,hit.key,hit.open) }
+                    val start=pages[name] ?: 0
+                    if (start>0) action("Previous results  ·  $name","before/$name") { pages[name]=start-24; display(name) }
+                    list.drop(start).take(24).forEach { hit -> action(hit.label,hit.key,hit.open) }
+                    if (start+24<list.size) action("More results  ·  ${list.size-start-24} left","more/$name") {
+                        pages[name]=start+24
+                        display(name)
+                    }
                 }
             }
             action("Search again") { edit() }

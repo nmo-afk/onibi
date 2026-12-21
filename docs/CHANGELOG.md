@@ -1,5 +1,14 @@
 # Onibi — Changelog
 
+## 1.0.6 · 21 December 2026 · Fire Stick candidate
+
+- Add a home row picker, original genre artwork, sharper backdrops, a Light mode detail option and episode thumbnails.
+- Add catalogue sorting, decade, language and content rating shelves, anime charts and an upcoming anime schedule. Show season details and jump directly to an episode in long seasons.
+- Add saved Now and Next listings, channel badges, optional server logos, one-day agendas and channel lookup in the TV guide.
+- Search saved TV listings by time window, open results in their guide, and find eligible Xtream replays. Keep M3U favourites scoped to their list.
+- Allow live switching throughout the selected list, including beyond the first 40 channels. Add a last channel shortcut and programme information in the player.
+- Keep both application IDs and the signing certificate from 1.0.5-dev. [Build details](BUILD_1.0.6.md) and [feature notes](DEVELOPMENT_1.0.6.md).
+
 ## 1.0.5-dev · 21 December 2026 · Built, testing pending
 
 - Recover missing IMDb IDs through an explicit retry, Trakt ID lookup, alternative edition search or direct library access.

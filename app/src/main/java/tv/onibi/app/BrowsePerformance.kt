@@ -15,6 +15,12 @@ internal object BrowsePerformance {
         private set
     var light = false
         private set
+    private var forceSharp=false
+    val sharp get() = forceSharp || !light
+    fun changeArtwork(context: Context) {
+        forceSharp=!forceSharp
+        context.getSharedPreferences("onibi_settings",Context.MODE_PRIVATE).edit().putBoolean("sharp_art",forceSharp).apply()
+    }
     val frames = NavigationFrames()
     var pictures = 0
     var substitutes = 0
@@ -28,6 +34,7 @@ internal object BrowsePerformance {
     fun configure(context: Context, selected: BrowseMode? = null) {
         val settings = context.getSharedPreferences("onibi_settings", Context.MODE_PRIVATE)
         if (selected != null) settings.edit().putString(KEY, selected.name).apply()
+        forceSharp=settings.getBoolean("sharp_art",false)
         val saved = settings.getString(KEY, null)
         mode = selected ?: BrowseMode.entries.firstOrNull { it.name == saved }
             ?: BrowseMode.AUTO
@@ -81,6 +88,13 @@ internal class DiagnosticsActivity : ServiceScreen() {
                 val next = BrowseMode.entries[(stats.mode.ordinal + 1) % BrowseMode.entries.size]
                 stats.configure(this@DiagnosticsActivity, next)
                 display()
+            }
+            if (stats.light) {
+                action("High detail backdrops  ·  "+if (stats.sharp) "On" else "Off","browse:detail") {
+                    stats.changeArtwork(this@DiagnosticsActivity)
+                    display()
+                }
+                note("Use larger TMDb backdrops in Light mode. This uses more image data and leaves the cache limit unchanged.")
             }
             note("Auto uses your device memory. Light moves directly between posters and skips background downloads. Video quality is unchanged.")
             action("Reset counters", "browse:reset") {

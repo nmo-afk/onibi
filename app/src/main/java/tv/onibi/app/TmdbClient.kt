@@ -7,6 +7,12 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal data class SeasonDetails(val number: Int,val year: String?=null,val count: Int?=null,
+    val overview: String?=null,val poster: String?=null) {
+    val label get() = listOfNotNull(if (number==0) "Specials" else "Season $number",year,
+        count?.let { if (it==1) "1 episode" else "$it episodes" }).joinToString("  ·  ")
+}
+
 internal data class TmdbTitle(
     val id: Int,
     val title: String,
@@ -18,7 +24,9 @@ internal data class TmdbTitle(
     val backdropUrl: String?,
     val genres: List<String> = emptyList(),
     val logoUrl: String? = null,
-    val released: Boolean? = null
+    val released: Boolean? = null,
+    val language: String? = null,
+    val network: String? = null
 )
 
 internal class TmdbClient(
@@ -160,13 +168,19 @@ internal class TmdbClient(
             .distinctBy(TmdbTitle::id).toList()
     }
 
-    fun seasons(id: Int): List<Int> {
+    fun seasons(id: Int): List<Int> = seasonDetails(id).map { it.number }
+
+    fun seasonDetails(id: Int): List<SeasonDetails> {
         require(id > 0)
         val data = get(currentToken(), "/tv/$id")
         if (data?.optInt("id") != id) throw ServiceError("Unable to match the selected series.")
         return data.optJSONArray("seasons")?.let { records ->
-            objects(records).map { it.optInt("season_number", -1) }.filter { it >= 0 }
-                .distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
+            objects(records).mapNotNull { season ->
+                val number=season.optInt("season_number",-1).takeIf { it>=0 } ?: return@mapNotNull null
+                SeasonDetails(number,text(season,"air_date")?.take(4)?.takeIf(YEAR::matches),
+                    season.optInt("episode_count").takeIf { it>0 },text(season,"overview")?.take(240),
+                    imageUrl("w185",text(season,"poster_path")))
+            }.distinctBy { it.number }.sortedBy { if (it.number==0) Int.MAX_VALUE else it.number }
         }.orEmpty()
     }
 
@@ -329,7 +343,8 @@ internal class TmdbClient(
             99 to "Documentary", 18 to "Drama", 10751 to "Family", 14 to "Fantasy", 36 to "History",
             27 to "Horror", 10402 to "Music", 9648 to "Mystery", 10749 to "Romance", 878 to "Science Fiction",
             53 to "Thriller", 10759 to "Action & Adventure", 10762 to "Kids", 10764 to "Reality",
-            10765 to "Sci-Fi & Fantasy", 37 to "Western"
+            10765 to "Sci-Fi & Fantasy", 37 to "Western", 10763 to "News", 10766 to "Soap",
+            10767 to "Talk", 10768 to "War & Politics", 10752 to "War", 10770 to "TV Movie"
         )
 
         fun parseTitle(item: JSONObject, images: Images, isTv: Boolean): TmdbTitle? {
@@ -350,7 +365,9 @@ internal class TmdbClient(
                     ?: item.optJSONArray("genre_ids")?.let { ids ->
                         (0 until ids.length()).mapNotNull { genres[ids.optInt(it)] }.distinct()
                     }.orEmpty(),
-                logoUrl(item),if (isTv) null else date?.let(::aired)
+                logoUrl(item),if (isTv) null else date?.let(::aired),
+                text(item,"original_language")?.takeIf { it.matches(Regex("[a-z]{2,3}")) },
+                item.optJSONArray("networks")?.optJSONObject(0)?.let { text(it,"name") }
             )
         }
 

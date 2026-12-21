@@ -1,0 +1,94 @@
+package tv.onibi.app
+
+import java.util.Locale
+
+/** Build navigable shelves from the catalogues already in memory. No title-by-title requests. */
+internal object HomeCollections {
+    const val DECADES="Decades"
+    const val LANGUAGES="Original languages"
+    const val RATINGS="Content ratings"
+    const val SEASONS="Anime seasons and charts"
+    const val CALENDAR="Airing next"
+    private const val BROWSE="Browse this catalogue"
+    private val charts=listOf("Airing Last Season","Airing This Season","Airing Next Season",
+        "Trending This Year","Popular","Top Rated","Favourites")
+
+    fun templates(section: String): List<MediaRow> {
+        val names=if (section.startsWith("anime-")) listOf(SEASONS,CALENDAR,DECADES)
+            else listOf(BROWSE,DECADES,LANGUAGES,RATINGS)
+        return names.map { MediaRow(it,if (it==CALENDAR) RowStyle.LANDSCAPE else RowStyle.TILE,emptyList()) }
+    }
+
+    private fun language(item: MediaItem) = item.language?.let { code ->
+        Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH).takeIf { it.isNotBlank() }
+    }
+    private fun titleKey(item: MediaItem) = when {
+        item.id.startsWith("anilist:") -> item.id
+        item.tmdbId!=null -> "tmdb/${item.kind}/${item.tmdbId}"
+        else -> item.imdbId ?: item.id
+    }
+
+    fun titles(items: Sequence<MediaItem>): List<MediaItem> {
+        val result=linkedMapOf<String,MediaItem>()
+        for (item in items) {
+            if (item.kind!=ItemKind.MOVIE && item.kind!=ItemKind.SHOW) continue
+            val key=titleKey(item)
+            val first=result[key]
+            if (first==null) result[key]=item
+            else if (first.imdbId==null || item.imdbId==null || first.imdbId==item.imdbId) {
+                // A catalogue image and a Trakt certificate often arrive on different shelves.
+                result[key]=first.copy(language=first.language ?: item.language,certificate=first.certificate ?: item.certificate,
+                    rating=first.rating ?: item.rating,year=first.year ?: item.year,network=first.network ?: item.network,
+                    posterUrl=first.posterUrl ?: item.posterUrl,backdropUrl=first.backdropUrl ?: item.backdropUrl,
+                    tags=(first.tags+item.tags).distinct(),airingAt=first.airingAt ?: item.airingAt,
+                    unaired=first.unaired ?: item.unaired,next=first.next ?: item.next)
+            }
+        }
+        return result.values.toList()
+    }
+
+    fun row(name: String,items: List<MediaItem>): List<MediaItem>? {
+        fun tile(id: String,text: String,description: String) =
+            MediaItem(id,text,"",description,ItemKind.CATEGORY)
+        fun buckets(key: String,selector: (MediaItem)->String?) = items.mapNotNull(selector)
+            .groupingBy { it }.eachCount().toSortedMap().map { (label,count) ->
+                tile("$key/$label",label,"$count "+if (count==1) "title on your shelves" else "titles on your shelves")
+            }
+        return when (name) {
+            BROWSE -> if (items.isEmpty()) emptyList() else buildList {
+                add(tile("sort/name","A to Z","All shows or films on these shelves in alphabetical order"))
+                if (items.any { it.year!=null }) add(tile("sort/year","Newest first","Titles with a release year, newest first"))
+                if (items.any { it.rating!=null }) add(tile("sort/rating","Highest rated","Rated titles on these shelves"))
+            }
+            SEASONS -> charts.map { tile("chart/$it",it,"Browse this AniList collection") }
+            CALENDAR -> {
+                val now=epochNow()
+                val format=java.text.SimpleDateFormat("EEE d MMM  HH:mm",Locale.getDefault())
+                items.filter { (it.airingAt ?: 0L)>now && it.unaired!=null }.sortedBy { it.airingAt }.take(24).map {
+                    val label="Ep ${it.unaired}  ·  ${format.format(java.util.Date(requireNotNull(it.airingAt)*1000))}"
+                    it.copy(subtitle=label,reason=label)
+                }
+            }
+            LANGUAGES -> buckets("language",::language)
+            RATINGS -> buckets("certificate") { it.certificate }
+            DECADES -> buckets("decade") { item -> item.year?.let { "${it/10*10}s" } }.reversed()
+            else -> null
+        }
+    }
+
+    fun matching(category: MediaItem,all: List<MediaItem>): List<MediaItem> {
+        val items=titles(all.asSequence())
+        return when (category.id.substringBefore('/')) {
+            "decade" -> items.filter { item -> item.year?.let { "${it/10*10}s" }==category.title }
+            "certificate" -> items.filter { it.certificate==category.title }
+            "language" -> items.filter { language(it)==category.title }
+            "sort" -> when (category.id) {
+                "sort/year" -> items.filter { it.year!=null }.sortedByDescending { it.year }
+                "sort/rating" -> items.filter { it.rating!=null }.sortedByDescending { it.rating }
+                else -> items.sortedBy { it.title.lowercase() }
+            }
+            "network" -> items.filter { it.network==category.title }
+            else -> all.filter { item -> item.tags.any { tag -> category.tags.any { it.equals(tag,true) } } }
+        }
+    }
+}

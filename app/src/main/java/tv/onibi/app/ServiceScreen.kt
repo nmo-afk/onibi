@@ -21,6 +21,9 @@ internal abstract class ServiceScreen : Activity() {
     protected lateinit var tv: TvStyle
     private val worker = Executors.newSingleThreadExecutor()
     private val focusable = mutableListOf<View>()
+    private var channelRows: ChannelRows? = null
+    private var rowFeed: Pair<String,String>? = null
+    private var foregroundRows = false
     private var pendingRequest: java.util.concurrent.Future<*>? = null
     private var busy = false
     private var requestGeneration = 0
@@ -35,12 +38,24 @@ internal abstract class ServiceScreen : Activity() {
         title: String, description: String = "", restore: String? = currentFocus?.tag as? String,
         content: LinearLayout.() -> Unit
     ) {
+        channelRows?.close()
+        channelRows=null
+        rowFeed=null
         focusable.clear()
         val page = tv.column().apply {
             setBackgroundColor(tv.background)
             setPadding(tv.dp(42), tv.dp(25), tv.dp(42), tv.dp(30))
         }
-        page.addView(tv.label(title, 34, bold = true))
+        val header=tv.row()
+        header.addView(View(this).apply { background=tv.shape(tv.accent,3) },
+            LinearLayout.LayoutParams(tv.dp(4),tv.dp(28)).apply { marginEnd=tv.dp(12) })
+        header.addView(tv.label(title,31,bold=true).apply {
+            maxLines=2
+            ellipsize=android.text.TextUtils.TruncateAt.END
+        },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
+        header.addView(tv.label("ONIBI",13,tv.muted,true).apply { letterSpacing=0.18f },
+            tv.wrap().apply { marginStart=tv.dp(12) })
+        page.addView(header,full())
         if (description.isNotBlank()) {
             page.addView(tv.label(description, 16, tv.muted), full(top = 7))
         }
@@ -57,6 +72,11 @@ internal abstract class ServiceScreen : Activity() {
             addView(page, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(scroll)
+        rowFeed?.let { (scope,origin) ->
+            channelRows=ChannelRows(scroll,focusable.filterIsInstance<ChannelRow>(),scope,origin).also {
+                if (foregroundRows) it.start()
+            }
+        }
         val target = focusable.firstOrNull { it.tag == restore } ?: focusable.firstOrNull()
         scroll.post {
             if (target?.isAttachedToWindow == true) {
@@ -78,6 +98,51 @@ internal abstract class ServiceScreen : Activity() {
         addView(button, full(top = 9))
     }
 
+    protected fun LinearLayout.stationRow(scope: String,origin: String,c: XtreamChannel,starred: Boolean,
+                                         key: String=c.id,open: ()->Unit) {
+        rowFeed=scope to origin
+        val row=ChannelRow(this@ServiceScreen,tv,c,starred)
+        register(row,key)
+        row.setOnClickListener { if (!busy) open() }
+        addView(row,full(top=7))
+    }
+
+    protected fun LinearLayout.logoSwitch(scope: String,refresh: ()->Unit) {
+        val pref=getSharedPreferences("guide_$scope",MODE_PRIVATE)
+        val on=pref.getBoolean("logos",false)
+        action(if (on) "Hide channel logos" else "Show visible channel logos from this TV server","logos") {
+            pref.edit().putBoolean("logos",!on).apply()
+            refresh()
+        }
+    }
+
+    protected fun LinearLayout.seasonRow(info: SeasonDetails,open: ()->Unit) {
+        val preview=Artwork.address(info.poster)
+        if (preview==null && info.overview.isNullOrBlank()) {
+            action(info.label,"season:${info.number}",open)
+            return
+        }
+        val row=tv.row()
+        if (preview!=null) {
+            val frame=FrameLayout(this@ServiceScreen)
+            tv.outlineClip(frame,7)
+            frame.addView(TmdbArtworkView(this@ServiceScreen,Artwork(preview,null)),FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+            row.addView(frame,LinearLayout.LayoutParams(tv.dp(63),tv.dp(94)).apply { marginEnd=tv.dp(12) })
+        }
+        val description=info.overview?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
+        val text=tv.control(info.label+description).apply {
+            gravity=android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+            setPadding(tv.dp(16),tv.dp(10),tv.dp(16),tv.dp(10))
+            setSingleLine(false)
+            maxLines=4
+            ellipsize=android.text.TextUtils.TruncateAt.END
+            register(this,"season:${info.number}")
+            setOnClickListener { if (!busy) open() }
+        }
+        row.addView(text,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
+        addView(row,full(top=9))
+    }
+
     protected fun LinearLayout.episodeRow(item: PlaybackTitle,heading: String,onClick: () -> Unit) {
         val preview = Artwork.address(item.still)
         if (preview==null && item.overview.isNullOrBlank()) {
@@ -85,9 +150,13 @@ internal abstract class ServiceScreen : Activity() {
             return
         }
         val line = tv.row()
-        if (preview!=null && !BrowsePerformance.light) {
+        if (preview!=null) {
             val image = TmdbArtworkView(this@ServiceScreen,Artwork(preview,null))
-            line.addView(image,LinearLayout.LayoutParams(tv.dp(144),tv.dp(81)).apply { marginEnd=tv.dp(12) })
+            val frame=FrameLayout(this@ServiceScreen)
+            tv.outlineClip(frame,9)
+            frame.addView(image,FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+            val width=if (BrowsePerformance.light) 120 else 160
+            line.addView(frame,LinearLayout.LayoutParams(tv.dp(width),tv.dp(width*9/16)).apply { marginEnd=tv.dp(12) })
         }
         val text = heading + item.overview?.takeIf { it.isNotBlank() }?.let { "\n$it" }.orEmpty()
         val label = if (item.released==false) tv.label(text,16,tv.muted) else tv.control(text).apply {
@@ -235,16 +304,21 @@ internal abstract class ServiceScreen : Activity() {
 
     override fun onResume() {
         super.onResume()
+        foregroundRows=true
+        channelRows?.start()
         reminderHandler.post(remind)
     }
 
     override fun onPause() {
+        foregroundRows=false
+        channelRows?.stop()
         reminderHandler.removeCallbacks(remind)
         super.onPause()
     }
 
     override fun onDestroy() {
         requestGeneration++
+        channelRows?.close()
         worker.shutdownNow()
         super.onDestroy()
     }

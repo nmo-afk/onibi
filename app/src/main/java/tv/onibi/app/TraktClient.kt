@@ -10,7 +10,11 @@ internal data class TraktEntry(
     val isShow: Boolean,
     val summary: String,
     val tmdbId: Int? = null,
-    val network: String? = null
+    val network: String? = null,
+    val genres: List<String> = emptyList(),
+    val language: String? = null,
+    val certificate: String? = null,
+    val rating: Double? = null
 )
 
 internal class TraktClient(context: Context) {
@@ -146,14 +150,29 @@ internal class TraktClient(context: Context) {
             val stamp = instantMillis(entry.optString(if (list=="history") "watched_at" else "paused_at"))
             TraktEntry(title.copy(tmdbId=tmdb,updatedAt=stamp,released=series?.let { aired(it.optString("first_aired")) }
                 ?: if (progress != null || list=="history") true else null), show && !playableEpisode, summary, tmdb,
-                (media.opt("network") as? String)?.takeIf { it.isNotBlank() })
+                (media.opt("network") as? String)?.takeIf { it.isNotBlank() },
+                media.optJSONArray("genres")?.let { values ->
+                    (0 until minOf(20,values.length())).mapNotNull { i ->
+                        (values.opt(i) as? String)?.takeIf { it.isNotBlank() }?.take(50)
+                            ?.split('-')?.joinToString(" ") { it.replaceFirstChar(Char::uppercaseChar) }
+                    }
+                }.orEmpty(),
+                (media.opt("language") as? String)?.takeIf { it.matches(Regex("[a-z]{2,3}")) },
+                (media.opt("certification") as? String)?.trim()?.takeIf { it.length in 1..20 },
+                media.optDouble("rating").takeIf { it>0 && it<=10 })
         }.distinctBy { it.title.providerId }
     }
 
-    fun seasons(show: PlaybackTitle): List<Int> {
-        val items = JSONArray(get("shows/${show.imdbId}/seasons"))
-        return (0 until items.length()).mapNotNull { items.optJSONObject(it)?.optInt("number", -1) }
-            .filter { it >= 0 }.distinct().sorted()
+    fun seasons(show: PlaybackTitle): List<Int> = seasonDetails(show).map { it.number }
+
+    fun seasonDetails(show: PlaybackTitle): List<SeasonDetails> {
+        val items=JSONArray(get("shows/${show.imdbId}/seasons?extended=full"))
+        return (0 until items.length()).mapNotNull { index ->
+            val data=items.optJSONObject(index) ?: return@mapNotNull null
+            val number=data.optInt("number",-1).takeIf { it>=0 } ?: return@mapNotNull null
+            SeasonDetails(number,(data.opt("first_aired") as? String)?.take(4)?.takeIf { it.toIntOrNull()!=null },
+                data.optInt("episode_count").takeIf { it>0 },(data.opt("overview") as? String)?.take(240))
+        }.distinctBy { it.number }.sortedBy { it.number }
     }
 
     fun episodes(show: PlaybackTitle, season: Int): List<PlaybackTitle> {

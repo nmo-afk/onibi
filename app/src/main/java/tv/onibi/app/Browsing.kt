@@ -27,6 +27,15 @@ internal data class Artwork(val first: URI?, val second: URI?, val poster: URI? 
             return if (wide) Artwork(scene, poster, poster) else Artwork(poster, scene)
         }
 
+        fun spotlight(item: MediaItem): Artwork {
+            val wide=forItem(item,true)
+            val scene=wide.first ?: return wide
+            if (!BrowsePerformance.sharp || scene==wide.poster || scene.host!="image.tmdb.org" ||
+                !scene.rawPath.startsWith("/t/p/w780/")) return wide
+            val larger=address(scene.toString().replace("/t/p/w780/","/t/p/w1280/")) ?: return wide
+            return Artwork(larger,wide.poster ?: scene,wide.poster)
+        }
+
         fun address(value: String?): URI? {
             if (value.isNullOrBlank()) return null
             val uri = try { URI(value) } catch (_: java.net.URISyntaxException) { return null }

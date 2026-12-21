@@ -9,12 +9,12 @@ import org.json.JSONArray
 internal class HomeLayout(context: Context) {
     private val owner = TraktClient(context).connectionKey()
     private val prefs = context.getSharedPreferences("rows_${owner ?: "local"}",Context.MODE_PRIVATE)
-    val revision get() = owner.orEmpty()+"/"+prefs.getLong("revision",0)
+    val revision get() = owner.orEmpty()+"/"+prefs.getLong("revision",0)+"/"+BrowsePerformance.sharp
     fun custom(id: String): Map<String,String> = prefs.all.entries.filter { it.key.startsWith("$id.list:") }
         .associate { it.key.substringAfter('.') to it.value.toString() }.toSortedMap()
     fun hidden(id: String) = prefs.getStringSet("$id.hidden",emptySet()).orEmpty().toSet()
     fun rows(section: Section, all: Boolean=false): List<MediaRow> {
-        val templates = section.rows + custom(section.id).keys.map { MediaRow(it,RowStyle.POSTER,emptyList()) }
+        val templates = section.rows + HomeCollections.templates(section.id) + custom(section.id).keys.map { MediaRow(it,RowStyle.POSTER,emptyList()) }
         val order = runCatching {
             val array = JSONArray(prefs.getString("${section.id}.order","[]"))
             (0 until array.length()).map { array.getString(it) }

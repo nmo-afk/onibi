@@ -1,5 +1,17 @@
 # Fire TV test plan
 
+## 1.0.6 · Owner's Fire Stick checks
+
+These are suggested checks for the owner. No device, live service or automated results have been recorded for 1.0.6.
+
+1. Install Onibi Playback. Leave the original app installed. If upgrading the 1.0.5-dev Playback package, confirm that logins and saved settings remain available. A fresh installation needs its own connections.
+2. Play the offline clip from Settings. Move along a long home row, choose Jump to row and return from a detail page. Check genre artwork, episode thumbnails and the high detail backdrop option in Light mode.
+3. Try one known working direct TorBox file. Check a movie, an episode and a known anime match. If a file fails, photograph the Playback details dialog. Keep account and pairing screens out of photos. Respect any provider pause.
+4. Open Live TV. For Xtream, save all channels and update programme listings from search. For M3U, import the playlist and supply XMLTV if available. Search by channel number, team and programme. Try the three-day window, group guide, favourites and replay when offered.
+5. Open a channel, use Left and Right, and try Down near the 40th entry in a large list. Check Last channel, the current programme label and the next listing. Confirm that Back returns to the intended group and on-demand playback still seeks.
+
+Older checklists below describe the scope at the time of each build.
+
 ## 1.0.4-dev · Proposed only
 
 Leave these steps pending until the owner explicitly approves the relevant checks. The offline examples in ProviderContinuationTest.kt use synthetic data.

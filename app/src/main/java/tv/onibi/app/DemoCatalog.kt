@@ -38,6 +38,9 @@ data class MediaItem(
     val tvdbEpisode: Int? = null,
     val romaji: String? = null,
     val malId: Int? = null,
+    val language: String? = null,
+    val certificate: String? = null,
+    val airingAt: Long? = null,
 )
 
 data class MediaRow(val title: String, val style: RowStyle, val items: List<MediaItem>)

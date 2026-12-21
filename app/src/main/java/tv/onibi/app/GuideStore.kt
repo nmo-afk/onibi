@@ -48,6 +48,10 @@ internal class GuideRules(context: Context, scope: String) {
     fun clear() = prefs.edit().clear().apply()
 }
 
+internal enum class ListingRange(val label: String) {
+    DAY("Next 24 hours"), LIVE("On now"), THREE_DAYS("Next three days"), REPLAY("Available replays"), CHANNELS("Channels only")
+}
+
 internal class GuideStore(context: Context, val scope: String = "device") :
     SQLiteOpenHelper(context.applicationContext, "guide.db", null, 3) {
     val rules = GuideRules(context, scope)
@@ -170,7 +174,16 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         return fresh.ifEmpty { cached }
     }
 
-    fun findProgrammes(stations: List<XtreamChannel>,term: String,now: Long): List<Airing> {
+    fun findProgrammes(stations: List<XtreamChannel>,term: String,now: Long,range: ListingRange=ListingRange.DAY): List<Airing> {
+        if (range==ListingRange.CHANNELS || stations.isEmpty()) return emptyList()
+        val replay=range==ListingRange.REPLAY
+        val from=if (replay) now-604800 else now
+        val to=when(range) {
+            ListingRange.THREE_DAYS -> now+259200
+            ListingRange.REPLAY -> now
+            ListingRange.LIVE -> now+1
+            else -> now+86400
+        }
         val feeds = mutableMapOf<String,MutableList<XtreamChannel>>()
         for (channel in stations) {
             val source = rules.source(channel)
@@ -180,9 +193,10 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         val result = mutableListOf<Pair<XtreamChannel,XtreamProgramme>>()
         val search = searchText(term)
         if (search.isBlank()) return emptyList()
-        readableDatabase.rawQuery("SELECT feed,title,start,end_time FROM programmes WHERE owner=? AND end_time>? AND start<? ORDER BY start",
-            arrayOf(scope,(now-43200L).toString(),(now+129600L).toString())).use { cursor ->
-            while (result.size<150 && cursor.moveToNext()) {
+        val order=if (replay) "DESC" else "ASC"
+        readableDatabase.rawQuery("SELECT feed,title,start,end_time FROM programmes WHERE owner=? AND end_time>? AND start<? ORDER BY start $order",
+            arrayOf(scope,(from-43200L).toString(),(to+43200L).toString())).use { cursor ->
+            while (result.size<400 && cursor.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val channels = feeds[cursor.getString(0)] ?: continue
                 val title = cursor.getString(1)
@@ -190,10 +204,16 @@ internal class GuideStore(context: Context, val scope: String = "device") :
                 val programme = XtreamProgramme(title,cursor.getLong(2),cursor.getLong(3))
                 for (channel in channels) {
                     val shifted = programme.shift(rules.offset(channel))
-                    if (shifted.end>now && shifted.start<now+86400) result.add(channel to shifted)
+                    if (shifted.end>from && shifted.start<to &&
+                        (!replay || shifted.end<=now && channel.canReplay(programme,now))) result.add(channel to shifted)
+                    if (result.size>=400) break
                 }
             }
         }
+        // Archive durations and time corrections can differ for simultaneous feeds.
+        if (replay) return result.distinctBy { it.first.id to it.second.start }.map { (channel,show) ->
+            Airing(show,listOf(channel))
+        }.sortedByDescending { it.programme.start }
         return GuideWindow.group(result.asSequence())
     }
 

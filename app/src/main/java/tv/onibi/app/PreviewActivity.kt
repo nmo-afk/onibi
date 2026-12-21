@@ -185,8 +185,20 @@ class PreviewActivity : Activity() {
     private var reportedStart = false
     private var resumeApplied = false
     private lateinit var heading: TextView
-    private val channelIds by lazy { intent.getStringArrayExtra("channel_ids").orEmpty() }
-    private val channelLabels by lazy { intent.getStringArrayExtra("channel_labels").orEmpty() }
+    private val lineup by lazy {
+        LiveLineups.read(intent.getStringExtra("lineup")) ?: run {
+            val labels=intent.getStringArrayExtra("channel_labels")
+            val guides=intent.getStringArrayExtra("channel_guides")
+            intent.getStringArrayExtra("channel_ids").orEmpty().mapIndexed { i,id ->
+                XtreamChannel(id,labels?.getOrNull(i).orEmpty(),null,guides?.getOrNull(i).orEmpty())
+            }
+        }
+    }
+    private var programmeInfo: TextView? = null
+    private var previousChannel = -1
+    private var lastSwitch = -1000L
+    private var guideGeneration = 0
+    private val updateProgramme = Runnable { refreshProgramme() }
     private var channelIndex = -1
     private val liveAccount by lazy {
         OnibiSecrets(this).read(XtreamActivity.KEY)?.let { runCatching { XtreamAccount.fromPreference(it) }.getOrNull() }
@@ -194,6 +206,7 @@ class PreviewActivity : Activity() {
     private val feed by lazy { LiveFeed.open(this,intent) }
     private var channelStream: Pair<String,String>? = null
     private fun channelUrl(id: String): String? {
+        if (intent.hasExtra("lineup_scope") && (feed==null || intent.getStringExtra("lineup_scope")!=feed?.scope)) return null
         channelStream?.takeIf { it.first == id }?.let { return it.second }
         return feed?.url(this,id)?.also { channelStream = id to it }
     }
@@ -201,7 +214,7 @@ class PreviewActivity : Activity() {
     private var speed = 1f
     private var externalText: MediaItem.SubtitleConfiguration? = null
     private val streamUrl: String? get() = when {
-        live && channelIndex in channelIds.indices -> channelUrl(channelIds[channelIndex]).orEmpty()
+        live && channelIndex in lineup.indices -> channelUrl(lineup[channelIndex].id).orEmpty()
         intent.hasExtra("archive_id") -> archive.orEmpty()
         intent.hasExtra("play_token") -> streamToken?.let { PlaySession.read(it) }.orEmpty()
         else -> intent.getStringExtra(EXTRA_STREAM_URL)
@@ -221,7 +234,9 @@ class PreviewActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        channelIndex = savedInstanceState?.getInt("channel") ?: intent.getIntExtra("channel_index", -1)
+        val tuned = savedInstanceState?.getString("tuned_id") ?: intent.getStringExtra("tuned_id")
+        channelIndex = if (tuned!=null) lineup.indexOfFirst { it.id==tuned }
+            else savedInstanceState?.getInt("channel") ?: intent.getIntExtra("channel_index", -1)
         rendered = false
         accountKey
         if (intent.hasExtra("anime_number")) progressStore.captureAnimeViewer()
@@ -252,10 +267,18 @@ class PreviewActivity : Activity() {
         if (streamUrl == null || live) {
             panel.addView(caption(if (live) "Live TV" else "Offline preview", 13, 0xffdfb7f6.toInt()))
         }
-        heading = caption(channelLabels.getOrNull(channelIndex) ?: intent.getStringExtra(EXTRA_TITLE) ?: "Onibi", 28, Color.WHITE).apply {
+        heading = caption(lineup.getOrNull(channelIndex)?.name ?: intent.getStringExtra(EXTRA_TITLE) ?: "Onibi", 28, Color.WHITE).apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
         panel.addView(heading)
+        if (live && lineup.isNotEmpty()) {
+            programmeInfo=caption("",16,0xfff1ebfa.toInt()).apply {
+                maxLines=2
+                ellipsize=android.text.TextUtils.TruncateAt.END
+                visibility=View.GONE
+                panel.addView(this)
+            }
+        }
         intent.getStringExtra(EXTRA_SUBTITLE)?.takeIf(String::isNotBlank)?.let {
             panel.addView(caption(it, 16, 0xffd9dde5.toInt()))
         }
@@ -281,6 +304,15 @@ class PreviewActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        if (live && intent.hasExtra("lineup")) {
+            if (channelIndex !in lineup.indices || feed==null ||
+                LiveFeed.open(this,intent)?.scope!=intent.getStringExtra("lineup_scope")) {
+                android.widget.Toast.makeText(this,"Reopen the channel list to continue.",android.widget.Toast.LENGTH_SHORT).show()
+                finish()
+                return
+            }
+            refreshProgramme()
+        }
         // A lifecycle transition after an error is not permission to open the failed stream again.
         if (!live && issue!=null) {
             showPanel()
@@ -436,7 +468,7 @@ class PreviewActivity : Activity() {
                 if (session !== player || isFinishing) return
                 val http = PlaybackLoadPolicy.status(error)
                 val current = streamUrl
-                if (live && http == null && session.playWhenReady && channelIndex in channelIds.indices && current != null) {
+                if (live && http == null && session.playWhenReady && channelIndex in lineup.indices && current != null) {
                     if (!correctedLive && !rendered && ambiguousLive == current &&
                         generateSequence<Throwable>(error) { it.cause }.take(10).any { it is LivePlaylist }) {
                         ambiguousLive = null
@@ -487,6 +519,8 @@ class PreviewActivity : Activity() {
     }
 
     override fun onStop() {
+        guideGeneration++
+        panel.removeCallbacks(updateProgramme)
         panel.removeCallbacks(sample)
         ambiguousLive = null
         menu?.dismiss()
@@ -511,7 +545,10 @@ class PreviewActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing) streamToken?.let { PlaySession.release(it) }
+        if (isFinishing) {
+            streamToken?.let { PlaySession.release(it) }
+            intent.getStringExtra("lineup")?.let { LiveLineups.forget(it) }
+        }
         guideWorker.shutdownNow()
         super.onDestroy()
     }
@@ -587,6 +624,7 @@ class PreviewActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("channel", channelIndex)
+        if (live) lineup.getOrNull(channelIndex)?.let { outState.putString("tuned_id",it.id) }
         outState.putFloat("speed",speed)
         outState.putBoolean("nextOffered",nextOffered)
         outState.putBoolean("corrected",correctedLive)
@@ -619,7 +657,8 @@ class PreviewActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
-        if (code !in playbackKeys) return super.dispatchKeyEvent(event)
+        val channelKey = code==KeyEvent.KEYCODE_CHANNEL_UP || code==KeyEvent.KEYCODE_CHANNEL_DOWN
+        if (code !in playbackKeys && !(live && channelKey)) return super.dispatchKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN) return true
         val active = player
         if (active==null) {
@@ -639,7 +678,12 @@ class PreviewActivity : Activity() {
         when {
             code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_INFO ->
                 details.visibility = if (details.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-            live && error != PlaybackIssue.RATE_LIMITED && code == KeyEvent.KEYCODE_DPAD_DOWN && channelIds.isNotEmpty() -> chooseChannel(active)
+            live && error!=PlaybackIssue.RATE_LIMITED && lineup.isNotEmpty() && code==KeyEvent.KEYCODE_DPAD_DOWN -> chooseChannel(active)
+            live && (channelKey || code==KeyEvent.KEYCODE_DPAD_RIGHT || code==KeyEvent.KEYCODE_DPAD_LEFT) -> {
+                if (event.repeatCount!=0 || error==PlaybackIssue.RATE_LIMITED || lineup.size<2) return true
+                val step=if (code==KeyEvent.KEYCODE_DPAD_RIGHT || code==KeyEvent.KEYCODE_CHANNEL_UP) 1 else -1
+                tune(active,Math.floorMod(channelIndex+step,lineup.size))
+            }
             error != null -> {
                 if (error.canRetryNow && retryCount < MAX_RETRIES && code in retryKeys) {
                     if (isTorBox && TorBoxRequests(applicationContext).blocked()) {
@@ -706,7 +750,7 @@ class PreviewActivity : Activity() {
             else -> "Paused  ·  Select to resume"
         }
         status.text = if (error == null && active?.playbackState == Player.STATE_READY)
-            listOf(state, "↑ Info", if (live && channelIds.isNotEmpty()) "↓ Channels  ·  Menu for audio" else "↓ Audio & subtitles").joinToString("  ·  ") else state
+            listOf(state, "↑ Info", if (live && lineup.isNotEmpty()) "← → Switch  ·  ↓ Channels  ·  Menu for audio" else "↓ Audio & subtitles").joinToString("  ·  ") else state
         tick.run()
         if (playing && error == null && menu == null) panel.postDelayed(hidePanel, 3_200)
     }
@@ -724,68 +768,109 @@ class PreviewActivity : Activity() {
         return listOf(stats.summary()+timing,stages,video,detail).filter { it.isNotBlank() }.joinToString("\n")
     }
 
-    private fun chooseChannel(active: Player) {
-        if (menu != null) return
-        val source = feed ?: return
-        val adapter = android.widget.ArrayAdapter(this,android.R.layout.select_dialog_singlechoice,channelLabels.toMutableList())
-        val dialogWindow = AlertDialog.Builder(this).setTitle("Channels · Select to tune").setOnKeyListener(RemoteGuard())
-            .setSingleChoiceItems(adapter, channelIndex) { dialog, index ->
-                if (player === active && channelIndex != index && issue != PlaybackIssue.RATE_LIMITED) {
-                    val target = channelUrl(channelIds[index])
-                    if (target == null) {
-                        android.widget.Toast.makeText(this,"Channel unavailable. Refresh the playlist.",android.widget.Toast.LENGTH_SHORT).show()
-                        return@setSingleChoiceItems
-                    }
-                    channelIndex = index
-                    heading.text = channelLabels[index]
-                    retryCount = 0
-                    issue = null
-                    rendered = false
-                    openedAt = SystemClock.elapsedRealtime()
-                    firstFrameAt = null
-                    preparedMs = null
-                    recovery = ""
-                    stats = PlaybackStats(openedAt)
-                    active.stop()
-                    active.clearMediaItems()
-                    correctedLive = false
-                    liveRecovered = false
-                    ambiguousLive = target.takeUnless { isHls(it,null) }
-                    active.trackSelectionParameters = PlaybackPreferences.defaults(this,active.trackSelectionParameters)
-                    active.setMediaItem(MediaItem.fromUri(target))
-                    active.prepare()
-                    active.play()
+    private fun refreshProgramme() {
+        val info=programmeInfo ?: return
+        val c=lineup.getOrNull(channelIndex) ?: return
+        val scope=feed?.scope ?: return
+        val version=++guideGeneration
+        panel.removeCallbacks(updateProgramme)
+        panel.postDelayed(updateProgramme,60_000L)
+        guideWorker.execute {
+            val text = runCatching {
+                GuideStore(applicationContext,scope).use { store ->
+                    store.nowNext(c,epochNow()).label()
                 }
+            }.getOrNull().orEmpty()
+            runOnUiThread {
+                if (version!=guideGeneration || isFinishing || isDestroyed) return@runOnUiThread
+                info.text=text
+                info.visibility=if (text.isBlank()) View.GONE else View.VISIBLE
+            }
+        }
+    }
+
+    private fun tune(active: Player,index: Int) {
+        if (active!==player || index !in lineup.indices || index==channelIndex ||
+            issue==PlaybackIssue.RATE_LIMITED || SystemClock.elapsedRealtime()-lastSwitch<350) return
+        val channel=lineup[index]
+        val target=channelUrl(channel.id)
+        if (target.isNullOrBlank()) {
+            android.widget.Toast.makeText(this,"Channel unavailable. Refresh the playlist.",android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        lastSwitch=SystemClock.elapsedRealtime()
+        previousChannel=channelIndex
+        channelIndex=index
+        heading.text=channel.name
+        programmeInfo?.visibility=View.GONE
+        refreshProgramme()
+        retryCount=0
+        issue=null
+        lastHttp=null
+        rendered=false
+        openedAt=lastSwitch
+        firstFrameAt=null
+        preparedMs=null
+        recovery=""
+        stats=PlaybackStats(openedAt)
+        active.stop()
+        active.clearMediaItems()
+        correctedLive=false
+        liveRecovered=false
+        ambiguousLive=target.takeUnless { isHls(it,null) }
+        active.trackSelectionParameters=PlaybackPreferences.defaults(this,active.trackSelectionParameters)
+        active.setMediaItem(MediaItem.fromUri(target))
+        active.prepare()
+        active.play()
+    }
+
+    private fun chooseChannel(active: Player,start: Int=channelIndex/40*40) {
+        if (menu!=null || player!==active || start !in lineup.indices) return
+        val source=feed ?: return
+        val end=minOf(start+40,lineup.size)
+        val labels=mutableListOf<String>()
+        val actions=mutableListOf<()->Unit>()
+        fun row(label: String,open: ()->Unit) { labels+=label; actions+=open }
+        if (previousChannel in lineup.indices) row("Last channel  ·  ${lineup[previousChannel].name}") { tune(active,previousChannel) }
+        if (start>0) row("Previous channels") { chooseChannel(active,start-40) }
+        val first=labels.size
+        for (i in start until end) row(lineup[i].name) { tune(active,i) }
+        if (end<lineup.size) row("More channels") { chooseChannel(active,end) }
+        val selected=if (channelIndex in start until end) first+channelIndex-start else -1
+        val adapter=android.widget.ArrayAdapter(this,android.R.layout.select_dialog_singlechoice,labels.toMutableList())
+        val dialogWindow=AlertDialog.Builder(this).setTitle("Channels  ·  ${start+1}–$end of ${lineup.size}")
+            .setOnKeyListener(RemoteGuard())
+            .setSingleChoiceItems(adapter,selected) { dialog,index ->
                 dialog.dismiss()
+                panel.post { if (player===active && !isFinishing) actions[index]() }
             }
             .setOnDismissListener {
-                menu = null
-                if (player === active) showPanel()
+                menu=null
+                if (player===active) showPanel()
             }.show()
-        menu = dialogWindow
-        val guides = intent.getStringArrayExtra("channel_guides")
+        menu=dialogWindow
+        dialogWindow.listView.setSelection(if (selected>=0) selected else first)
         guideWorker.execute {
-            val labels = runCatching {
-                GuideStore(applicationContext, source.scope).use { db ->
-                    val now = epochNow()
-                    channelLabels.mapIndexed { index,label ->
-                        val channel = XtreamChannel(channelIds[index],label,null,guides?.getOrNull(index).orEmpty())
-                        val shift = db.rules.offset(channel)
-                        val programmes = db.window(channel,now-shift,now-shift+6*3600).map { it.shift(shift) }.filter { it.end > now }
-                        val current = programmes.firstOrNull { it.start <= now }
-                        val next = programmes.firstOrNull { it.start > now }
-                        listOfNotNull(label,current?.let { "Now · ${it.title}" },next?.let { "Next · ${it.title}" }).joinToString("\n")
+            val updated=runCatching {
+                GuideStore(applicationContext,source.scope).use { db ->
+                    val now=epochNow()
+                    val copy=labels.toMutableList()
+                    for (i in start until end) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        val subtitle=db.nowNext(lineup[i],now).label()
+                        if (subtitle.isNotBlank()) copy[first+i-start]+="\n$subtitle"
                     }
+                    copy
                 }
             }.getOrNull() ?: return@execute
             runOnUiThread {
-                if (player === active && dialogWindow === menu && dialogWindow.isShowing) {
-                    val selected = dialogWindow.listView.selectedItemPosition
+                if (player===active && dialogWindow===menu && dialogWindow.isShowing) {
+                    val focus=dialogWindow.listView.selectedItemPosition
                     adapter.setNotifyOnChange(false)
                     adapter.clear()
-                    adapter.addAll(labels)
+                    adapter.addAll(updated)
                     adapter.notifyDataSetChanged()
-                    if (selected >= 0) dialogWindow.listView.setSelection(selected)
+                    if (focus>=0) dialogWindow.listView.setSelection(focus)
                 }
             }
         }

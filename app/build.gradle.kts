@@ -32,8 +32,8 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10005
-        versionName = "1.0.5-dev"
+        versionCode = 10006
+        versionName = "1.0.6"
         resValue("string", "app_name", "Onibi")
         // Both APKs use the same public discovery and pairing settings.
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
@@ -78,6 +78,7 @@ kotlin {
 dependencies {
     val media3Version = "1.8.1"
     implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.core:core:1.8.0")
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")

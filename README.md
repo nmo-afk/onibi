@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Built_%C2%B7_Untested-orange)
-![Version](https://img.shields.io/badge/Version-1.0.5--dev-blue)
+![Version](https://img.shields.io/badge/Version-1.0.6-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -14,11 +14,11 @@
 
 ## About the Project
 
-Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with 30 configurable home rows across TV Shows, Movies, Anime and Anime Lists. Empty rows stay hidden.
+Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with 44 configurable home rows across TV Shows, Movies, Anime and Anime Lists. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.5-dev APK](dist/Onibi-Playback-1.0.5-dev.apk)** is the side-by-side install for a Fire Stick with an earlier Onibi build. Keep the original app and its data. Sign in separately in Onibi Playback.
+**[Onibi Playback 1.0.6](dist/Onibi-Playback-1.0.6.apk)** is the suggested Fire Stick install. It can coexist with the original 1.0.0 app and update Onibi Playback 1.0.5-dev directly. A fresh side-by-side install has separate logins and settings.
 
-[Standard APK](dist/Onibi-1.0.5-dev.apk) · [Build details, signing and SHA-256](docs/BUILD_1.0.5.md) · [Playback notes](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.6.apk) · [Signing and SHA-256](docs/BUILD_1.0.6.md) · [New controls and features](docs/DEVELOPMENT_1.0.6.md) · [Playback changes since 1.0.4](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -71,7 +71,7 @@ For a smaller lookup, choose a channel group or Favourites. Each page checks eig
 
 ## Current Development Status
 
-The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. The 1.0.5-dev build is complete. Automated tests and device validation remain pending.
+The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. The 1.0.6 build is complete. Automated tests and device validation remain pending.
 
 ## Project Documentation
 
@@ -130,7 +130,14 @@ Before distributing the signed APK, check Movies and TV Shows on a fresh install
 
 ## Try it on Fire TV
 
-Both 1.0.5-dev packages use version code 10005 and a new development certificate. The separate Onibi Playback package uses `tv.onibi.app.playback` and has its own logins, preferences and local history. The standard `tv.onibi.app` package cannot update either of the earlier supplied builds. Keep the original installed. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
+Both packages use version code 10006 and the same signing certificate as 1.0.5-dev. Use the same package as your 1.0.5-dev install. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
+
+### New controls
+
+- **Jump to row** lists populated home rows and opens the row manager. Back from a home shelf returns to the current section tab.
+- **TV guide** opens the selected feed. Select a current programme to watch. Menu opens the schedule, channel lookup, logo options, reminders and replay choices.
+- **Left and right** change live channels. Down opens the paged channel list and the last channel shortcut. Menu opens audio controls. On-demand left and right still seek.
+- **Search channels and programmes** searches saved TV data. Save all Xtream channels and update the programme listings from the search screen if the index is incomplete.
 
 ## Current scope and remaining work
 

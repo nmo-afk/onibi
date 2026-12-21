@@ -7,7 +7,8 @@ import org.json.JSONObject
 import java.time.LocalDate
 
 internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String,
-    val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null, val romaji: String?=null, val malId: Int?=null)
+    val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null, val romaji: String?=null, val malId: Int?=null,
+    val year: Int?=null,val airingAt: Long?=null)
 
 internal data class AnimePoint(val next: Int,val total: Int?,val unaired: Int?)
 
@@ -98,8 +99,8 @@ internal class AniListClient(context: Context) {
               Page(perPage: 20) {
                 mediaList(userId: ${'$'}id, type: ANIME, status: ${'$'}status, sort: UPDATED_TIME_DESC) {
                   progress media {
-                    id idMal title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
-                    nextAiringEpisode { episode }
+                    id idMal title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
+                    nextAiringEpisode { episode airingAt }
                   }
                 }
               }
@@ -126,7 +127,7 @@ internal class AniListClient(context: Context) {
             query (${'$'}term: String!) {
                 Page(perPage: 15) {
                     media(type: ANIME, isAdult: false, search: ${'$'}term) {
-                        id idMal title { english romaji } episodes seasonYear genres isAdult nextAiringEpisode { episode }
+                        id idMal title { english romaji } episodes seasonYear genres isAdult nextAiringEpisode { episode airingAt }
                     }
                 }
             }
@@ -158,7 +159,7 @@ internal class AniListClient(context: Context) {
               Page(perPage: 20) {
                 media(type: ANIME, isAdult: false, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
                       sort: ${'$'}sort, genre: ${'$'}genre) {
-                  id idMal title { english romaji } episodes nextAiringEpisode { episode } seasonYear description(asHtml: false) coverImage { large } bannerImage genres isAdult
+                  id idMal title { english romaji } episodes nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
                 }
               }
             }
@@ -187,13 +188,17 @@ internal class AniListClient(context: Context) {
         val description = media.optString("description").takeUnless { it == "null" }.orEmpty()
             .replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(900)
         return AnimeTitle(media.optInt("id"), title, description, detail,
-            media.optJSONObject("coverImage")?.opt("large") as? String, media.opt("bannerImage") as? String,
+            media.optJSONObject("coverImage")?.let {
+                (it.opt("extraLarge") as? String)?.takeIf { url -> Artwork.address(url)!=null } ?: it.opt("large") as? String
+            }, media.opt("bannerImage") as? String,
             media.optJSONArray("genres")?.let { list ->
                 (0 until list.length()).mapNotNull { list.opt(it) as? String }
             }.orEmpty(), total=media.optInt("episodes").takeIf { it>0 },
             malId=media.optInt("idMal").takeIf { it>0 },
             romaji=(name.opt("romaji") as? String)?.trim()?.takeIf { it.isNotBlank() },
-            unaired=media.optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it>0 })
+            unaired=media.optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it>0 },
+            year=media.optInt("seasonYear").takeIf { it in 1900..2200 },
+            airingAt=media.optJSONObject("nextAiringEpisode")?.optLong("airingAt")?.takeIf { it in 1L..7_258_118_400L })
     }
 
     private fun query(source: String, variables: JSONObject = JSONObject(), token: String? = null): JSONObject {

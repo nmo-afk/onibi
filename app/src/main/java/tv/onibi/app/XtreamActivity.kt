@@ -54,6 +54,10 @@ internal class XtreamActivity : ServiceScreen() {
         val connected = account ?: return signIn()
         configuring = false
         screen("Live TV", "Xtream Codes") {
+            action("Search saved channels and programmes") { startActivity(liveSearch("Xtream")) }
+            action("Open saved TV guide") {
+                startActivity(Intent(this@XtreamActivity,TimelineActivity::class.java).putExtra("saved_only",true))
+            }
             action("Load channel groups") { loadGroups() }
             action("Saved sports listings") { startActivity(Intent(this@XtreamActivity,SportsBoard::class.java)) }
             action("Saved provider library") { startActivity(Intent(this@XtreamActivity,VideoLibrary::class.java)) }
@@ -92,6 +96,7 @@ internal class XtreamActivity : ServiceScreen() {
 
     private fun timeline(g: XtreamGroup?, selected: XtreamChannel? = null) {
         val next = Intent(this,TimelineActivity::class.java).putExtra("channel",selected?.id)
+            .putExtra("group_name",g?.name ?: "All channels")
         if (g?.id == FAVOURITE_GROUP) next.putExtra("favourites",favourites.map { it.id }.toTypedArray())
         else next.putExtra("group",g?.id)
         startActivity(next)
@@ -101,7 +106,7 @@ internal class XtreamActivity : ServiceScreen() {
         val a = account ?: return
         load("Updating all channels and provider listings…", {
             GuideStore(applicationContext,a.scope).use { store ->
-                store.loadChannels(a,XtreamGroup(null,"All channels"))
+                store.loadChannels(a,XtreamGroup(null,"All channels"),force=true)
                 store.importGuide(a)
             }
         }) { count -> message("$count listings saved. Open TV guide or Sports.") }
@@ -299,6 +304,8 @@ internal class XtreamActivity : ServiceScreen() {
         val selected = group ?: return showGroups()
         channel = null
         val start = paged * PAGE_SIZE
+        val connection=account ?: return signIn()
+        val saved=favourites.map { it.id }.toSet()
         screen(selected.name, "${channels.size} channels", restore) {
             if (channels.isEmpty()) note("Star a channel to keep it in Favourites.")
             if (channels.isNotEmpty()) {
@@ -310,10 +317,10 @@ internal class XtreamActivity : ServiceScreen() {
                 action("TV guide   ·   Browse and replay") { timeline(selected) }
                 action("Now & next") { guide(start, null) }
                 action("My Sports") { guide(start, Sport.MINE) }
+                logoSwitch(connection.scope) { showChannels("logos") }
             }
             for (item in channels.drop(start).take(PAGE_SIZE)) {
-                val name = item.number?.let { "$it  ${item.name}" } ?: item.name
-                action(name, "channel:${item.id}") { showChannel(item) }
+                stationRow(connection.scope,connection.base,item,item.id in saved,"channel:${item.id}") { showChannel(item) }
             }
             if (start + PAGE_SIZE < channels.size) action("Next page") {
                 paged++
@@ -421,14 +428,16 @@ internal class XtreamActivity : ServiceScreen() {
         (0 until saved.length()).map { index ->
             val item = saved.getJSONObject(index)
             XtreamChannel(item.getString("id"), item.getString("name"), item.optString("number").ifBlank { null },
-                item.optString("guide"),item.optInt("days"))
+                item.optString("guide"),item.optInt("days"),item.optString("group"),
+                item.optString("logo").takeIf { it.isNotEmpty() })
         }
     }.getOrDefault(emptyList())
 
     private fun saveFavourites(channels: List<XtreamChannel>) {
         val saved = JSONArray()
         for (item in channels) {
-            saved.put(JSONObject().put("id", item.id).put("name", item.name).put("number", item.number.orEmpty()).put("guide",item.guideId).put("days",item.archiveDays))
+            saved.put(JSONObject().put("id", item.id).put("name", item.name).put("number", item.number.orEmpty()).put("guide",item.guideId).put("days",item.archiveDays)
+                .put("group",item.groupId).put("logo",item.logo.orEmpty()))
         }
         secrets.write(FAVOURITES, saved.toString())
     }

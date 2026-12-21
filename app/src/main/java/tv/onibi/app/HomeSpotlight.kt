@@ -28,6 +28,7 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
         intArrayOf(panelColor, panelColor, panelColor, 0xb8100d16.toInt(), 0x10100d16))
     private val scrim = View(shell.context)
     private var installed: Artwork? = null
+    private var installedTile: String? = null
     private var compact: Boolean? = null
     private var pending: Runnable? = null
     var displayed: MediaItem? = null
@@ -74,8 +75,9 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
         }
         // Focus and the action must refer to the same title even on a fast key repeat.
         displayed = item
-        sampleArt.visibility = if (item.fromAccount) View.GONE else View.VISIBLE
-        scrim.background = if (item.fromAccount) backdropScrim else sampleScrim
+        val tile=item.kind==ItemKind.SEARCH || (item.kind==ItemKind.CATEGORY && item.id!="loading" && item.id!="setup")
+        sampleArt.visibility = if (item.fromAccount || tile) View.GONE else View.VISIBLE
+        scrim.background = if (item.fromAccount || tile) backdropScrim else sampleScrim
         val score = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }
         kicker.text = if (browsing) listOfNotNull(score,item.year?.toString(),source).joinToString("  ·  ") else source
         title.text = item.title
@@ -84,8 +86,9 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
             subtitle.text = listOfNotNull(item.subtitle.takeIf(String::isNotBlank), rating).joinToString("  ·  ")
         }
         summary.text = item.description
-        val art = Artwork.forItem(item, wide = true)
-        if (art == installed) {
+        val art = Artwork.spotlight(item)
+        val tileKey=item.id.takeIf { tile }
+        if (art == installed && tileKey==installedTile) {
             images.alpha = 1f
             return
         }
@@ -94,8 +97,12 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
         val update = Runnable {
             pending = null
             installed = art
+            installedTile=tileKey
             images.removeAllViews()
-            if (art.choices.isNotEmpty()) {
+            if (tile) {
+                images.addView(CollectionArt(shell.context,item,hero=true),
+                    FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+            } else if (art.choices.isNotEmpty()) {
                 images.addView(TmdbArtworkView(shell.context, art, ArtRole.SPOTLIGHT),
                     FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
