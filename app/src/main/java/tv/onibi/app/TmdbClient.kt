@@ -184,7 +184,7 @@ internal class TmdbClient(
         }.orEmpty()
     }
 
-    fun episodes(id: Int, show: PlaybackTitle, season: Int): List<PlaybackTitle> {
+    fun episodes(id: Int, show: PlaybackTitle, season: Int, uniqueOnly: Boolean=false): List<PlaybackTitle> {
         require(id > 0 && season >= 0)
         val data = get(currentToken(), "/tv/$id/season/$season")
         if (data?.optInt("season_number", -1) != season) throw ServiceError("Unable to match this season.")
@@ -197,7 +197,10 @@ internal class TmdbClient(
                     "${show.title}  ·  S$season E$number", show.imdbId, season, number,
                     releaseYear=show.releaseYear,tmdbId=id,released=aired(item.optString("air_date")),
                     overview=text(item,"overview")?.take(360),still=imageUrl("w300",text(item,"still_path")))
-            }.distinctBy(PlaybackTitle::providerId)
+            }.let { rows ->
+                if (uniqueOnly) rows.groupBy { it.providerId }.values.mapNotNull { it.singleOrNull() }
+                else rows.distinctBy(PlaybackTitle::providerId)
+            }
         }.orEmpty()
     }
 

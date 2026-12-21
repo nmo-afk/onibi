@@ -60,7 +60,11 @@ internal object EpisodeMap {
             }
         }
         val primary = listOfNotNull(found["tmdb_show"],found["tmdb_movie"]).singleOrNull() ?: return null
-        val imdb = found[if (primary.season==null) "imdb_movie" else "imdb_show"]
+        val movie = primary.season==null
+        if ((movie && ("imdb_show" in found || "tvdb_show" in found)) ||
+            (!movie && "imdb_movie" in found)) return null
+        val imdb = found[if (movie) "imdb_movie" else "imdb_show"]
+        if (imdb!=null && !imdb.id.matches(Regex("tt[0-9]{6,12}"))) return null
         return AnimeCoordinates(primary,imdb,found["tvdb_show"])
     }
 
@@ -82,13 +86,23 @@ internal class AnimeIndex(private val context: Context) {
         }?.let { JSONObject(it.substringAfter('\t')) }
     }
 
+    private data class Entry(val id: Int,val revision: String,val origin: String,val row: JSONObject?)
+    private var recent: Entry? = null
+
     fun find(id: Int,n: Int): Triple<AnimeCoordinates,String,String>? {
-        // An installed release takes precedence, even if its maintainers removed an old mapping.
-        val (row,origin,version) = synchronized(lock) {
-            if (installed) Triple(line(store.openRead(),id),"AniBridge v3 · downloaded",revision)
-            else Triple(line(context.assets.open("anicross.tsv"),id),"AniBridge · bundled",revision)
+        if (id<=0 || n !in 1..10000) return null
+        // Retain one title for the active resolver. An installed list supersedes even
+        // a bundled entry that was removed. Never read the whole index per episode.
+        val entry = synchronized(lock) {
+            val version = revision
+            recent?.takeIf { it.id==id && it.revision==version } ?: run {
+                val current = if (installed) Entry(id,version,"AniBridge v3 · downloaded",line(store.openRead(),id))
+                    else Entry(id,version,"AniBridge · bundled",line(context.assets.open("anicross.tsv"),id))
+                recent=current
+                current
+            }
         }
-        return EpisodeMap.lookup(row ?: return null,n)?.let { Triple(it,origin,version) }
+        return EpisodeMap.lookup(entry.row ?: return null,n)?.let { Triple(it,entry.origin,entry.revision) }
     }
 
     /** User-initiated public dataset import. No tracking IDs, API keys, history or title in the request. */

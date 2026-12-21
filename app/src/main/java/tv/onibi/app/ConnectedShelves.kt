@@ -322,7 +322,7 @@ internal class ConnectedShelfLoader(context: Context) {
         "anilist:${entry.id}", entry.title, entry.subtitle, entry.description, ItemKind.SHOW,
         tags = entry.genres, fromAccount = true, posterUrl = entry.posterUrl, backdropUrl = entry.backdropUrl,
         total=entry.total,next=entry.next,unaired=entry.unaired,romaji=entry.romaji,malId=entry.malId,
-        year=entry.year,airingAt=entry.airingAt
+        year=entry.year,airingAt=entry.airingAt,animeFormat=entry.format,animeStatus=entry.status
     )
 
     private companion object {

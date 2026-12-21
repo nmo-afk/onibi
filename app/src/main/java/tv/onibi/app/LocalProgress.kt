@@ -40,8 +40,20 @@ internal class LocalProgress(private val context: Context, private val owner: St
     private fun previousKey(t: PlaybackTitle) = prefix+t.providerId +
         if (t.absolute!=null) "/ani/${t.anime}/${t.absolute}/${t.mapping}" else ""
     private fun key(t: PlaybackTitle) = previousKey(t) + if (t.absolute==null) "" else "/viewer/$animeScope"
-    private fun progress(t: PlaybackTitle): JSONObject? = data(key(t)) ?:
-        if (t.absolute!=null && animeUser==null) data(previousKey(t)) else null
+    private fun progress(t: PlaybackTitle): JSONObject? {
+        data(key(t))?.let { return it }
+        if (t.absolute==null || animeUser!=null) return null
+        data(previousKey(t))?.let { return it }
+        // Before Step 3 a confirmed season used its canonical TV key. Never borrow a
+        // normal TV record or attribute viewer-less data to a signed-in AniList user.
+        val legacy = data(prefix+t.providerId) ?: return null
+        val old = runCatching { legacy.decodeTitle() }.getOrNull() ?: return null
+        if (old.absolute!=null || t.anime==null || old.anime!=t.anime || old.mapping!=t.mapping ||
+            old.providerId!=t.providerId || old.tmdbId!=t.tmdbId || old.lookupSeason!=t.lookupSeason ||
+            old.lookupEpisode!=t.lookupEpisode || !AnimeBinding.permits(context,old) ||
+            !AnimeBinding.permits(context,t)) return null
+        return legacy
+    }
 
     fun captureAnimeViewer() = animeUser
     fun sameViewer() = animeUser==AniListClient(context).connectionKey()
@@ -55,6 +67,27 @@ internal class LocalProgress(private val context: Context, private val owner: St
             route!=null && route.series && route.released==true && AnimeBinding.permits(context,route) &&
                 data(key(route))?.optBoolean("done")==true
         }
+    }
+
+    // Read only this viewer's progress for this exact AniList entry. A correction
+    // invalidates the old mapped file rather than transferring its watched flag.
+    fun animeMarks(id: Int): Map<Int,AnimeMark> {
+        if (id<=0 || !sameViewer() || owner!=TraktClient(context).connectionKey()) return emptyMap()
+        val result = mutableMapOf<Int,AnimeMark>()
+        val binding = AnimeBinding.get(context,id)
+        for ((k,value) in prefs.all) {
+            if (!k.startsWith(prefix+"tt") || value !is String ||
+                ("/ani/$id/" !in k && (binding==null || animeUser!=null || "/ani/" in k))) continue
+            val data = runCatching { JSONObject(value) }.getOrNull() ?: continue
+            val t = runCatching { data.decodeTitle() }.getOrNull() ?: continue
+            if (t.anime!=id || t.released!=true || (k!=key(t) && !(animeUser==null &&
+                k==previousKey(t) && !prefs.contains(key(t)))) || !AnimeBinding.permits(context,t)) continue
+            val n = t.absolute ?: binding?.let { (t.episode ?: return@let null)-it.first+1 } ?: continue
+            val at = t.updatedAt ?: 0L
+            if (n in 1..10000 && at>=(result[n]?.at ?: 0L))
+                result[n]=AnimeMark(data.optBoolean("done"),t.progressPercent,at)
+        }
+        return result
     }
 
     private fun data(k: String) = prefs.getString(k,null)?.let { runCatching { JSONObject(it) }.getOrNull() }

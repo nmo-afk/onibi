@@ -239,6 +239,7 @@ internal class SourceRegistry(private val app: Context) {
 
     fun permitted(source: Origin,t: PlaybackTitle) =
         (!t.animeOnly || source.kind==SourceKind.SITE ||
+            (source.kind==SourceKind.CLOUD && t.released==true && (t.anime ?: 0)>0) ||
             source.kind==SourceKind.MANIFEST && source.manifest?.rules?.supports(t)==true) &&
             includes(source.key,VideoCategory.of(t)) && source.manifest?.rules?.supports(t)!=false &&
             source.site?.supports(t)!=false &&
@@ -271,7 +272,7 @@ internal class SourceRegistry(private val app: Context) {
                             if (t.animeOnly) {
                                 if (file.url?.startsWith("https://",true)!=true || file.torBoxStream || file.pending)
                                     return@mapNotNull null
-                                return@mapNotNull file.copy(magnet=null,match=FileEvidence.provider(t,file,true))
+                                return@mapNotNull file.copy(magnet=null,match=AnimeEvidence.manifest(t,file))
                             }
                             file.copy(match=FileEvidence.provider(t,file,strict))
                         }

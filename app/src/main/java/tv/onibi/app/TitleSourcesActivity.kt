@@ -7,6 +7,8 @@ import android.os.Bundle
 internal class TitleSourcesActivity : ServiceScreen() {
     private val settings by lazy { getSharedPreferences("onibi_settings", Context.MODE_PRIVATE) }
     private val torBox by lazy { TorBoxClient(this) }
+    private val animeProgress by lazy { AnimeProgress(applicationContext) }
+    private var animeResume: Double? = null
     private lateinit var title: PlaybackTitle
     private val streams = mutableListOf<StreamChoice>()
     private val positions = mutableMapOf<String,Int>()
@@ -124,13 +126,27 @@ internal class TitleSourcesActivity : ServiceScreen() {
             val id = intent.getIntExtra("anime_only",0)
             val n = intent.getIntExtra("anime_number",-1)
             if (name.isBlank() || id<=0 || n !in 0..10000) return finish()
+            if (intent.hasExtra("anime_scope") && intent.getStringExtra("anime_scope")!=animeProgress.scope) return finish()
+            val released = intent.getBooleanExtra("anilist_released",false) &&
+                intent.getStringExtra("anime_scope")==animeProgress.scope
             title = PlaybackTitle(name,if (n==0) "Anime film" else "AniList episode $n","",
                 anime=id,absolute=n.takeIf { it>0 },animeOnly=true,animeName=name,
+                released=true.takeIf { released },releaseYear=intent.getIntExtra("release_year",0).takeIf { it in 1900..2200 },
                 animeAlias=intent.getStringExtra("search_alias")?.cleanLabel(180)?.takeIf { it.isNotBlank() })
             accountKey = TraktClient(this).connectionKey()
             animeViewer = AniListClient(this).connectionKey()
             aniListMal = intent.getIntExtra("search_mal",0).takeIf { it>0 }
-            if (savedInstanceState==null) search(false)
+            if (savedInstanceState==null && released) {
+                screen(name,title.subtitle) { note("Checking local progress…") }
+                load("Checking your place…",{ animeProgress.read(id)[n.coerceAtLeast(1)]?.percent }) { resume ->
+                    if (!currentViewer()) return@load finish()
+                    if (resume==null) search(false)
+                    else screen(name,title.subtitle) {
+                        action("Resume verified files  ·  ${resume.toInt()}%") { animeResume=resume; search(false) }
+                        action("Start from beginning") { animeResume=null; search(false) }
+                    }
+                }
+            } else if (savedInstanceState==null) search(false)
             else {
                 searched=true
                 inPlayer=savedInstanceState.getBoolean("awaiting_player",false)
@@ -204,17 +220,17 @@ internal class TitleSourcesActivity : ServiceScreen() {
         ranking = PlaybackRanking(applicationContext,title,memory)
         lastFailure = null
         failures.clear()
-        if (title.animeOnly) {
-            title = AnimeIdentifiers(applicationContext).project(title.copy(malId=aniListMal,kitsuId=null))
-            origins = registry.entries().filter { it.site!=null ||
-                (it.kind==SourceKind.MANIFEST && it.manifest?.rules?.supports(title)==true) }
-            return
-        }
-        subscription = xtream()
         suppressed = TorBoxRequests(this).blocked()
         libraryOwner = torBox.owner
         hasTorBox = libraryOwner != null && !suppressed
         checkedLibrary = false
+        if (title.animeOnly) {
+            title = AnimeIdentifiers(applicationContext).project(title.copy(malId=aniListMal,kitsuId=null))
+            origins = registry.entries().filter { it.site!=null || (title.released==true && it.kind==SourceKind.CLOUD) ||
+                (it.kind==SourceKind.MANIFEST && it.manifest?.rules?.supports(title)==true) }
+            return
+        }
+        subscription = xtream()
         strict = settings.getBoolean("strict_edition",true)
         savedPack = memory.preference(title)
         if (title.anime!=null) title = AnimeIdentifiers(applicationContext)
@@ -432,7 +448,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
     }
 
     private fun checkLibrary(allDownloads: Boolean=false) {
-        if (title.animeOnly || searching || resolveTask!=null || libraryBusy || catalogBusy || inPlayer || suppressed) return
+        if ((title.animeOnly && title.released!=true) || searching || resolveTask!=null || libraryBusy || catalogBusy || inPlayer || suppressed) return
         attempt = null
         if (!currentViewer() || !stillValid() || libraryOwner!=torBox.owner)
             return message("Account or episode changed. Reopen this title.")
@@ -770,7 +786,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
         pendingScrapers?.let { return showLibrary(filtered,it) }
         screen(title.title, title.subtitle, (currentFocus?.tag as? String)?.takeUnless { it == "Search again" }) {
             lastFailure?.let { note("Last source   ·   $it. Choose a different result.") }
-            if (title.animeOnly) note("Manual anime search   ·   Confirm the episode. Watch history stays unchanged.")
+            if (title.animeOnly) note(if (title.released==true) "AniList  ·  Verified matches save progress locally. Other files need confirmation."
+                else "Manual anime search  ·  Confirm the episode. History stays unchanged.")
             val episode = if (!title.series) "" else "  ·  S${title.season} E${title.episode}" +
                 (title.lookupEpisode?.let { "  ·  Provider S${title.lookupSeason} E$it" } ?: "")
             note("Looking for ${Edition.label(title)}$episode" + if (rejected > 0) "  ·  $rejected conflicting results hidden" else "")
@@ -952,21 +969,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
         if (title.animeOnly) {
             val url = entry.url
             val origin = origins.singleOrNull { it.key==entry.providerId } ?: return
-            if (!origin.enabled || !registry.permitted(origin,title) || entry.match!=Match.UNKNOWN ||
-                url==null || !url.startsWith("https://",true) || entry.torBoxStream || entry.magnet!=null ||
+            if (!origin.enabled || !registry.permitted(origin,title) || entry.magnet!=null ||
+                (entry.verified && title.released!=true) || !animeProgress.current()) return
+            if (origin.kind==SourceKind.CLOUD) {
+                if (entry.libraryFile==null || entry.owner==null || url!=null || title.released!=true) return
+            } else if (url==null || !url.startsWith("https://",true) || entry.torBoxStream ||
                 origin.site?.let { it.address(url,true)!=url }==true) return
-            reset()
-            inPlayer=true
-            playingKey=entry.resultKey
-            timings.select(false)
-            val request = playbackIntent(title.title,title.subtitle,url)
-                .putExtra("source_kind",origin.kind.name)
-                .putExtra("anime_playback",true)
-                .putExtra("anime_site",origin.site?.name)
-                .putExtra("hls",entry.hls || isHls(url,null))
-            timings.attach(request)
-            startActivityForResult(request,PLAYER)
-            return
         }
         if (entry.torBoxStream && (suppressed || TorBoxRequests(this).blocked())) {
             attempt = null
@@ -1070,7 +1078,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 val plan = attempt
                 val fallback = plan!=null && plan.canAdvance && entry.directAttemptKey!=null &&
                     streams.any { canPlayAutomatically(it,cap) && plan.canFollow(it) }
-                val request = playbackIntent(title.title, title.subtitle, url, tracking = title)
+                val request = playbackIntent(title.title, title.subtitle, url, tracking = title.takeUnless { it.animeOnly })
                     .carryDiscovery(intent)
                     .putExtra("allow_next", fallback)
                     .putExtra("find_next_anime",intent.getBooleanExtra("find_next_anime",false))
@@ -1089,6 +1097,14 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     .putExtra("winning_provider",opaque(entry.providerId).takeIf { entry.match==Match.CHECKED || entry.match==Match.PACK })
                     .putExtra("source_hash", memory.fingerprint(entry).takeIf { entry.match==Match.CHECKED || entry.match==Match.PACK })
                     .putExtra("started_at", started)
+                if (title.animeOnly) {
+                    request.putExtra("anime_playback",true)
+                    if (entry.verified && title.released==true) {
+                        request.putExtra("native_anime",requireNotNull(title.anime))
+                            .putExtra("native_episode",title.absolute ?: 1).putExtra("anime_scope",animeProgress.scope)
+                        animeResume?.let { request.putExtra(PreviewActivity.EXTRA_RESUME,it) }
+                    }
+                }
                 timings.attach(request)
                 startActivityForResult(request, PLAYER)
             }
@@ -1108,6 +1124,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             recordFailure(key,issue.message+(status?.let { " (HTTP $it)" } ?: ""))
         } else if (key!=null && failures.remove(key)!=null) lastFailure=failures.values.lastOrNull()
         if (title.animeOnly) {
+            if (data?.getBooleanExtra("rate_limited",false)==true) { suppressed=true; hasTorBox=false }
             showChoices()
             return
         }

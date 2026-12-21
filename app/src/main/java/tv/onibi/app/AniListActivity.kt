@@ -8,9 +8,7 @@ import java.time.LocalDate
 
 internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String,
     val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null, val romaji: String?=null, val malId: Int?=null,
-    val year: Int?=null,val airingAt: Long?=null)
-
-internal data class AnimePoint(val next: Int,val total: Int?,val unaired: Int?)
+    val year: Int?=null,val airingAt: Long?=null,val format: String?=null,val status: String?=null)
 
 internal class AniListClient(context: Context) {
     private val secrets = OnibiSecrets(context)
@@ -33,18 +31,35 @@ internal class AniListClient(context: Context) {
 
     fun disconnect() = secrets.write(CONNECTION, null)
 
-    /** Read progress only when the viewer opens a public title without a list position. */
-    fun position(id: Int): AnimePoint? {
-        val profile = secrets.read(CONNECTION)?.let(::JSONObject) ?: return null
-        val document = "query(\$id:Int!){Viewer{id} Media(id:\$id,type:ANIME){id episodes nextAiringEpisode{episode} mediaListEntry{progress}}}"
-        val data = query(document,JSONObject().put("id",id),profile.getString("token"))
-        val media = data.optJSONObject("Media") ?: return null
-        val owner = profile.getInt("id")
-        if (media.optInt("id")!=id || data.optJSONObject("Viewer")?.optInt("id")!=owner ||
-            connectionKey()!=owner.toString()) return null
-        val progress = media.optJSONObject("mediaListEntry")?.optInt("progress") ?: 0
-        return AnimePoint(progress.coerceIn(0,10000)+1,media.optInt("episodes").takeIf { it>0 },
-            media.optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it>0 })
+    /** One lookup for the entry, numbered episode labels and (when signed in) list progress.
+     * Browsing or moving the highlight never requests TV metadata or a stream. */
+    fun guide(id: Int,viewer: String?): AnimeGuide {
+        require(id>0)
+        val profile = secrets.read(CONNECTION)?.let(::JSONObject)
+        if (profile?.getInt("id")?.toString()!=viewer) throw ServiceError("AniList account changed.")
+        val account = if (viewer==null) "" else "Viewer { id }"
+        val progress = if (viewer==null) "" else "mediaListEntry { progress }"
+        val document = """
+            query (${'$'}id: Int!) {
+                $account
+                Media(id: ${'$'}id, type: ANIME, isAdult: false) {
+                    id idMal format status episodes seasonYear startDate { year } isAdult
+                    title { english romaji } description(asHtml: false)
+                    coverImage { large extraLarge } bannerImage genres
+                    nextAiringEpisode { episode airingAt }
+                    streamingEpisodes { title }
+                    $progress
+                }
+            }
+        """.trimIndent()
+        val data = query(document,JSONObject().put("id",id),profile?.getString("token"))
+        val media = data.optJSONObject("Media") ?: throw ServiceError("AniList could not find this entry.")
+        if (connectionKey()!=viewer || (viewer!=null && data.optJSONObject("Viewer")?.optInt("id")?.toString()!=viewer) ||
+            media.optInt("id")!=id) throw ServiceError("Check your AniList account or entry.")
+        val title = entry(media,"AniList") ?: throw ServiceError("Missing AniList title.")
+        val watched = if (viewer!=null) media.optJSONObject("mediaListEntry")?.optInt("progress",-1)
+            ?.takeIf { it in 0..10000 } else null
+        return AnimeGuide(title.copy(next=watched?.plus(1)),AnimeGuide.labels(media.optJSONArray("streamingEpisodes")),true)
     }
 
     /** Explicit action only. Re-read progress and numbering before writing to an existing list. */
@@ -99,7 +114,7 @@ internal class AniListClient(context: Context) {
               Page(perPage: 20) {
                 mediaList(userId: ${'$'}id, type: ANIME, status: ${'$'}status, sort: UPDATED_TIME_DESC) {
                   progress media {
-                    id idMal title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
+                    id idMal format status title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
                     nextAiringEpisode { episode airingAt }
                   }
                 }
@@ -127,7 +142,7 @@ internal class AniListClient(context: Context) {
             query (${'$'}term: String!) {
                 Page(perPage: 15) {
                     media(type: ANIME, isAdult: false, search: ${'$'}term) {
-                        id idMal title { english romaji } episodes seasonYear genres isAdult nextAiringEpisode { episode airingAt }
+                        id idMal format status title { english romaji } episodes seasonYear genres isAdult nextAiringEpisode { episode airingAt }
                     }
                 }
             }
@@ -159,7 +174,7 @@ internal class AniListClient(context: Context) {
               Page(perPage: 20) {
                 media(type: ANIME, isAdult: false, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
                       sort: ${'$'}sort, genre: ${'$'}genre) {
-                  id idMal title { english romaji } episodes nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
+                  id idMal format status title { english romaji } episodes nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
                 }
               }
             }
@@ -183,8 +198,9 @@ internal class AniListClient(context: Context) {
     private fun entry(media: JSONObject, detail: String): AnimeTitle? {
         if (media.optBoolean("isAdult") || media.optInt("id") <= 0) return null
         val name = media.optJSONObject("title") ?: return null
-        val title = name.optString("english").takeUnless { it.isBlank() || it == "null" }
-            ?: name.optString("romaji").takeIf(String::isNotBlank) ?: return null
+        val title = listOf("english","romaji").firstNotNullOfOrNull { field ->
+            (name.opt(field) as? String)?.cleanLabel(220)?.takeIf { it.isNotBlank() }
+        } ?: return null
         val description = media.optString("description").takeUnless { it == "null" }.orEmpty()
             .replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(900)
         return AnimeTitle(media.optInt("id"), title, description, detail,
@@ -197,7 +213,9 @@ internal class AniListClient(context: Context) {
             malId=media.optInt("idMal").takeIf { it>0 },
             romaji=(name.opt("romaji") as? String)?.trim()?.takeIf { it.isNotBlank() },
             unaired=media.optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it>0 },
-            year=media.optInt("seasonYear").takeIf { it in 1900..2200 },
+            format=media.opt("format") as? String,status=media.opt("status") as? String,
+            year=media.optInt("seasonYear").takeIf { it in 1900..2200 }
+                ?: media.optJSONObject("startDate")?.optInt("year")?.takeIf { it in 1900..2200 },
             airingAt=media.optJSONObject("nextAiringEpisode")?.optLong("airingAt")?.takeIf { it in 1L..7_258_118_400L })
     }
 
@@ -331,7 +349,7 @@ internal class AniListActivity : ServiceScreen() {
         chosenTitle = title
         screen(title.title, title.subtitle) {
             if (title.description.isNotBlank()) note(title.description)
-            action(title.next?.let { "Find episode $it  ·  AniList" } ?: "Find my episode  ·  AniList") { startActivity(AnimeMappingActivity.request(this@AniListActivity,title)) }
+            action(if (title.format=="MOVIE") "Open film" else "Browse AniList episodes") { startActivity(AnimeMappingActivity.request(this@AniListActivity,title)) }
             action("Back to list") { list("anime:${title.id}") }
         }
     }

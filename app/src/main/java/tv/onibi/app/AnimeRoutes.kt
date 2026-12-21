@@ -123,7 +123,7 @@ internal class AnimeResolver(private val context: Context,private val client: Tm
         val now = System.nanoTime()
         recent?.takeIf { it.owner==owner && it.id==id && it.imdb==show.imdbId && it.season==season &&
             now-it.loaded in 0L..3_600_000_000_000L }?.episodes?.singleOrNull { it.episode==n }?.let { return it }
-        val rows = client.episodes(id,show,season)
+        val rows = client.episodes(id,show,season,uniqueOnly=true)
         if (owner!=client.connectionKey() || Thread.currentThread().isInterrupted) return null
         recent = if (rows.size<=400) Season(owner,id,show.imdbId,season,now,rows.filter { it.released==true }) else null
         return rows.singleOrNull { it.episode==n }

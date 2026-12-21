@@ -1,0 +1,109 @@
+package tv.onibi.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class AnimeMark(val done: Boolean,val percent: Double?,val at: Long)
+
+/** AniList numbering is local to an entry, including sequels that restart at 1.
+ * Neither a TV season length nor the order of streaming links establishes episode numbers. */
+internal data class AnimeGuide(val entry: AnimeTitle, val names: Map<Int,String> = emptyMap(),
+                               val refreshed: Boolean = false) {
+    val film = entry.format=="MOVIE"
+    val total = if (film) 1 else entry.total?.takeIf { it in 1..10000 }
+    val next = entry.next?.takeIf { it in 1..10001 }
+    val upcoming = when (entry.status) {
+        "NOT_YET_RELEASED" -> 1
+        else -> entry.unaired?.takeIf { it in 1..10001 }
+    }
+    val last = minOf(total ?: 10000, (upcoming ?: 10001)-1)
+    val watched get() = ((next ?: 1)-1).coerceAtMost(last)
+    fun released(n: Int): Boolean? = when {
+        n !in 1..last -> false
+        !refreshed -> null
+        entry.status=="FINISHED" && total!=null -> true
+        entry.status=="RELEASING" && upcoming!=null && n<upcoming -> true
+        else -> null
+    }
+
+    fun focus(history: Map<Int,AnimeMark>, requested: Int?=null): Int {
+        if (last<=0) return 1
+        if (requested!=null && requested in 1..last) return requested
+        // For account entries only advance through a continuous, finished run.
+        // Without a list position, resume the most recently viewed local episode.
+        val recent = if (next==null) history.filterKeys { it in 1..last }.maxByOrNull { it.value.at }?.key else null
+        var n = (next ?: recent ?: 1).coerceIn(1,last)
+        while (n<last && history[n]?.done==true) n++
+        return n
+    }
+
+    fun rows(history: Map<Int,AnimeMark>,focus: Int): Int = total ?:
+        maxOf(upcoming ?: 0,focus,next ?: 0,names.keys.maxOrNull() ?: 0,
+            history.keys.maxOrNull() ?: 0).coerceIn(1,10000)
+
+    companion object {
+        // Do not infer the order from a feed which may contain multiple languages,
+        // specials, recaps or a nonzero starting episode.
+        private val episode = Regex("""(?i)^\s*(?:episode|ep\.?)\s*#?0*(\d{1,4})\s*(?:[-–—:]\s*)(.+)$""")
+        private val range = Regex("""^(?:\d{1,4}\s*(?:$|[-:–—])|(?:ep(?:isode)?\s*)?\d+\s*[-+&]\s*\d+)""",RegexOption.IGNORE_CASE)
+        fun labels(array: JSONArray?): Map<Int,String> {
+            if (array==null) return emptyMap()
+            val result = mutableMapOf<Int,String>()
+            val conflicts = mutableSetOf<Int>()
+            for (i in 0 until minOf(array.length(),10000)) {
+                val raw = (array.optJSONObject(i)?.opt("title") as? String)?.cleanLabel(200) ?: continue
+                val match = episode.matchEntire(raw) ?: continue
+                val n = match.groupValues[1].toIntOrNull()?.takeIf { it in 1..10000 } ?: continue
+                val name = match.groupValues[2].trim()
+                if (n in conflicts || name.isBlank() || range.containsMatchIn(name)) continue
+                val prior = result[n]
+                if (prior!=null && prior!=name) { result.remove(n); conflicts.add(n) }
+                else result[n]=name
+            }
+            return result
+        }
+    }
+}
+
+/** Viewer-local progress from ID-verified anime sources. No TV coordinates or remote writes. */
+internal class AnimeProgress(private val app: android.content.Context) {
+    private val prefs = app.getSharedPreferences("device_progress",android.content.Context.MODE_PRIVATE)
+    private val owner = TraktClient(app).connectionKey()
+    private val viewer = AniListClient(app).connectionKey()
+    val scope = opaque("anime-local/${owner ?: "local"}/${viewer ?: "device"}")
+    private fun prefix(id: Int) = "anime/$scope/$id/"
+    fun current() = owner==TraktClient(app).connectionKey() && viewer==AniListClient(app).connectionKey()
+
+    fun read(id: Int): Map<Int,AnimeMark> {
+        if (id<=0 || !current()) return emptyMap()
+        val values = LocalProgress(app,owner).animeMarks(id).toMutableMap()
+        val prefix = prefix(id)
+        for ((k,v) in prefs.all) {
+            if (!k.startsWith(prefix) || v !is String) continue
+            val n = k.removePrefix(prefix).toIntOrNull()?.takeIf { it in 1..10000 } ?: continue
+            val data = runCatching { JSONObject(v) }.getOrNull() ?: continue
+            val at = data.optLong("at")
+            if (at <= (values[n]?.at ?: 0L)) continue
+            val percent = data.optDouble("percent").takeIf { it>0 && it<95 }
+            if (percent!=null || data.optBoolean("done")) values[n]=AnimeMark(data.optBoolean("done"),percent,at)
+        }
+        return if (current()) values else emptyMap()
+    }
+
+    fun save(id: Int,n: Int,position: Long,duration: Long) {
+        if (id<=0 || n !in 1..10000 || !current()) return
+        val progress = resumePoint(position,duration) ?: return
+        val done = position.toDouble()/duration >= 0.95
+        if (!done && progress<=0) return
+        val key = prefix(id)+n
+        val edit = prefs.edit()
+        if (!prefs.contains(key)) {
+            val rows = prefs.all.filterKeys { it.startsWith("anime/$scope/") }
+            if (rows.size>=400) rows.minByOrNull {
+                runCatching { JSONObject(it.value as String).optLong("at") }.getOrDefault(0L)
+            }?.let { edit.remove(it.key) }
+        }
+        val data = JSONObject().put("at",System.currentTimeMillis()).put("done",done).put("percent",progress.toDouble())
+        edit.putString(key,data.toString()).apply()
+    }
+}

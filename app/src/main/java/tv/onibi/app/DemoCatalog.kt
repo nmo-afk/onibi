@@ -41,6 +41,8 @@ data class MediaItem(
     val language: String? = null,
     val certificate: String? = null,
     val airingAt: Long? = null,
+    val animeFormat: String? = null,
+    val animeStatus: String? = null,
 )
 
 data class MediaRow(val title: String, val style: RowStyle, val items: List<MediaItem>)

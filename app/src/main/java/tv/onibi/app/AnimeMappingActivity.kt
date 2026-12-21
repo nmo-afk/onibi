@@ -13,7 +13,8 @@ internal data class AnimeBinding(val anime: Int,val show: PlaybackTitle,val seas
     fun map(canonical: PlaybackTitle): PlaybackTitle? {
         val n = (canonical.episode ?: return null)-first+1
         if (n !in 1..count || canonical.imdbId!=show.imdbId || canonical.season!=season) return null
-        return canonical.copy(anime=anime,mapping=token,lookupSeason=if (localOrder) 1 else null,
+        if (canonical.tmdbId!=show.tmdbId) return null
+        return canonical.copy(anime=anime,mapping=token,absolute=n,lookupSeason=if (localOrder) 1 else null,
             lookupEpisode=if (localOrder) n else null)
     }
     fun save(context: Context) {
@@ -32,12 +33,12 @@ internal data class AnimeBinding(val anime: Int,val show: PlaybackTitle,val seas
         fun permits(c: Context,t: PlaybackTitle): Boolean {
             val id = t.anime ?: return t.mapping==null && t.lookupSeason==null && t.lookupEpisode==null &&
                 t.absolute==null && t.tvdbSeason==null && t.tvdbEpisode==null
-            if (t.absolute!=null) return AnimeRoutes(c).permits(t)
-            if (t.tvdbSeason!=null || t.tvdbEpisode!=null) return false
-            val binding = get(c,id) ?: return false
+            val binding = get(c,id)
+            if (t.absolute!=null && (binding==null || t.mapping!=binding.token)) return AnimeRoutes(c).permits(t)
+            if (binding==null || t.tvdbSeason!=null || t.tvdbEpisode!=null) return false
             val mapped = binding.map(t) ?: return false
             val n = (t.episode ?: return false)-binding.first+1
-            if (AnimeRoutes(c).get(id,n)?.correction==true) return false
+            if ((t.absolute!=null && t.absolute!=n) || AnimeRoutes(c).get(id,n)?.correction==true) return false
             return t.mapping==binding.token && mapped.lookupSeason==t.lookupSeason && mapped.lookupEpisode==t.lookupEpisode &&
                 t.tmdbId == binding.show.tmdbId
         }
@@ -49,63 +50,110 @@ internal class AnimeMappingActivity : ServiceScreen() {
     private var visible: Triple<AnimeBinding,List<PlaybackTitle>,Int>? = null
     private val client by lazy { TmdbClient(this) }
     private val anime by lazy { intent.getIntExtra("id",0) }
-    private val name by lazy { intent.getStringExtra("name").orEmpty() }
-    private var total: Int? = null
+    private lateinit var guide: AnimeGuide
+    private val name get() = guide.entry.title
+    private val total get() = guide.total
     private var next = 0
-    private var unaired = Int.MAX_VALUE
+    private val unaired get() = guide.upcoming ?: Int.MAX_VALUE
+    private val last get() = guide.last
     private var subpage = false
+    private var viewer: String? = null
+    private val local by lazy { AnimeProgress(applicationContext) }
+    private var browser: AnimeEpisodeBrowser? = null
+    private var progress = emptyMap<Int,AnimeMark>()
+    private var inList = false
+    private var opened = false
+    private var returning = false
+    private fun sameViewer() = viewer==account.connectionKey() && local.current()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (anime<=0 || name.isBlank()) return finish()
-        total = intent.getIntExtra("total",0).takeIf { it>0 }
-        next = intent.getIntExtra("next",0)
-        unaired = intent.getIntExtra("unaired",Int.MAX_VALUE).takeIf { it>0 } ?: Int.MAX_VALUE
+        if (anime<=0 || intent.getStringExtra("name").isNullOrBlank()) return finish()
         viewer = account.connectionKey()
+        local.scope
+        val seed = AnimeTitle(anime,intent.getStringExtra("name").orEmpty(),"","AniList",null,null,emptyList(),
+            total=intent.getIntExtra("total",0).takeIf { it>0 },
+            next=intent.getIntExtra("next",0).takeIf { it>0 && viewer!=null && viewer==intent.getStringExtra("viewer") },
+            unaired=intent.getIntExtra("unaired",0).takeIf { it>0 },
+            romaji=intent.getStringExtra("romaji"),malId=intent.getIntExtra("mal_id",0).takeIf { it>0 },
+            year=intent.getIntExtra("year",0).takeIf { it in 1900..2200 },
+            format=intent.getStringExtra("format"),status=intent.getStringExtra("status"))
+        guide = AnimeGuide(seed)
         val saved = savedInstanceState?.getInt("number",0)?.takeIf { it>0 }
-        if (next<=0 && viewer!=null) readPosition(saved) else begin(saved)
+        val reopen = savedInstanceState?.getBoolean("detail")==true
+        readGuide(saved,reopen)
     }
 
-    private var viewer: String? = null
-    private val last get() = minOf(total ?: 10000,unaired-1,10000)
-
-    private fun readPosition(saved: Int?) {
-        screen(name,"Reading your AniList position…") { note("Back cancels.") }
-        load("Checking progress…",{ runCatching { account.position(anime) }.getOrNull() }) { point ->
-            if (viewer!=account.connectionKey()) return@load finish()
-            if (point==null) {
-                screen(name,"Couldn’t confirm your progress. Choose an episode or retry.") {
-                    action("Read AniList progress again") { readPosition(saved) }
-                    action("Start at episode 1") { find(1) }
-                    navigate(false)
+    private fun readGuide(saved: Int?,reopen: Boolean=false) {
+        screen(name,"AniList  ·  Checking episode numbers and your progress…") { note("Back cancels.") }
+        load("Opening AniList…",{
+            val fresh = runCatching { account.guide(anime,viewer) }.getOrNull()
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            fresh to local.read(anime)
+        }) { (fresh,marks) ->
+            if (!sameViewer()) return@load finish()
+            if (fresh!=null) guide=fresh
+            next=guide.next ?: 0
+            progress=marks
+            val start=guide.focus(marks,saved)
+            when {
+                last==0 -> {
+                    number=1
+                    screen(name,"AniList  ·  No released episodes yet") {
+                        note("This entry is listed as upcoming.")
+                        action("Refresh AniList") { readGuide(null) }
+                        action("Back") { finish() }
+                    }
                 }
-            } else {
-                next = point.next
-                total = point.total ?: total
-                unaired = point.unaired ?: unaired
-                begin(saved)
+                guide.film || reopen -> find(start)
+                else -> browse(start)
             }
         }
     }
 
-    private fun begin(saved: Int?) {
-        if (saved!=null && saved<=last) return find(saved)
-        if (next>last || last<=0) {
-            number = last.coerceAtLeast(1)
-            screen(name,if (total!=null && next>requireNotNull(total)) "All listed episodes completed." else "Caught up with the available episodes.") {
-                if (last>0) action("Review episode $last") { find(last) }
-                if (last>1) action("Watch from the beginning") { find(1) }
-                if (last>0) navigate(false)
-                action("Back") { finish() }
-            }
-            return
+    private fun browse(at: Int?=null) {
+        if (!sameViewer()) return finish()
+        current=null
+        visible=null
+        returning=false
+        inList=true
+        subpage=false
+        number=guide.focus(progress,at)
+        browser=AnimeEpisodeBrowser(this,tv,guide,progress,number,{ n ->
+            if (n<=last) find(n)
+            else android.widget.Toast.makeText(this,"AniList lists episode $n as upcoming.",android.widget.Toast.LENGTH_SHORT).show()
+        },{ jump(browser?.selected ?: number) }).also { it.display() }
+    }
+
+    private fun returnToList() {
+        val selected = number
+        returning=true
+        screen(name,"Updating your place…") {}
+        load("Reading saved progress…",{ local.read(anime) }) {
+            if (!sameViewer()) return@load finish()
+            val advanced = it[selected]?.done==true && progress[selected]?.done!=true
+            progress=it
+            browse(if (advanced) null else selected)
         }
-        find(next.coerceAtLeast(1))
+    }
+
+    private fun jump(from: Int) {
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = from.toString()
+        }
+        AlertDialog.Builder(this).setTitle("AniList episode  ·  1–$last").setView(input)
+            .setOnKeyListener(RemoteGuard()).setPositiveButton("Go") { _,_ ->
+                val n = input.text.toString().toIntOrNull() ?: 0
+                if (n in 1..last) {
+                    if (inList) browse(n) else find(n)
+                } else android.widget.Toast.makeText(this,"Choose an available episode.",android.widget.Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Cancel",null).show()
     }
 
     override fun onRestart() {
         super.onRestart()
-        if (viewer!=account.connectionKey()) return finish()
+        if (!sameViewer()) return finish()
         current?.let { if (AnimeBinding.permits(this,it.title)) show(it) else find(number) }
         visible?.let { (binding,rows,start) ->
             if (AnimeBinding.get(this,anime)?.token==binding.token) episodes(binding,rows,start) else home()
@@ -119,33 +167,39 @@ internal class AnimeMappingActivity : ServiceScreen() {
     private var current: AnimeRoute? = null
 
     override fun onSaveInstanceState(outState: Bundle) {
-        if (current!=null) outState.putInt("number",number)
+        outState.putInt("number",browser?.selected ?: number)
+        outState.putBoolean("detail",!inList && current!=null)
         super.onSaveInstanceState(outState)
     }
 
     private fun find(n: Int) {
         if (n !in 1..minOf(total ?: 10000,10000)) return message("Enter a listed AniList episode.")
-        if (viewer!=account.connectionKey()) return finish()
+        if (!sameViewer()) return finish()
+        browser = null
+        inList = false
+        opened = true
         number = n
         current = null
         visible = null
         subpage = false
         if (n>=unaired) return missing("AniList lists this episode as upcoming.")
         if (!client.connected && routes.reusable(anime,n)==null)
-            return missing("Connect TMDb to check the exact series and release date.")
+            return missing("AniList numbering  ·  No linked TV edition")
         screen(name,"AniList #$anime  ·  Episode $number") {
             note("Checking the episode and edition. Back cancels.")
         }
         load("Matching episode $n…",{
             runCatching { resolver.resolve(anime,n) }
         }) { result ->
+            if (!sameViewer()) return@load finish()
             val route = result.getOrNull()
             when {
-                result.isFailure -> missing("Couldn’t check the metadata. Check your connection or try again.")
-                route==null -> missing("No single verified match. Try the full list or choose the edition once.")
+                result.isFailure -> missing("TV metadata is unavailable. AniList sources are still available.")
+                route==null -> missing("No unique TV match. Use the AniList entry or review the TV mapping.")
                 route.title.released==false -> missing("TMDb lists this episode as upcoming.",allowDirect=false)
                 else -> {
-                    if (route.title.absolute!=null && !route.correction) routes.save(route)
+                    if (route.title.absolute!=null && !route.correction && route.revision!=null &&
+                        !routes.permits(route.title)) routes.save(route)
                     if (AnimeBinding.permits(this,route.title)) show(route)
                     else missing("The saved match changed. Check this episode again.")
                 }
@@ -154,23 +208,25 @@ internal class AnimeMappingActivity : ServiceScreen() {
     }
 
     private fun directAnime(film: Boolean) {
-        if (account.connectionKey()!=viewer || number !in 1..last || (film && number!=1)) return
+        if (!sameViewer() || number !in 1..last || (film && number!=1)) return
         startActivity(Intent(this,TitleSourcesActivity::class.java)
             .putExtra("anime_only",anime).putExtra("anime_number",if (film) 0 else number)
-            .putExtra("title",name).putExtra("search_alias",intent.getStringExtra("romaji"))
-            .putExtra("search_mal",intent.getIntExtra("mal_id",0)))
+            .putExtra("title",name).putExtra("search_alias",guide.entry.romaji)
+            .putExtra("search_mal",guide.entry.malId ?: 0)
+            .putExtra("release_year",guide.entry.year ?: 0)
+            .putExtra("anilist_released",guide.released(number)==true && film==guide.film)
+            .putExtra("anime_scope",local.scope))
     }
 
     private fun missing(why: String,allowDirect: Boolean=true) {
-        screen(name,"AniList #$anime  ·  Episode $number") {
-            note(why)
+        screen(name,episodeHeading(),"native") {
             if (number<unaired) {
                 if (allowDirect && number in 1..last) {
-                    action("Find direct anime sources  ·  Episode $number") { directAnime(false) }
-                    if (number==1 && (total==null || total==1))
+                    nativeAction()
+                    if (number==1 && (total==null || total==1) && guide.entry.format==null)
                         action("Find direct anime sources  ·  Film") { directAnime(true) }
-                    note("Choose the file yourself. Direct search won’t save a match or update watch history.")
                 }
+                note(why)
                 if (!client.connected) action("Connect TMDb") {
                     startActivity(Intent(this@AnimeMappingActivity,TmdbActivity::class.java))
                 }
@@ -178,8 +234,20 @@ internal class AnimeMappingActivity : ServiceScreen() {
                 action("Try again") { find(number) }
                 action("Correct this match") { home() }
             }
+            if (number>=unaired) note(why)
             navigate()
         }
+    }
+
+    private fun episodeHeading() = listOfNotNull("AniList",guide.entry.year?.toString(),
+        if (guide.film) "Film" else "Episode $number",guide.names[number]).joinToString("  ·  ")
+
+    private fun android.widget.LinearLayout.nativeAction() {
+        action(if (guide.film) "Find AniList film sources" else "Find AniList sources  ·  Episode $number","native") {
+            directAnime(guide.film)
+        }
+        note(if (guide.released(number)==true) "Verified anime files can save your place locally. Other sources need confirmation."
+            else "Release unconfirmed. Choose a direct file manually. History stays unchanged.")
     }
 
     private fun android.widget.LinearLayout.mappingList() {
@@ -194,15 +262,11 @@ internal class AnimeMappingActivity : ServiceScreen() {
         if (offerNext && number<last)
             action("Next  ·  AniList ${number+1}") { find(number+1) }
         if (number>1) action("Previous  ·  AniList ${number-1}") { find(number-1) }
-        if (total!=1) action("Jump to an AniList episode") {
-            val input = android.widget.EditText(this@AnimeMappingActivity).apply {
-                inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                hint = number.toString()
-            }
-            AlertDialog.Builder(this@AnimeMappingActivity).setTitle("AniList episode").setView(input)
-                .setPositiveButton("Find") { _,_ -> find(input.text.toString().toIntOrNull() ?: 0) }
-                .setNegativeButton("Cancel",null).show()
+        if (!guide.film) {
+            action("All AniList episodes") { returnToList() }
+            if (last>1) action("Jump to an AniList episode") { jump(number) }
         }
+        if (!guide.refreshed) action("Refresh AniList details") { readGuide(number,true) }
     }
 
     private fun show(route: AnimeRoute) {
@@ -210,7 +274,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         visible = null
         subpage = false
         val t = route.title
-        val checked = t.released==true
+        val checked = t.released==true && number in 1..last
         val store = LocalProgress(this)
         val watched = store.finished(t)
         val code = if (t.series) "S${t.season} E${t.episode}" else "Film"
@@ -220,7 +284,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
             t.series -> "Play episode $number"
             else -> "Choose film source"
         }
-        screen(name,"AniList #$anime  ·  $number  →  ${Edition.label(t)}  ·  $code  ·  ${t.title}") {
+        screen(name,episodeHeading()) {
             val continueHere = watched && checked && t.series && number<last
             if (continueHere) {
                 val local = if (t.absolute!=null) store.resumeAnimeAt(anime,number,last) else null
@@ -238,6 +302,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
             t.overview?.takeIf { it.isNotBlank() }?.let { note(it) }
             val provider = if (t.lookupEpisode!=null) "  ·  Provider S${t.lookupSeason} E${t.lookupEpisode}" else ""
             val tvdb = if (t.tvdbEpisode!=null) "  ·  TVDB S${t.tvdbSeason} E${t.tvdbEpisode}" else ""
+            nativeAction()
+            note("TV match  ·  ${Edition.label(t)}  ·  $code  ·  ${t.title}")
             note("${route.origin}  ·  TMDb ${t.tmdbId}  ·  ${t.imdbId}$provider$tvdb")
             val owner = account.connectionKey()
             if (watched && owner!=null && owner==viewer && checked && number>=next) action("Update AniList through episode $number") {
@@ -248,7 +314,12 @@ internal class AnimeMappingActivity : ServiceScreen() {
                         load("Updating AniList…",{
                             if (!AnimeBinding.permits(applicationContext,t)) throw ServiceError("The match changed.")
                             account.markThrough(anime,n,owner)
-                        }) { next=n+1; show(route); message("Saved on AniList through episode $n.") }
+                        }) {
+                            next=n+1
+                            guide=guide.copy(entry=guide.entry.copy(next=next))
+                            show(route)
+                            message("Saved on AniList through episode $n.")
+                        }
                     }.setNegativeButton("Cancel",null).show()
             }
             navigate(!continueHere)
@@ -311,8 +382,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
             if (existing!=null) {
                 note("${Edition.label(existing.show)} · S${existing.season} E${existing.first}–${existing.first+existing.count-1}")
                 action("Choose episode") {
-                    load("Loading episodes…",{ client.episodes(requireNotNull(existing.show.tmdbId),existing.show,existing.season) }) {
-                        episodes(existing,it,0)
+                    load("Loading episodes…",{ client.episodes(requireNotNull(existing.show.tmdbId),existing.show,existing.season,uniqueOnly=true) }) {
+                        episodes(existing,it,-1)
                     }
                 }
                 action("Forget this match") { AnimeBinding.remove(this@AnimeMappingActivity,anime); home() }
@@ -344,7 +415,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
                     screen(Edition.label(show),"Select the matching season for $name") {
                         if (numbers.isEmpty()) note("No numbered seasons found.")
                         for (s in numbers) action(if (s==0) "Specials" else "Season $s") {
-                            load("Checking episode numbers…",{ client.episodes(m.id,show,s) }) { rows -> assign(show,s,rows) }
+                            load("Checking episode numbers…",{ client.episodes(m.id,show,s,uniqueOnly=true) }) { rows -> assign(show,s,rows) }
                         }
                         action("Back to matches") { choose(results) }
                     }
@@ -382,7 +453,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
                             if (local) "Search as season 1, episodes 1–$count." else "Search using the TV numbers.")
                         .setPositiveButton("Confirm match") { _,_ ->
                             binding.save(this@AnimeMappingActivity)
-                            episodes(binding,rows,0)
+                            episodes(binding,rows,-1)
                         }.setNegativeButton("Cancel",null).show()
                 }
             }
@@ -416,14 +487,18 @@ internal class AnimeMappingActivity : ServiceScreen() {
         }
     }
 
-    private fun episodes(binding: AnimeBinding,rows: List<PlaybackTitle>,start: Int) {
+    private fun episodes(binding: AnimeBinding,rows: List<PlaybackTitle>,pageStart: Int) {
         subpage = true
-        visible = Triple(binding,rows,start)
         val list = rows.mapNotNull(binding::map).filter { AnimeBinding.permits(this,it) }.sortedBy { it.episode }
+        val at = list.indexOfFirst { it.absolute==number }.coerceAtLeast(0)
+        val start = if (pageStart<0) at/40*40 else pageStart
+        val selected = if (at in start until start+40) at else start
+        visible = Triple(binding,rows,start)
         val progress = LocalProgress(this)
         progress.remember(list)
         val resume = progress.nextEpisode(list)
-        screen(name,"${Edition.label(binding.show)} · AniList numbers on the left. Choose a source to confirm the file.") {
+        screen(name,"${Edition.label(binding.show)} · AniList numbers on the left. Choose a source to confirm the file.",
+            list.getOrNull(selected)?.providerId) {
             val preferred = resume ?: list.firstOrNull { (it.episode ?: 0)-binding.first+1==next && !progress.finished(it) }
             if (preferred!=null && preferred.released==true && (preferred.episode ?: 0)-binding.first+1 < unaired)
                 action("Continue  ·  ${preferred.title}") { playMapped(preferred) }
@@ -450,7 +525,11 @@ internal class AnimeMappingActivity : ServiceScreen() {
                                     if (AnimeBinding.get(applicationContext,anime)?.token!=binding.token || routes.get(anime,n)?.correction==true)
                                         throw ServiceError("Confirm the anime match again.")
                                     account.markThrough(anime,n,owner)
-                                }) { message("AniList saved through episode $n.") }
+                                }) {
+                                    next=n+1
+                                    guide=guide.copy(entry=guide.entry.copy(next=next))
+                                    message("AniList saved through episode $n.")
+                                }
                             }.show()
                     }.setNegativeButton("Cancel",null).show()
             }
@@ -459,12 +538,12 @@ internal class AnimeMappingActivity : ServiceScreen() {
     }
 
     private fun launchSources(t: PlaybackTitle,manual: Boolean) {
-        if (account.connectionKey()!=viewer) return finish()
-        val canContinue = t.series && t.absolute==number && number<last && t.released==true
+        if (!sameViewer()) return finish()
+        val canContinue = current?.title==t && t.series && t.absolute==number && number<last && t.released==true
         startActivityForResult(TitleSourcesActivity.intent(this,t,manual)
-            .putExtra("search_alias",intent.getStringExtra("romaji").orEmpty().ifBlank { name })
+            .putExtra("search_alias",guide.entry.romaji.orEmpty().ifBlank { name })
             .putExtra("search_anime",name)
-            .putExtra("search_mal",intent.getIntExtra("mal_id",0))
+            .putExtra("search_mal",guide.entry.malId ?: 0)
             .putExtra("find_next_anime",canContinue),FIND_NEXT)
     }
 
@@ -486,12 +565,18 @@ internal class AnimeMappingActivity : ServiceScreen() {
     @Deprecated("Fire TV remote")
     override fun onBackPressed() {
         cancelRequest()
-        if (subpage) find(number) else finish()
+        when {
+            subpage -> find(number)
+            inList || guide.film || last==0 || !opened || returning -> finish()
+            else -> returnToList()
+        }
     }
 
     companion object {
         private const val FIND_NEXT = 981
         fun request(context: Context,title: AnimeTitle) = Intent(context,AnimeMappingActivity::class.java)
+            .putExtra("format",title.format).putExtra("status",title.status).putExtra("year",title.year ?: 0)
+            .putExtra("viewer",AniListClient(context).connectionKey())
             .putExtra("romaji",title.romaji).putExtra("mal_id",title.malId ?: 0)
             .putExtra("id",title.id).putExtra("name",title.title).putExtra("total",title.total ?: 0)
             .putExtra("next",title.next ?: 0).putExtra("unaired",title.unaired ?: Int.MAX_VALUE)

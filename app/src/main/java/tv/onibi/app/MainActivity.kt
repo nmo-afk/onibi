@@ -894,7 +894,7 @@ class MainActivity : Activity() {
         val action = when {
             checking -> "Checking title…"
             !item.fromAccount -> "Play preview"
-            playable == null && anime -> "Find my next episode"
+            playable == null && anime -> if (item.animeFormat=="MOVIE") "Open film" else "Browse episodes"
             playable == null -> "Find the right title"
             item.kind == ItemKind.SHOW -> "Browse episodes"
             item.progressPercent != null -> "Resume"
@@ -907,7 +907,8 @@ class MainActivity : Activity() {
                 playable == null && anime -> {
                     val id = item.id.substringAfter("anilist:","").toIntOrNull()
                     if (id!=null) startActivity(AnimeMappingActivity.request(this,AnimeTitle(id,item.title,item.description,
-                        item.subtitle,item.posterUrl,item.backdropUrl,item.tags,item.total,item.next,item.unaired,item.romaji,item.malId)))
+                        item.subtitle,item.posterUrl,item.backdropUrl,item.tags,item.total,item.next,item.unaired,item.romaji,item.malId,
+                        item.year,item.airingAt,item.animeFormat,item.animeStatus)))
                     else startActivity(Intent(this,AniListActivity::class.java))
                 }
                 playable == null -> startActivity(TitleRecoveryActivity.request(this,item))

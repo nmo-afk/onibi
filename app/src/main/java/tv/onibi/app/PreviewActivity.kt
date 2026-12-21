@@ -123,10 +123,15 @@ class PreviewActivity : Activity() {
     private var lastSavedPosition = -1L
     private val accountKey by lazy { tracker.connectionKey() }
     private val progressStore by lazy { LocalProgress(this,accountKey) }
+    private val nativeAnime by lazy { intent.getIntExtra("native_anime",0).takeIf { it>0 &&
+        !live && intent.getBooleanExtra("anime_playback",false) && !intent.hasExtra(EXTRA_TRAKT_IMDB) } }
+    private val nativeNumber by lazy { intent.getIntExtra("native_episode",0) }
+    private val animeProgress by lazy { AnimeProgress(applicationContext) }
     private val sample = object : Runnable {
         override fun run() {
             val active = player ?: return
-            val title = trackedTitle ?: return
+            val title = trackedTitle
+            if (title==null && nativeAnime==null) return
             if (!active.isPlaying || !rendered) return
             val now = SystemClock.elapsedRealtime()
             val current = active.currentPosition
@@ -137,7 +142,7 @@ class PreviewActivity : Activity() {
             }
             previousPosition = current
             previousTime = now
-            if (!remembered && viewingMs >= 10_000 && accountKey==tracker.connectionKey() &&
+            if (title!=null && !remembered && viewingMs >= 10_000 && accountKey==tracker.connectionKey() &&
                 (title.absolute==null || progressStore.sameViewer()) && AnimeBinding.permits(this@PreviewActivity,title)) {
                 remembered = true
                 val working = if (intent.getBooleanExtra("learn_pack",false) && !forgotPack)
@@ -159,12 +164,16 @@ class PreviewActivity : Activity() {
         if (lastSavedPosition==active.currentPosition) return
         lastSavedPosition=active.currentPosition
         trackedTitle?.let { progressStore.save(it,active.currentPosition,active.duration) }
+        nativeAnime?.let { id ->
+            if (intent.getStringExtra("anime_scope")==animeProgress.scope)
+                animeProgress.save(id,nativeNumber,active.currentPosition,active.duration)
+        }
     }
 
     private fun observePlaying() {
         panel.removeCallbacks(sample)
         previousTime = -1
-        if (rendered && player?.isPlaying == true && trackedTitle != null) sample.run()
+        if (rendered && player?.isPlaying == true && (trackedTitle!=null || nativeAnime!=null)) sample.run()
     }
 
     private val guideWorker = Executors.newSingleThreadExecutor()
@@ -343,6 +352,11 @@ class PreviewActivity : Activity() {
         }
         if (intent.hasExtra(EXTRA_TRAKT_IMDB) && (trackedTitle==null || tracker.connectionKey()!=accountKey ||
             trackedTitle?.let { !AnimeBinding.permits(this,it) || (it.absolute!=null && !progressStore.sameViewer()) }==true)) {
+            finish()
+            return
+        }
+        if (nativeAnime!=null && (nativeNumber !in 1..10000 || !animeProgress.current() ||
+            animeProgress.scope!=intent.getStringExtra("anime_scope"))) {
             finish()
             return
         }
@@ -617,9 +631,11 @@ class PreviewActivity : Activity() {
         val client = tracker
         val key = accountKey ?: return false
         if (!AnimeBinding.permits(this,entry) || (entry.absolute!=null && !progressStore.sameViewer())) return false
-        // Keep AniList progress local when the remote show's episode order isn't corroborated.
+        // Retain the canonical TV route for explicitly confirmed seasons. Automatic
+        // mappings still require corroborating TVDB coordinates before scrobbling.
         if (entry.series && entry.absolute!=null &&
-            (entry.tvdbSeason!=entry.season || entry.tvdbEpisode!=entry.episode)) return false
+            (entry.tvdbSeason!=entry.season || entry.tvdbEpisode!=entry.episode) &&
+            entry.anime?.let { AnimeBinding.get(this,it)?.token }!=entry.mapping) return false
         val duration = session.duration
         if (duration <= 0) return false
         val progress = session.currentPosition * 100.0 / duration.toDouble()

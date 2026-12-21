@@ -177,7 +177,7 @@ internal fun libraryMatches(
     prepare: (StreamChoice) -> StreamChoice? = { it }
 ): List<StreamChoice> {
     val name = searchText(Edition.name(title))
-    val aliases = if (title.anime!=null && title.mapping!=null)
+    val aliases = if (title.anime!=null && (title.mapping!=null || title.animeOnly))
         listOfNotNull(title.animeName,title.animeAlias).map(::searchText).filter { it.isNotBlank() && it!=name }
         else emptyList()
     fun relevant(clean: String) = (name.isNotBlank() && " $name " in " $clean ") ||
@@ -192,12 +192,14 @@ internal fun libraryMatches(
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val clean = searchText(file.name)
             val aliasOnly = !relevant(clean) && !relevant(parent)
-            if (aliasOnly && aliases.none { " $it " in " $clean " || " $it " in " $parent " }) return@mapNotNull null
+            if (aliasOnly && aliases.none { " $it " in " $clean " || " $it " in " $parent " } &&
+                !(title.animeOnly && AnimeEvidence.tagged(item.name,file.name))) return@mapNotNull null
             if (!title.series && seriesCode.containsMatchIn(clean)) return@mapNotNull null
-            val match = FileEvidence.match(title,item.name,file) ?: return@mapNotNull null
+            val match = (if (title.animeOnly) AnimeEvidence.library(title,item.name,file)
+                else FileEvidence.match(title,item.name,file)) ?: return@mapNotNull null
             val pixels = StreamSources.pixels(file.name) ?: StreamSources.pixels(item.name)
             if (limit > 0 && (pixels ?: 0) > limit) return@mapNotNull null
-            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = if (aliasOnly) Match.UNKNOWN else match,
+            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = if (aliasOnly && !title.animeOnly) Match.UNKNOWN else match,
                 fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex,cloudKind=item.kind,
                 cloudPack=if (aliasOnly) null else pack,seasonFiles=!aliasOnly && seasonFiles)
         }

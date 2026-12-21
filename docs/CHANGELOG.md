@@ -1,5 +1,12 @@
 # Onibi — Changelog
 
+## 1.0.7-step03 · 21 December 2026 · Development build
+
+- Open AniList entries at the viewer’s current episode. Jump with Menu, scroll long lists and keep sequels, films and specials separate.
+- Verify the selected episode against corrections and saved season offsets before using TV metadata. Reuse one AniBridge entry across the active series.
+- Offer anime ID searches when a TV match is unavailable. Keep TorBox first for confirmed releases and enforce file-level checks before recording local progress.
+- See [Step 3 packages and pending verification](BUILD_1.0.7-step03.md).
+
 ## 1.0.7-step02 · 21 December 2026 · Development build
 
 - Remember a verified working pack after ten seconds of viewing. Keep manual pins and recheck each new episode.
