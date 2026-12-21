@@ -173,22 +173,26 @@ internal class EasynewsFileSource(app: Context,scope: String,target: String) : M
     { Easynews.authorization(app,scope,target) },Easynews::mediaRedirect)
 
 @OptIn(UnstableApi::class)
-internal class AnimeFileSource(site: AnimeSite,target: String) : MemberFileSource(target,{
-    if (site.address(target)!=target) throw IOException("Invalid episode video")
-    StreamSources.checkPause(target)
-    null
-},limitSite=true)
+internal class AnimeFileSource(site: AnimeSite,target: String) : MemberFileSource(target,{ null },site=site)
+
+internal class VideoResponseError(val status: Int) : IOException("The server could not play this file directly.")
 
 @OptIn(UnstableApi::class)
 internal open class MemberFileSource(private val target: String,private val authorization: ()->String?,
-    private val mediaRedirect: ((String)->String?)?=null,private val limitSite: Boolean=false) : BaseDataSource(true) {
+    private val mediaRedirect: ((String)->String?)?=null,private val site: AnimeSite?=null) : BaseDataSource(true) {
     private var connection: HttpURLConnection? = null
     private var body: InputStream? = null
     private var remaining = C.LENGTH_UNSET.toLong()
-    override fun getUri(): Uri? = if (body!=null) Uri.parse(target) else null
+    private var current: Uri? = null
+    override fun getUri(): Uri? = if (body!=null) current else null
     override fun open(dataSpec: DataSpec): Long {
-        if (dataSpec.uri.toString()!=target || dataSpec.httpMethod!=DataSpec.HTTP_METHOD_GET)
+        val address = dataSpec.uri.toString()
+        // Check every HLS playlist, key and segment. Member credentials remain single-file only.
+        if (dataSpec.httpMethod!=DataSpec.HTTP_METHOD_GET ||
+            (if (site==null) address!=target else site.address(address,ownQuery=true)!=address))
             throw IOException("Invalid video request")
+        if (site!=null) StreamSources.checkPause(address)
+        current = dataSpec.uri
         transferInitializing(dataSpec)
         val start = dataSpec.position
         fun connect(address: String,auth: String?): HttpURLConnection {
@@ -206,7 +210,7 @@ internal open class MemberFileSource(private val target: String,private val auth
             return http
         }
         try {
-            var http = connect(target,authorization())
+            var http = connect(address,authorization())
             if (mediaRedirect!=null && http.responseCode in listOf(301,302,303,307,308)) {
                 val next = mediaRedirect(http.getHeaderField("Location").orEmpty())
                     ?: throw IOException("The download address is unavailable.")
@@ -215,10 +219,11 @@ internal open class MemberFileSource(private val target: String,private val auth
             }
             val status = http.responseCode
             if (status==429) {
-                if (mediaRedirect==null && !limitSite) throw ProviderPause()
-                StreamSources.pause(target,OnibiHttp.retryAfterSeconds(http.getHeaderField("Retry-After")))
+                if (mediaRedirect==null && site==null) throw ProviderPause()
+                StreamSources.pause(address,OnibiHttp.retryAfterSeconds(http.getHeaderField("Retry-After")))
             }
-            if (status !in listOf(200,206) || start>0 && status!=206 ||
+            if (status !in listOf(200,206)) throw VideoResponseError(status)
+            if (start>0 && status!=206 ||
                 status==206 && !http.getHeaderField("Content-Range").orEmpty().startsWith("bytes $start-"))
                 throw IOException("The server could not play this file directly.")
             remaining = if (dataSpec.length>=0) dataSpec.length else http.contentLengthLong

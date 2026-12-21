@@ -11,4 +11,6 @@
 *.p12
 *.apk
 !/dist/Onibi-1.0.4-dev.apk
+!/dist/Onibi-1.0.5-dev.apk
+!/dist/Onibi-Playback-1.0.5-dev.apk
 /signing.properties

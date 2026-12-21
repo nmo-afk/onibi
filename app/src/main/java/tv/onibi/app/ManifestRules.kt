@@ -16,9 +16,9 @@ internal class ManifestRules private constructor(private val streams: List<Rule>
     fun supports(t: PlaybackTitle) = route(t)!=null
     fun route(t: PlaybackTitle): ManifestRoute? {
         // Maintain the existing IMDb route whenever a provider accepts it. No fallback fan-out.
-        if (streams.any { it.accepts(t.providerType,t.lookupId) }) return ManifestRoute(t.providerType,t.lookupId)
-        val anime = t.anime?.takeIf { it>0 && t.mapping!=null } ?: return null
-        val suffix = if (!t.series) "" else ":"+(t.absolute?.takeIf { it in 1..10000 } ?: return null)
+        if (!t.animeOnly && streams.any { it.accepts(t.providerType,t.lookupId) }) return ManifestRoute(t.providerType,t.lookupId)
+        val anime = t.anime?.takeIf { it>0 && (t.mapping!=null || t.animeOnly) } ?: return null
+        val suffix = if (!t.animeEpisode) "" else ":"+(t.absolute?.takeIf { it in 1..10000 } ?: return null)
         val ids = listOf("anilist" to anime,"mal" to t.malId,"kitsu" to t.kitsuId)
         for (type in listOf(t.providerType,"anime")) for ((namespace,number) in ids) {
             if (number==null || number<=0) continue

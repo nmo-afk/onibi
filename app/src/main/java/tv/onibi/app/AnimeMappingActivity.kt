@@ -112,6 +112,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         }
     }
 
+    private val resolver by lazy { AnimeResolver(applicationContext,client) }
     private val routes by lazy { AnimeRoutes(applicationContext) }
     private val index by lazy { AnimeIndex(applicationContext) }
     private var number = 1
@@ -130,19 +131,19 @@ internal class AnimeMappingActivity : ServiceScreen() {
         visible = null
         subpage = false
         if (n>=unaired) return missing("AniList lists this episode as upcoming.")
-        if (!client.connected && routes.get(anime,n)?.correction!=true)
+        if (!client.connected && routes.reusable(anime,n)==null)
             return missing("Connect TMDb to check the exact series and release date.")
         screen(name,"AniList #$anime  ·  Episode $number") {
             note("Checking the episode and edition. Back cancels.")
         }
         load("Matching episode $n…",{
-            runCatching { AnimeResolver(applicationContext,client).resolve(anime,n) }
+            runCatching { resolver.resolve(anime,n) }
         }) { result ->
             val route = result.getOrNull()
             when {
                 result.isFailure -> missing("Couldn’t check the metadata. Check your connection or try again.")
                 route==null -> missing("No single verified match. Try the full list or choose the edition once.")
-                route.title.released==false -> missing("TMDb lists this episode as upcoming.")
+                route.title.released==false -> missing("TMDb lists this episode as upcoming.",allowDirect=false)
                 else -> {
                     if (route.title.absolute!=null && !route.correction) routes.save(route)
                     if (AnimeBinding.permits(this,route.title)) show(route)
@@ -152,10 +153,24 @@ internal class AnimeMappingActivity : ServiceScreen() {
         }
     }
 
-    private fun missing(why: String) {
+    private fun directAnime(film: Boolean) {
+        if (account.connectionKey()!=viewer || number !in 1..last || (film && number!=1)) return
+        startActivity(Intent(this,TitleSourcesActivity::class.java)
+            .putExtra("anime_only",anime).putExtra("anime_number",if (film) 0 else number)
+            .putExtra("title",name).putExtra("search_alias",intent.getStringExtra("romaji"))
+            .putExtra("search_mal",intent.getIntExtra("mal_id",0)))
+    }
+
+    private fun missing(why: String,allowDirect: Boolean=true) {
         screen(name,"AniList #$anime  ·  Episode $number") {
             note(why)
             if (number<unaired) {
+                if (allowDirect && number in 1..last) {
+                    action("Find direct anime sources  ·  Episode $number") { directAnime(false) }
+                    if (number==1 && (total==null || total==1))
+                        action("Find direct anime sources  ·  Film") { directAnime(true) }
+                    note("Choose the file yourself. Direct search won’t save a match or update watch history.")
+                }
                 if (!client.connected) action("Connect TMDb") {
                     startActivity(Intent(this@AnimeMappingActivity,TmdbActivity::class.java))
                 }

@@ -88,14 +88,14 @@ internal class TmdbClient(
         }
     }
 
-    fun title(tmdbId: Int?, imdbId: String?, isTv: Boolean, includeImages: Boolean = false): TmdbTitle? {
+    fun title(tmdbId: Int?, imdbId: String?, isTv: Boolean, includeImages: Boolean = false, refresh: Boolean = false): TmdbTitle? {
         val id = tmdbId?.takeIf { it > 0 }
         val imdb = imdbId?.takeIf(IMDB_ID::matches)
         if (id == null && imdb == null) return null
         val token = currentToken()
         val connection = token?.let(::keyFor) ?: backendKey ?: return null
         val lookup = Lookup(connection, id, imdb, isTv, includeImages)
-        synchronized(cacheLock) {
+        if (!refresh) synchronized(cacheLock) {
             val cached = titles[lookup]
             if (cached != null) {
                 if (System.nanoTime() - cached.fetchedAt < CACHE_DURATION) return cached.value

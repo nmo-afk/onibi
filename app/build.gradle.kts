@@ -32,8 +32,8 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10004
-        versionName = "1.0.4-dev"
+        versionCode = 10005
+        versionName = "1.0.5-dev"
         resValue("string", "app_name", "Onibi")
         // Both APKs use the same public discovery and pairing settings.
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
@@ -47,6 +47,13 @@ android {
     buildTypes {
         release {
             isDebuggable = false
+        }
+        // A non-debuggable build for devices that still have a differently signed Onibi.
+        create("playback") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".playback"
+            resValue("string", "app_name", "Onibi Playback")
+            matchingFallbacks += listOf("release")
         }
         debug {
             if (sideBySide) {

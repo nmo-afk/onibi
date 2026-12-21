@@ -844,7 +844,7 @@ class MainActivity : Activity() {
     }
 
     private fun detail(content: LinearLayout, rows: MutableList<List<View>>, item: MediaItem): View {
-        val playable = item.imdbId?.let {
+        val playable = item.imdbId?.takeIf { it.matches(Regex("tt[0-9]{6,12}")) }?.let {
             PlaybackTitle(item.title,item.subtitle,it,item.season,item.episode,item.progressPercent,item.year,item.tmdbId,
                 item.released,item.progressTime,item.lookupSeason,item.lookupEpisode,item.anime,item.mapping,item.absolute,item.tvdbSeason,item.tvdbEpisode)
         }
@@ -855,7 +855,7 @@ class MainActivity : Activity() {
             checking -> "Checking title…"
             !item.fromAccount -> "Play preview"
             playable == null && anime -> "Find my next episode"
-            playable == null -> "Back"
+            playable == null -> "Find the right title"
             item.kind == ItemKind.SHOW -> "Browse episodes"
             item.progressPercent != null -> "Resume"
             else -> "Play"
@@ -870,10 +870,7 @@ class MainActivity : Activity() {
                         item.subtitle,item.posterUrl,item.backdropUrl,item.tags,item.total,item.next,item.unaired,item.romaji,item.malId)))
                     else startActivity(Intent(this,AniListActivity::class.java))
                 }
-                playable == null -> {
-                    @Suppress("DEPRECATION")
-                    onBackPressed()
-                }
+                playable == null -> startActivity(TitleRecoveryActivity.request(this,item))
                 item.kind == ItemKind.SHOW -> startActivity(TraktActivity.showIntent(this, playable, item.tmdbId).withDiscovery(item))
                 else -> startActivity(TitleSourcesActivity.intent(this, playable).withDiscovery(item))
             }
@@ -888,7 +885,8 @@ class MainActivity : Activity() {
             rows += listOf(manual)
         } else {
             val note = if (checking) "Looking up the title ID for playback."
-                else if (item.fromAccount && playable == null) "Playback requires a verified source match."
+                else if (item.fromAccount && playable == null && !anime) "Missing playback ID. Find the edition, retry the lookup or open your library."
+                else if (item.fromAccount && playable == null) "Use your AniList number to find the episode."
                 else if (item.fromAccount) "Select a season and episode." else "Sample playback"
             content.addView(tv.label(note, 14, tv.muted), tv.wrap().apply { topMargin = tv.dp(12) })
         }

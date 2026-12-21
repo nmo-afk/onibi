@@ -47,6 +47,7 @@ internal object PlaybackLoadPolicy : DefaultLoadErrorHandlingPolicy() {
     fun status(error: Throwable): Int? = generateSequence(error) { it.cause }.take(10).firstNotNullOfOrNull {
         when (it) {
             is ProviderPause -> 429
+            is VideoResponseError -> it.status.takeIf { status -> status in 100..599 }
             is HttpDataSource.InvalidResponseCodeException -> it.responseCode
             else -> null
         }
@@ -109,6 +110,7 @@ class PreviewActivity : Activity() {
             }
         }
     }
+    private var lastHttp: Int? = null
     private var rendered = false
     private var viewingMs = 0L
     private var lastSave = 0L
@@ -136,7 +138,8 @@ class PreviewActivity : Activity() {
             if (!remembered && viewingMs >= 10_000 && accountKey==tracker.connectionKey() &&
                 (title.absolute==null || progressStore.sameViewer()) && AnimeBinding.permits(this@PreviewActivity,title)) {
                 remembered = true
-                intent.getStringExtra("source_hash")?.let { SourceMemory(this@PreviewActivity).remember(title,it) }
+                intent.getStringExtra("source_hash")?.let { SourceMemory(this@PreviewActivity).remember(title,it,
+                    intent.getStringExtra("winning_provider")) }
                 ViewingHistory(this@PreviewActivity).record(title.series,intent)
             }
             if (viewingMs-lastSave >= 15_000) {
@@ -290,6 +293,8 @@ class PreviewActivity : Activity() {
         if (player!=null || isFinishing) return
         if (issue == PlaybackIssue.RATE_LIMITED || (isTorBox && TorBoxRequests(applicationContext).blocked())) {
             issue = PlaybackIssue.RATE_LIMITED
+            if (!live) setResult(RESULT_CANCELED,Intent().putExtra("rate_limited",isTorBox)
+                .putExtra("playback_issue",PlaybackIssue.RATE_LIMITED.name))
             showPanel()
             return
         }
@@ -308,6 +313,7 @@ class PreviewActivity : Activity() {
             else runCatching { Uri.parse(OnibiHttp.parseUrl(streamUrl.orEmpty()).toString()) }.getOrNull()
         if (uri == null) {
             issue = PlaybackIssue.UNAVAILABLE
+            if (!live) setResult(RESULT_CANCELED,Intent().putExtra("playback_issue",PlaybackIssue.UNAVAILABLE.name))
             showPanel()
             return
         }
@@ -324,10 +330,11 @@ class PreviewActivity : Activity() {
         val news = intent.getStringExtra("news_scope")
         val siteName = intent.getStringExtra("anime_site")
         val site = AnimeSite.values().firstOrNull { it.name==siteName }
-        if ((siteName!=null && (jellyId!=null || news!=null || site?.address(uri.toString())!=uri.toString())) ||
+        if ((siteName!=null && (jellyId!=null || news!=null || site?.address(uri.toString(),ownQuery=true)!=uri.toString())) ||
             (jellyId!=null && authenticated==null) || (news!=null && (jellyId!=null ||
             !Easynews.validDownload(uri.toString()) || !Easynews.current(applicationContext,news)))) {
             issue = PlaybackIssue.UNAVAILABLE
+            if (!live) setResult(RESULT_CANCELED,Intent().putExtra("playback_issue",PlaybackIssue.UNAVAILABLE.name))
             showPanel()
             return
         }
@@ -344,7 +351,12 @@ class PreviewActivity : Activity() {
             else -> transport
         }
         val base = DefaultDataSource.Factory(this,httpFactory)
-        val input = if (live && channelIndex >= 0) androidx.media3.datasource.DataSource.Factory {
+        val input = if (site!=null) androidx.media3.datasource.ResolvingDataSource.Factory(base) { spec ->
+            val resource = spec.uri
+            if (site.address(resource.toString(),true)!=resource.toString() &&
+                !(resource.scheme=="content" && resource==externalText?.uri)) throw java.io.IOException("Invalid episode resource")
+            spec
+        } else if (live && channelIndex >= 0) androidx.media3.datasource.DataSource.Factory {
             LiveFormat(base.createDataSource()) { ambiguousLive }
         } else base
         ambiguousLive = uri.toString().takeIf { live && !correctedLive && !isHls(it,null) && !intent.getBooleanExtra("hls",false) }
@@ -362,7 +374,8 @@ class PreviewActivity : Activity() {
         playerView.player = session
         session.setAudioAttributes(AudioAttributes.DEFAULT, true)
         if (!live) session.setPlaybackSpeed(speed)
-        session.trackSelectionParameters = selectedTracks ?: PlaybackPreferences.defaults(this, session.trackSelectionParameters)
+        session.trackSelectionParameters = selectedTracks ?: PlaybackPreferences.defaults(this, session.trackSelectionParameters,
+            trackedTitle?.anime!=null || intent.getBooleanExtra("anime_playback",false))
         if (externalText != null && selectedTracks == null) enableText(session)
         session.addAnalyticsListener(object : AnalyticsListener {
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
@@ -382,6 +395,10 @@ class PreviewActivity : Activity() {
 
             override fun onRenderedFirstFrame() {
                 if (session !== player) return
+                if (!live && issue==null && !isFinishing) {
+                    setResult(RESULT_CANCELED)
+                    lastHttp = null
+                }
                 rendered = true
                 ambiguousLive = null
                 val now = SystemClock.elapsedRealtime()
@@ -439,15 +456,18 @@ class PreviewActivity : Activity() {
                     }
                 }
                 val failure = PlaybackIssue.classify(error.errorCode,http)
+                lastHttp = http?.takeIf { it in 100..599 }
+                val result = Intent().putExtra("playback_issue",failure.name).putExtra("http_status",lastHttp ?: 0)
+                if (!live) setResult(RESULT_CANCELED,result)
                 if (http==429 && isTorBox) {
                     val retry = generateSequence<Throwable>(error) { it.cause }.take(10)
                         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.headerFields
                         ?.entries?.firstOrNull { it.key.equals("Retry-After",true) }?.value?.firstOrNull()
                     TorBoxRequests(applicationContext).blockFor(OnibiHttp.retryAfterSeconds(retry))
-                    setResult(RESULT_CANCELED,Intent().putExtra("rate_limited",true))
+                    setResult(RESULT_CANCELED,result.putExtra("rate_limited",true))
                 }
                 if (!isTorBox && shouldSwitch(intent.getBooleanExtra("allow_next", false), rendered, failure)) {
-                    setResult(NEXT_SOURCE)
+                    setResult(NEXT_SOURCE,result)
                     finish()
                     return
                 }
@@ -699,7 +719,9 @@ class PreviewActivity : Activity() {
             "\nFirst offer ${intent.getLongExtra("offer_ms",0)} ms  ·  Choosing ${intent.getLongExtra("choice_ms",0)} ms  ·  Opening ${intent.getLongExtra("resolve_ms",0)} ms"
         val stages = listOfNotNull(preparedMs?.let { "Ready $it ms" },firstFrameAt?.let { "Player to picture $it ms" },
             recovery.takeIf { it.isNotEmpty() }).joinToString("  ·  ")
-        return listOf(stats.summary()+timing,stages,video).filter { it.isNotBlank() }.joinToString("\n")
+        val kind = SourceKind.values().firstOrNull { it.name==intent.getStringExtra("source_kind") }?.name
+        val detail = listOfNotNull(kind,issue?.message,lastHttp?.let { "HTTP $it" }).joinToString("  ·  ")
+        return listOf(stats.summary()+timing,stages,video,detail).filter { it.isNotBlank() }.joinToString("\n")
     }
 
     private fun chooseChannel(active: Player) {

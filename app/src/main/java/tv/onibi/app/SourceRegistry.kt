@@ -153,6 +153,7 @@ internal class SourceRegistry(private val app: Context) {
             .forEach { changes.remove(it) }
         changes.apply()
     }
+    val explicitOrder get() = remembered().isNotEmpty()
     private fun remembered() = runCatching {
         val keys = JSONArray(prefs.getString("order","[]"))
         (0 until keys.length()).map { keys.getString(it) }.distinct()
@@ -228,7 +229,9 @@ internal class SourceRegistry(private val app: Context) {
         prefs.edit().putBoolean("sources103/allow/$key/${category.name}",on).apply()
 
     fun permitted(source: Origin,t: PlaybackTitle) =
-        includes(source.key,VideoCategory.of(t)) && source.manifest?.rules?.supports(t)!=false &&
+        (!t.animeOnly || source.kind==SourceKind.SITE ||
+            source.kind==SourceKind.MANIFEST && source.manifest?.rules?.supports(t)==true) &&
+            includes(source.key,VideoCategory.of(t)) && source.manifest?.rules?.supports(t)!=false &&
             source.site?.supports(t)!=false &&
             source.index?.format?.accepts(VideoCategory.of(t))!=false &&
             (t.mapping!=null || (source.index?.format!=IndexFormat.SEADEX && source.index?.format!=IndexFormat.NNMCLUB))
@@ -253,11 +256,17 @@ internal class SourceRegistry(private val app: Context) {
                     }
                     SourceKind.MANIFEST -> {
                         val raw = manifestSearch.find(requireNotNull(source.manifest),t,requests)
-                        val hits = raw.map { file ->
+                        val hits = raw.mapNotNull { file ->
+                            if (t.animeOnly) {
+                                if (file.url?.startsWith("https://",true)!=true || file.torBoxStream || file.pending)
+                                    return@mapNotNull null
+                                return@mapNotNull file.copy(magnet=null,match=FileEvidence.provider(t,file,true))
+                            }
                             val saved = pack!=null && memory.packHash(file)==pack
                             file.copy(match=FileEvidence.provider(t,file,strict,saved))
                         }
-                        SourceResult(DiscoveryState.EMPTY,hits)
+                        if (t.animeOnly && raw.isNotEmpty() && hits.isEmpty()) SourceResult(DiscoveryState.UNSUPPORTED)
+                        else SourceResult(DiscoveryState.EMPTY,hits)
                     }
                     SourceKind.CLOUD -> {
                         val client = TorBoxClient(app)

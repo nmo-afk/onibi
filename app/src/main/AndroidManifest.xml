@@ -30,6 +30,7 @@
         <activity android:name=".SportsBoard" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".TeamsActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".VideoLibrary" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".TitleRecoveryActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".AnimeMappingActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".SearchActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".HomeRowsActivity" android:exported="false" android:screenOrientation="landscape" />

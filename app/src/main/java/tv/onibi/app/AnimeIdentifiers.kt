@@ -20,7 +20,7 @@ internal class AnimeIdentifiers(app: Context) {
 
     fun project(t: PlaybackTitle): PlaybackTitle {
         val anime = t.anime ?: return t
-        if (t.mapping==null || !installed) return t
+        if ((t.mapping==null && !t.animeOnly) || !installed) return t
         val ids = runCatching { read(anime) }.getOrNull() ?: return t
         if (t.malId!=null && ids.mal!=null && t.malId!=ids.mal) return t
         return t.copy(malId=t.malId ?: ids.mal,kitsuId=ids.kitsu)

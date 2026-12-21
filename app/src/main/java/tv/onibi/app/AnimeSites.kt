@@ -12,8 +12,8 @@ internal enum class AnimeSite(val label: String,val base: String) {
     WCO("WatchNixtoons2","https://www.wcostream.tv");
 
     val key get() = "site/${name.lowercase()}"
-    fun supports(t: PlaybackTitle) = (t.anime ?: 0)>0 && !t.mapping.isNullOrBlank() && t.released!=false &&
-        (!t.series || (t.absolute ?: 0) in 1..10000)
+    fun supports(t: PlaybackTitle) = (t.anime ?: 0)>0 && (!t.mapping.isNullOrBlank() || t.animeOnly) && t.released!=false &&
+        (!t.animeEpisode || (t.absolute ?: 0) in 1..10000)
 
     fun search(t: PlaybackTitle,group: RequestGroup): SourceResult {
         if (!supports(t)) return SourceResult(DiscoveryState.RESTRICTED)
@@ -86,7 +86,7 @@ internal enum class AnimeSite(val label: String,val base: String) {
                 val row = rows.optJSONObject(i) ?: continue
                 val session = (row.opt("session") as? String)?.takeIf { slug.matches(it) } ?: continue
                 val type = row.optString("type")
-                if (type.equals("movie",true) && t.series || type.equals("tv",true) && !t.series) continue
+                if (type.equals("movie",true) && t.animeEpisode || type.equals("tv",true) && !t.animeEpisode) continue
                 add("/anime/$session",listOf(row.optString("title"),row.optString("title_english")))
             }
         } else {
@@ -143,8 +143,8 @@ internal class AnimePage(val site: AnimeSite,val titleUrl: String,private val an
 
     internal fun destinations(t: PlaybackTitle,body: String): List<AnimeDestination> {
         if (!belongs(t)) throw CatalogueConflict()
-        val n = if (t.series) number ?: throw CatalogueConflict() else 1
-        val label = if (t.series) "Episode $n" else "Film"
+        val n = if (t.animeEpisode) number ?: throw CatalogueConflict() else 1
+        val label = if (t.animeEpisode) "Episode $n" else "Film"
         val found = linkedMapOf<String,AnimeDestination>()
         fun add(raw: String, description: String=label) {
             val url = site.address(raw) ?: return
@@ -229,15 +229,15 @@ internal class AnimePage(val site: AnimeSite,val titleUrl: String,private val an
         }
         for (attrs in attributes) {
             val src = AnimeSite.attr(attrs,"src") ?: continue
-            val url = site.address(src) ?: continue
+            val url = site.address(src,ownQuery=true) ?: continue
             val path = URI(url).path
             if (path.substringAfterLast('.').lowercase() !in extensions) continue
             if (promo.containsMatchIn(path) || promo.containsMatchIn(attrs) || FileEvidence.multiple(path)) continue
             val quality = AnimeSite.attr(attrs,"label") ?: AnimeSite.attr(attrs,"data-resolution").orEmpty()
-            val description = "${site.label} · ${selected.label} $quality".cleanLabel()
-            if (isHls(url,null)) continue
+            val hls = isHls(url,null)
+            val description = "${site.label} · ${selected.label}" + if (hls) " · HLS" else ""
             val choice = StreamChoice(site.label,description,StreamSources.pixels("$quality $path"),url,null,
-                providerId=site.key,match=Match.UNKNOWN)
+                providerId=site.key,hls=hls,match=Match.UNKNOWN)
             if (!FileEvidence.provider(t,choice,true).blocked) choices.add(choice)
         }
         return choices.distinctBy { it.url }.take(8)
@@ -250,6 +250,6 @@ internal class AnimePage(val site: AnimeSite,val titleUrl: String,private val an
         private val videoTags = Regex("""(?is)<video\b([^<>]{0,1800})>""")
         private val sourceTags = Regex("""(?is)<source\b([^<>]{1,1800})>""")
         private val promo = Regex("""(?i)trailer|preview|sample|(?:^|[^a-z0-9])(?:ads?|promo)(?:[^a-z0-9]|$)""")
-        private val extensions = setOf("mp4","mkv","webm","m4v")
+        private val extensions = setOf("mp4","mkv","webm","m4v","m3u8")
     }
 }

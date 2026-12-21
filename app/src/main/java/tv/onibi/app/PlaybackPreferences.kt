@@ -13,15 +13,19 @@ internal class PlaybackPreferences : ServiceScreen() {
     private val subtitles by lazy { languages(prefs.getString("text","").orEmpty()).toMutableList() }
     private val common = listOf("en","es","ja","fr","de","it","pt","pt-br","ko","zh","hi","ar")
     private var editing = false
+    private var animeMode = ""
+    private val animeModes = linkedMapOf("" to "Use audio defaults","en" to "English dub","ja" to "Japanese with subtitles")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        animeMode=savedInstanceState?.getString("anime_audio") ?: prefs.getString("anime_audio","").orEmpty()
         savedInstanceState?.getStringArrayList("audio")?.let { audio.apply { clear(); addAll(it) } }
         savedInstanceState?.getStringArrayList("text")?.let { subtitles.apply { clear(); addAll(it) } }
         home()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("anime_audio",animeMode)
         outState.putStringArrayList("audio",ArrayList(audio))
         outState.putStringArrayList("text",ArrayList(subtitles))
         super.onSaveInstanceState(outState)
@@ -36,6 +40,14 @@ internal class PlaybackPreferences : ServiceScreen() {
         screen("Audio and subtitles","Choose up to five languages per track. Your first choice has priority.",restore) {
             action("Audio  ·  ${ordered(audio)}","audio") { editTracks(true) }
             action("Subtitles  ·  ${ordered(subtitles)}","text") { editTracks(false) }
+            action("Anime  ·  ${animeModes[animeMode]}","anime") {
+                android.app.AlertDialog.Builder(this@PlaybackPreferences).setTitle("Preferred anime audio")
+                    .setOnKeyListener(RemoteGuard()).setItems(animeModes.values.toTypedArray()) { _,index ->
+                        animeMode = animeModes.keys.elementAt(index)
+                        home("anime")
+                    }.setNegativeButton("Cancel",null).show()
+            }
+            if (animeMode=="ja") note("Uses your subtitle order, or English if empty. Forced only and Off still apply.")
             for ((label, mode) in listOf("Save  ·  Preferred subtitles" to "preferred",
                 "Save  ·  Forced subtitles only" to "forced", "Save  ·  Subtitles off" to "off")) {
                 action(label + if (mode == prefs.getString("mode","preferred")) "  ✓" else "") {
@@ -43,7 +55,7 @@ internal class PlaybackPreferences : ServiceScreen() {
                         message("Remove invalid or extra languages before saving.")
                     } else {
                         prefs.edit().putString("mode",mode).putString("audio",audio.joinToString(", "))
-                            .putString("text",subtitles.joinToString(", ")).apply()
+                            .putString("text",subtitles.joinToString(", ")).putString("anime_audio",animeMode).apply()
                         finish()
                     }
                 }
@@ -102,12 +114,20 @@ internal class PlaybackPreferences : ServiceScreen() {
         internal fun valid(code: String) = code.matches(Regex("[a-z]{2,3}(-[a-z0-9]{2,8})?"))
         private fun languages(text: String) = text.lowercase().split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
+        fun audioOrder(context: Context,anime: Boolean): List<String> {
+            val prefs = context.getSharedPreferences("track_defaults",Context.MODE_PRIVATE)
+            val first = prefs.getString("anime_audio","")?.takeIf { anime && (it=="ja" || it=="en") }
+            return (listOfNotNull(first)+languages(prefs.getString("audio","").orEmpty())).distinct()
+        }
+
         @OptIn(UnstableApi::class)
-        fun defaults(context: Context, original: TrackSelectionParameters): TrackSelectionParameters {
+        fun defaults(context: Context, original: TrackSelectionParameters,anime: Boolean=false): TrackSelectionParameters {
             val prefs = context.getSharedPreferences("track_defaults", Context.MODE_PRIVATE)
             val mode = prefs.getString("mode","preferred")
-            val audio = languages(prefs.getString("audio","").orEmpty())
-            val text = languages(prefs.getString("text","").orEmpty())
+            val audio = audioOrder(context,anime)
+            val text = languages(prefs.getString("text","").orEmpty()).ifEmpty {
+                if (anime && prefs.getString("anime_audio","")=="ja") listOf("en") else emptyList()
+            }
             return original.buildUpon().clearOverrides().apply {
                 val max = context.getSharedPreferences("onibi_settings",Context.MODE_PRIVATE).getInt("max_resolution",0)
                 if (max in listOf(720,1080,2160)) setMaxVideoSize(Int.MAX_VALUE,max)

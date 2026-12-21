@@ -4,7 +4,7 @@ package tv.onibi.app
 internal object FileEvidence {
     private val code = Regex("""(?i)(?<![a-z0-9])(?:s0*(\d{1,3})[. _-]*e0*(\d{1,4})|0*(\d{1,2})x0*(\d{1,4}))(?!\d)""")
     private val range = Regex("""(?i)(?:s\d+[. _-]*e\d+|\d+x\d+)(?:[. _-]*e\d+|\s*[-+&]\s*\d{1,4}(?!\d|[pi]))""")
-    private val absolute = Regex("""(?i)(?:\s[-–]\s*|\b(?:ep(?:isode)?|e)[. _-]*)0*(\d{1,4})(?:v\d+)?(?=$|[\s\[()._+-])""")
+    private val absolute = Regex("""(?i)(?:\s[-–]\s*|\b(?:ep(?:isode|isodio)?|e)[. _-]*|(?<![a-z0-9])#\s*)0*(\d{1,4})(?:v\d+)?(?=$|[\s\[()._+-])""")
     private val extra = Regex("""^\s*[-+&]\s*(?:ep?|s)?\d+""",RegexOption.IGNORE_CASE)
 
     fun multiple(text: String): Boolean = range.containsMatchIn(text) ||
@@ -83,16 +83,27 @@ internal object FileEvidence {
 
     fun provider(t: PlaybackTitle,choice: StreamChoice,strict: Boolean,saved: Boolean=false): Match {
         val name = choice.fileName.ifBlank { choice.label }
+        if (t.animeOnly) {
+            // Without a canonical season only the requested AniList number can be checked.
+            val file = runCatching { java.net.URI(choice.url).path.substringAfterLast('/') }.getOrNull()
+            for (part in listOfNotNull(choice.fileName,choice.label,file)) {
+                if (code.containsMatchIn(part) || multiple(part)) return Match.WRONG_EPISODE
+                if (absolute.containsMatchIn(part) && number(t,part)!=t.absolute) return Match.WRONG_EPISODE
+            }
+            return Match.UNKNOWN
+        }
         val result = evidence(t,"${choice.fileName} ${choice.label}",name,strict,saved)
         if (result.blocked || choice.url==null) return result
         // A path can veto a misleading label. Never show or store the address as edition evidence.
         val path = runCatching { java.net.URI(choice.url).path }.getOrNull().orEmpty()
         val file = path.substringAfterLast('/')
-        if (!extension.containsMatchIn(file)) return result
+        val playlist = file.endsWith(".m3u8",true)
+        if (!playlist && !extension.containsMatchIn(file)) return result
         val check = Edition.evaluate(t,file,true)
         if (check.blocked) return check
         if (t.absolute!=null && !code.containsMatchIn(file) && absolute.containsMatchIn(file) &&
             number(t,file)?.let { it!=t.absolute }==true) return Match.WRONG_EPISODE
+        if (playlist) return if (multiple(file)) Match.UNKNOWN else result
         if (multiple(file) || TorBoxClient.chooseFile(listOf(TorBoxFile(0,file,0)),null,null)==null) return Match.UNKNOWN
         return result
     }

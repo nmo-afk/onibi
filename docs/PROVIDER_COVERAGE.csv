@@ -4,10 +4,10 @@ ad_cloud,,,Yes,,,,Account library,On after setup,AllDebrid saved links. Confirm 
 aiostreams,Yes,Yes,Yes,,,Pack Providers,Server or manifest,On after setup,Authorized AIOStreams search API or compatible manifest,Untested
 anikoto,,,,Yes,Yes,,No direct adapter,N/A,The supplied adapter depends on an embedded external player. No supported direct stream route established.,N/A
 animekai,,,,Bundled only,,,Inactive in backup,N/A,Bundled page outside the active Otaku registry.,N/A
-animepahe,,,,Yes,Yes,,Anime site · partial,On,Name search and a selected release page by episode number. Interactive playback needs an external browser.,Untested
+animepahe,,,,Yes,Yes,,Anime site · partial,On,Name search and a selected release page by episode number. Interactive playback needs an external browser. Same-site HTTPS video or HLS when exposed.,Untested
 animetosho,,Yes,Yes,Yes,Yes,Anime Providers,Built-in preset,On,Anime feed JSON,Untested
-animeworld,,,,,Yes,,Anime site · partial,On,Search and inspect episode links within the selected series. May return only a series page. A browser may be required.,Untested
-animixplay,,,,Yes,Yes,,Anime site · partial,On,Search and inspect explicit series episode links. May return only a series page. A browser may be required.,Untested
+animeworld,,,,,Yes,,Anime site · partial,On,Search and inspect episode links within the selected series. May return only a series page. A browser may be required. Same-site HTTPS video or HLS when exposed.,Untested
+animixplay,,,,Yes,Yes,,Anime site · partial,On,Search and inspect explicit series episode links. May return only a series page. A browser may be required. Same-site HTTPS video or HLS when exposed.,Untested
 aniwave,,,,Bundled only,,,Inactive in backup,N/A,Bundled page outside the active Otaku registry.,N/A
 apachetorrent,,Yes,,,,Providers,Release page preset,On,Select a result to see named releases. Select one matching hash and confirm before checking the cached file.,Untested
 bitcq,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
@@ -29,7 +29,7 @@ filemood,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from 
 folders,,,Yes,,,,Local library,On after setup,Existing selected folder access and explicit scan.,Untested
 glodls,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
 gogoanime,,,,Bundled only,,,Inactive in backup,N/A,Bundled page outside the active Otaku registry.,N/A
-hianime,,,,Yes,Yes,,Anime site · partial,On,Inspect series IDs and episode links. A page derived from a matching ID requires confirmation. May need a browser.,Untested
+hianime,,,,Yes,Yes,,Anime site · partial,On,Inspect series IDs and episode links. A page derived from a matching ID requires confirmation. May need a browser. Same-site HTTPS video or HLS when exposed.,Untested
 kickass2,Yes,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
 knaben,Yes,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
 kontrast,,Yes,,,,Providers,Built-in preset,On,Recent RSS releases matched locally,Untested
@@ -72,7 +72,7 @@ torrentz2,Yes,Yes,,,,Providers,Release page preset,On,One search page. Inspect a
 torseek,,Yes,,,,Providers,No direct adapter,N/A,Search requires a deployment-specific action. No supported stable interface integrated.,N/A
 torz,Yes,Yes,Yes,,,Recommended Providers,Server,On after setup,StremThru server offering the torrents API,Untested
 tsukihime,,Yes,,,Yes,Anime Providers,Built-in preset,On,Anime release JSON,Untested
-watchnixtoons2,,,,Yes,Yes,,Anime site · partial,On,WCO series search with episode number checks in link and label. May require browser playback.,Untested
+watchnixtoons2,,,,Yes,Yes,,Anime site · partial,On,WCO series search with episode number checks in link and label. May require browser playback. Same-site HTTPS video or HLS when exposed.,Untested
 youplex,,Yes,,,,Providers,Built-in preset,On,Release search JSON,Untested
 yourbittorrent,,Yes,,,,Providers,Release page preset,On,One search page. Inspect a single same-host release on selection. Confirm before cached playback.,Untested
 ytsmx,Yes,Yes,,,,Providers,Built-in preset,On,Movies by IMDb ID,Untested

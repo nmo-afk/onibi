@@ -33,11 +33,14 @@ internal data class PlaybackTitle(
     val animeAlias: String? = null,
     val animeName: String? = null,
     val malId: Int? = null,
-    val kitsuId: Int? = null
+    val kitsuId: Int? = null,
+    // Transient discovery only. Never serialize this mode into progress or a canonical title.
+    val animeOnly: Boolean = false
 ) {
+    val animeEpisode: Boolean get() = series || (animeOnly && absolute!=null)
     val series: Boolean get() = season != null && episode != null
     val lookupId: String get() = if (series) "$imdbId:${lookupSeason ?: season}:${lookupEpisode ?: episode}" else imdbId
-    val providerType: String get() = if (series) "series" else "movie"
+    val providerType: String get() = if (animeEpisode) "series" else "movie"
     val providerId: String get() = if (series) "$imdbId:$season:$episode" else imdbId
 }
 
@@ -180,6 +183,7 @@ internal class StreamSources(
 
     internal fun find(provider: SourceProvider, title: PlaybackTitle, requests: RequestGroup): List<StreamChoice> {
         if (!provider.enabled) return emptyList()
+        if (title.animeOnly && provider.rules==null) return emptyList()
         val route = if (provider.rules==null) ManifestRoute(title.providerType,title.lookupId)
             else provider.rules.route(title) ?: return emptyList()
         val parts = OnibiHttp.parseUrl(ManifestRules.address(provider.manifest))

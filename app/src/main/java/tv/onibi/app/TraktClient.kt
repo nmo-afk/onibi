@@ -86,6 +86,24 @@ internal class TraktClient(context: Context) {
         }
     }
 
+    /** Exact TMDb ID recovery only. Never infer the edition from a free-text result. */
+    fun lookupTmdb(id: Int, tv: Boolean): PlaybackTitle? {
+        val account = connectionKey() ?: return null
+        if (id<=0 || !connected) return null
+        val type = if (tv) "show" else "movie"
+        val rows = JSONArray(get("search/tmdb/$id?type=$type",expected=account))
+        if (rows.length()>50 || account!=connectionKey()) return null
+        return (0 until rows.length()).mapNotNull { i ->
+            val hit = rows.optJSONObject(i)?.takeIf { it.optString("type")==type } ?: return@mapNotNull null
+            val item = hit.optJSONObject(type) ?: return@mapNotNull null
+            val ids = item.optJSONObject("ids")?.takeIf { it.optInt("tmdb")==id } ?: return@mapNotNull null
+            val imdb = ids.optString("imdb").takeIf { it.matches(Regex("tt[0-9]{6,12}")) } ?: return@mapNotNull null
+            val name = (item.opt("title") as? String)?.cleanLabel()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val year = item.optInt("year").takeIf { it in 1880..2200 }
+            PlaybackTitle(name,year?.toString().orEmpty(),imdb,releaseYear=year,tmdbId=id)
+        }.distinctBy { it.imdbId to it.releaseYear }.singleOrNull()
+    }
+
     fun movies(list: String): List<TraktEntry> = titles(list, false)
     fun shows(list: String): List<TraktEntry> = titles(list, true)
 

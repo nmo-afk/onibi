@@ -82,10 +82,18 @@ internal class SourceMemory(context: Context) {
 
     private fun key(title: PlaybackTitle) = digest(title.providerId + title.mapping?.let { "|$it" }.orEmpty())
     fun preferred(title: PlaybackTitle) = prefs.getString(key(title), null)
-    fun remember(title: PlaybackTitle, fingerprint: String) {
+    private val viewer by lazy { AniListClient(context.applicationContext).connectionKey() ?: "local" }
+    private fun providerKey(t: PlaybackTitle) = digest("provider|${t.imdbId}|${t.season}|${t.mapping}|" +
+        if (t.anime==null) "" else "${t.anime}|$viewer")
+    fun preferredProvider(t: PlaybackTitle): String? = prefs.getString(providerKey(t),null)
+    fun remember(title: PlaybackTitle, fingerprint: String,provider: String?=null) {
+        val updates = mutableMapOf(key(title) to fingerprint)
+        if (!provider.isNullOrBlank()) updates[providerKey(title)] = provider
         val edit = prefs.edit()
-        if (prefs.all.size >= 200) prefs.all.keys.firstOrNull()?.let { edit.remove(it) }
-        edit.putString(key(title), fingerprint).apply()
+        val keys = prefs.all.keys - updates.keys
+        keys.asSequence().take((keys.size+updates.size-200).coerceAtLeast(0)).forEach { edit.remove(it) }
+        updates.forEach { (key,value) -> edit.putString(key,value) }
+        edit.apply()
     }
 }
 
@@ -110,6 +118,9 @@ internal fun resumePoint(position: Long, duration: Long): Float? {
 // File names are suggestions only. They cannot establish the IMDb identity of an edition.
 internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit: Int): List<StreamChoice> {
     val name = searchText(Edition.name(title))
+    val aliases = if (title.anime!=null && title.mapping!=null)
+        listOfNotNull(title.animeName,title.animeAlias).map(::searchText).filter { it.isNotBlank() && it!=name }
+        else emptyList()
     fun relevant(clean: String) = (name.isNotBlank() && " $name " in " $clean ") ||
         (title.imdbId.isNotBlank() && " ${title.imdbId} " in " $clean ")
     val seriesCode = Regex("""(?i)\b(s\d+e\d+|\d+x\d+)\b""")
@@ -124,13 +135,14 @@ internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit
         item.files.asSequence().mapNotNull { file ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val clean = searchText(file.name)
-            if (!relevant(clean) && !relevant(parent)) return@mapNotNull null
+            val aliasOnly = !relevant(clean) && !relevant(parent)
+            if (aliasOnly && aliases.none { " $it " in " $clean " || " $it " in " $parent " }) return@mapNotNull null
             if (!title.series && seriesCode.containsMatchIn(clean)) return@mapNotNull null
             val match = FileEvidence.match(title,item.name,file) ?: return@mapNotNull null
             val pixels = StreamSources.pixels(file.name) ?: StreamSources.pixels(item.name)
             if (limit > 0 && (pixels ?: 0) > limit) return@mapNotNull null
-            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = match,
-                fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex,cloudKind=item.kind,cloudPack=pack)
+            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = if (aliasOnly) Match.UNKNOWN else match,
+                fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex,cloudKind=item.kind,cloudPack=if (aliasOnly) null else pack)
         }
     }.take(30).toList()
 }

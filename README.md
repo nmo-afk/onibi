@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Built_%C2%B7_Untested-orange)
-![Version](https://img.shields.io/badge/Version-1.0.4--dev-blue)
+![Version](https://img.shields.io/badge/Version-1.0.5--dev-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,11 +16,11 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with 30 configurable home rows across TV Shows, Movies, Anime and Anime Lists. Empty rows stay hidden.
 
-**[Onibi 1.0.4-dev APK](dist/Onibi-1.0.4-dev.apk)** · Signed Android release build for personal use. Application testing is pending.
+**[Onibi Playback 1.0.5-dev APK](dist/Onibi-Playback-1.0.5-dev.apk)** is the side-by-side install for a Fire Stick with an earlier Onibi build. Keep the original app and its data. Sign in separately in Onibi Playback.
 
-The signing certificate differs from the supplied 1.0.0 APK. Keep that installation and its data. For a device with 1.0.0 already installed, use the separate Onibi Test package or sign a new build with the original key. [Build details and SHA-256](docs/BUILD_1.0.4.md).
+[Standard APK](dist/Onibi-1.0.5-dev.apk) · [Build details, signing and SHA-256](docs/BUILD_1.0.5.md) · [Playback notes](docs/DEVELOPMENT_1.0.5.md)
 
-See the [current handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
+See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
 Onibi integrates with external media services for discovery, metadata, watchlists and viewing progress. It also provides configurable playback through AndroidX Media3 for compatible media sources. With a configured TMDb connection, TV Shows and Movies load trending and popular titles before sign-in. Anime uses public AniList data. Personal lists appear after connecting the relevant account. When no catalogue is available, Home offers setup or refresh. Press Menu for My library.
 
@@ -45,6 +45,14 @@ Onibi checks available IMDb IDs, release years, version labels and episode numbe
 
 For a confirmed TorBox magnet source, open **Menu** during playback and prefer that pack for the season. Onibi saves a fingerprint tied to the IMDb title and season. This helps when the same pack appears again. It does not preload episodes. Metadata checks cannot guarantee the content of a mislabelled link.
 
+## Finding a playable file
+
+- **Find the right title** retries a missing IMDb match, looks up an exact TMDb ID through a connected Trakt account or offers a search by name. Check the edition before choosing a file.
+- **Sort and filter** offers recommended order, provider order, highest resolution and smallest file. **Play best verified match** respects the visible filters. **Playback details** shows IDs, timing, matching and failure counts without file names, account names or addresses.
+- **Retry one provider** repeats a failed or timed-out search on an index, anime site or manifest. Other results stay available. Returning from an unsuccessful playback marks the file for this search.
+- **Audio and subtitles** offers an anime preference for an English dub or Japanese audio with subtitles. Available tracks and language tags vary by file.
+- **Find direct anime sources** checks supported anime sites and compatible manifests when a verified mapping is missing. Choose the file manually. This route leaves history and account progress alone.
+
 ## TorBox and autoplay
 
 On a fresh install, verified released episodes autoplay. Movies and uncertain matches open the picker. **Try another source if playback cannot start** starts off. Existing explicit settings are kept. With autoplay on and fallback off, Onibi tries a single source. A TorBox magnet selection can add an already cached torrent to the account, read its files once and request one playback link. The player asks for an explicit new choice if that fails. Onibi never warms a stream or queues a future episode. Resolving one file can require several API calls. If you previously switched fallback on, turn it off in Settings to keep the single-source limit.
@@ -63,7 +71,7 @@ For a smaller lookup, choose a channel group or Favourites. Each page checks eig
 
 ## Current Development Status
 
-The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. The 1.0.4-dev build is complete. Automated tests and device validation remain pending.
+The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. The 1.0.5-dev build is complete. Automated tests and device validation remain pending.
 
 ## Project Documentation
 
@@ -113,7 +121,7 @@ On Linux or macOS, run `./gradlew :app:assembleRelease`. Sign `app/build/outputs
 
 The separate test plan is in [FIRE_TV_TEST.md](docs/FIRE_TV_TEST.md).
 
-Both debug and release APKs include the public defaults configured in `.onibi-local.properties` at the repository root. Git ignores this file. Anyone with the APK can read these two values. Keep account tokens, client secrets and signing passwords out of them.
+Debug, playback and release APKs include the public defaults configured in `.onibi-local.properties` at the repository root. Git ignores this file. Anyone with the APK can read these two values. Keep account tokens, client secrets and signing passwords out of them.
 
 - Set `tmdbBackendUrl=https://YOUR-SITE.netlify.app/api/tmdb` to your own Mokumokuren-compatible public endpoint for signed-out movie and TV discovery. Keep `TMDB_READ_TOKEN` on the server. A token saved on the Fire TV takes precedence and enables direct IMDb ID lookups. With no endpoint or connected account, Movies and TV Shows offer setup.
 - Set `traktClientId=YOUR_PUBLIC_CLIENT_ID` to prefill Trakt pairing. If omitted, enter the public ID on the Fire TV.
@@ -122,11 +130,11 @@ Before distributing the signed APK, check Movies and TV Shows on a fresh install
 
 ## Try it on Fire TV
 
-The signed APK uses `tv.onibi.app` with version code 10004. Confirm signing compatibility before any upgrade. Do not uninstall the existing copy to work around a signature mismatch. The optional side-by-side build uses `tv.onibi.app.test` with separate settings. The existing offline clip and browsing diagnostics are under Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
+Both 1.0.5-dev packages use version code 10005 and a new development certificate. The separate Onibi Playback package uses `tv.onibi.app.playback` and has its own logins, preferences and local history. The standard `tv.onibi.app` package cannot update either of the earlier supplied builds. Keep the original installed. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
 
 ## Current scope and remaining work
 
-This version switches all sources and supported title categories on at upgrade. **Settings → Sources and libraries** lists the search providers, lets you enable all again, and can pause the public indexes and anime sites together. Use **Jump to a source** to find a provider by name. Public searches send the title or an identifier and sometimes episode numbers to external sites. Review the list before opening a title. Previously configured manifests, permissions, accounts and library settings stay on this device.
+New installations enable all available sources and supported categories. The provider migration introduced in 1.0.3 preserves later manual choices. **Settings → Sources and libraries** lists the search providers, lets you enable all again, and can pause the public indexes and anime sites together. Use **Jump to a source** to find a provider by name. Public searches send the title or an identifier and sometimes episode numbers to external sites. Review the list before opening a title. Previously configured manifests, permissions, accounts and library settings stay on this device.
 
 The source includes 45 built-in public index presets and five separate anime site searches. No live provider has been checked in this development pass. Results from the public indexes still need the correct file in TorBox. Servers, personal manifests, local permissions and accounts require setup. Easynews can use a separate membership for direct video. Anime sites may need a browser. Browser viewing cannot update Onibi progress. See [coverage by Kodi module](docs/PROVIDER_COVERAGE.csv) for the remaining gaps.
 

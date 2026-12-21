@@ -22,6 +22,7 @@ internal class SourceTimings {
     private var first = 0L
     private var selected = 0L
     private var manual = false
+    val firstOfferMs: Long? get() = if (first==0L) null else first-pressed
     fun offer() { if (first == 0L) first = SystemClock.elapsedRealtime() }
     fun select(automatic: Boolean) {
         offer()

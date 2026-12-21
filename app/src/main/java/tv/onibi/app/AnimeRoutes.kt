@@ -15,7 +15,7 @@ internal class AnimeRoutes(context: Context) {
 
     fun get(id: Int,n: Int): AnimeRoute? = runCatching {
         val value = JSONObject(prefs.getString(key(id,n),null) ?: return@runCatching null)
-        val t = value.getJSONObject("t").decodeTitle()
+        val t = value.getJSONObject("t").decodeTitle().copy(overview=(value.opt("overview") as? String)?.take(360))
         if (t.anime!=id || t.absolute!=n || t.mapping==null) return@runCatching null
         val origin = value.getString("source")
         val manual = value.optBoolean("manual")
@@ -24,6 +24,10 @@ internal class AnimeRoutes(context: Context) {
             !(revision==null && origin=="AniBridge · bundled" && !index.installed)) return@runCatching null
         AnimeRoute(t,origin,manual,revision)
     }.getOrNull()
+
+    fun reusable(id: Int,n: Int): AnimeRoute? = get(id,n)?.takeIf {
+        it.correction || (it.title.released==true && permits(it.title))
+    }
 
     fun permits(t: PlaybackTitle): Boolean {
         val id = t.anime ?: return false
@@ -66,7 +70,8 @@ internal class AnimeRoutes(context: Context) {
         val id = requireNotNull(t.anime)
         val n = requireNotNull(t.absolute)
         if (!route.correction && (get(id,n)?.correction==true || route.revision!=index.revision)) return
-        val entry = JSONObject().put("t",t.encodeTitle()).put("source",route.origin).put("manual",route.correction).put("revision",route.revision)
+        val entry = JSONObject().put("t",t.encodeTitle()).put("source",route.origin).put("manual",route.correction)
+            .put("overview",t.overview?.take(360)).put("revision",route.revision)
             .put("saved",System.currentTimeMillis())
         val editor = prefs.edit()
         if (!prefs.contains(key(id,n)) && prefs.all.size>=500) {
@@ -107,24 +112,41 @@ internal class AnimeResolver(private val context: Context,private val client: Tm
     private val index = AnimeIndex(context)
     private val routes = AnimeRoutes(context)
 
+    // Reuse the released rows already returned by the current season request. The mapping
+    // and user's corrections are still resolved separately for every AniList episode.
+    private data class Season(val owner: String,val id: Int,val imdb: String,val season: Int,
+        val loaded: Long,val episodes: List<PlaybackTitle>)
+    @Volatile private var recent: Season? = null
+
+    private fun episode(id: Int,show: PlaybackTitle,season: Int,n: Int): PlaybackTitle? {
+        val owner = client.connectionKey() ?: return null
+        val now = System.nanoTime()
+        recent?.takeIf { it.owner==owner && it.id==id && it.imdb==show.imdbId && it.season==season &&
+            now-it.loaded in 0L..3_600_000_000_000L }?.episodes?.singleOrNull { it.episode==n }?.let { return it }
+        val rows = client.episodes(id,show,season)
+        if (owner!=client.connectionKey() || Thread.currentThread().isInterrupted) return null
+        recent = if (rows.size<=400) Season(owner,id,show.imdbId,season,now,rows.filter { it.released==true }) else null
+        return rows.singleOrNull { it.episode==n }
+    }
+
     fun resolve(id: Int,n: Int): AnimeRoute? {
-        routes.get(id,n)?.takeIf { it.correction }?.let { return it }
+        routes.reusable(id,n)?.let { return it }
         val confirmed = AnimeBinding.get(context,id)
         if (confirmed!=null && n in 1..confirmed.count) {
-            val rows = client.episodes(requireNotNull(confirmed.show.tmdbId),confirmed.show,confirmed.season)
-            val episode = rows.singleOrNull { it.episode==confirmed.first+n-1 } ?: return null
-            return confirmed.map(episode)?.let { AnimeRoute(it,"Your saved season") }
+            val row = episode(requireNotNull(confirmed.show.tmdbId),confirmed.show,confirmed.season,confirmed.first+n-1)
+                ?: return null
+            return confirmed.map(row)?.let { AnimeRoute(it,"Your saved season") }
         }
         val (coords,source,revision) = index.find(id,n) ?: return null
         val primary = coords.tmdb
         val tmdbId = primary.id.toIntOrNull()?.takeIf { it>0 } ?: return null
         val detail = client.title(tmdbId,null,primary.season!=null) ?: return null
-        val imdb = detail.imdbId ?: return null
+        val imdb = detail.imdbId ?: coords.imdb?.id?.takeIf { it.matches(Regex("tt[0-9]{6,12}")) } ?: return null
         if (detail.id!=tmdbId || (coords.imdb!=null && coords.imdb.id!=imdb)) return null
         val show = PlaybackTitle(detail.title,detail.year,imdb,tmdbId=tmdbId,releaseYear=detail.year.toIntOrNull(),
             released=detail.released)
         val canonical = if (primary.season==null) show else {
-            client.episodes(tmdbId,show,primary.season).singleOrNull { it.episode==primary.episode } ?: return null
+            episode(tmdbId,show,primary.season,primary.episode) ?: return null
         }
         val lookup = if (canonical.series) coords.imdb ?: coords.tvdb else null
         val token = opaque("ani-v3/$id/$imdb/$tmdbId/${canonical.season}/${lookup?.id}/${lookup?.season}")

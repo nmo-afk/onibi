@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 1.0.5-dev · 21 December 2026 · Built, testing pending
+
+- Recover missing IMDb IDs through an explicit retry, Trakt ID lookup, alternative edition search or direct library access.
+- Prioritize verified results, use device decoder and language hints, and remember a working provider after sustained playback. Keep a chosen provider order and the existing TorBox request limits.
+- Add filtered one-click playback, manual retries for individual failed searches, playback failure reasons and a photo-friendly details screen.
+- Reuse current anime matches and support manual direct anime lookup without TMDb. Add anime audio preferences and same-site HLS support to the five partial site adapters.
+- See the [playback handover](DEVELOPMENT_1.0.5.md) and [signed APKs](BUILD_1.0.5.md).
+
 ## 1.0.4-dev · 20 December 2026 · Built, testing pending
 
 - Add Easynews member video search, scoped playback, seek handling and device-side account removal.
