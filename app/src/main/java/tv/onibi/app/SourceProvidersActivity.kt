@@ -141,12 +141,13 @@ internal class SourceProvidersActivity : ServiceScreen() {
                     note("Only release metadata is requested during a title search. A matching cached file is required for playback.")
                 }
                 SourceKind.CLOUD -> {
-                    note("Open the torrent library once to match its file names for ten minutes. A separate manual search covers saved torrents, Usenet and web downloads.")
+                    note("Onibi checks your TorBox torrents first. In source selection, choose Run Scrapers to search other providers. Autoplay searches them only if no playable file matches.")
+                    note("Reuse the file list for ten minutes. With automatic reads off, only a saved list or a manual check can supply library matches. Searching saved Usenet and web downloads stays manual.")
                     action(if (p.state==DiscoveryState.SETUP) "Connect TorBox" else "Open TorBox account and library") { launch(TorBoxActivity::class.java) }
                     val auto = registry.includeCloud
-                    action("Read library on Play when needed   ·   "+if (auto) "On" else "Off","auto") {
+                    action("Read library on Play or Choose source   ·   "+if (auto) "On" else "Off","auto") {
                         if (auto) { registry.autoCloud(false); edit(key) }
-                        else AlertDialog.Builder(this@SourceProvidersActivity).setTitle("Include TorBox when you choose Play?")
+                        else AlertDialog.Builder(this@SourceProvidersActivity).setTitle("Check TorBox first on Play or Choose source?")
                             .setMessage("Allow one file list lookup if the saved list has expired. No stream warming, link previews or scheduled refresh.")
                             .setOnKeyListener(RemoteGuard()).setNegativeButton("Cancel",null)
                             .setPositiveButton("Allow") { _,_ -> registry.autoCloud(true); edit(key) }.show()

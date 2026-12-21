@@ -98,6 +98,12 @@ internal abstract class ServiceScreen : Activity() {
         addView(button, full(top = 9))
     }
 
+    protected fun LinearLayout.choice(view: View, key: String, select: () -> Unit) {
+        register(view,key)
+        view.setOnClickListener { if (!busy && it.isAttachedToWindow) select() }
+        addView(view,full(top=8))
+    }
+
     protected fun LinearLayout.stationRow(scope: String,origin: String,c: XtreamChannel,starred: Boolean,
                                          key: String=c.id,open: ()->Unit) {
         rowFeed=scope to origin

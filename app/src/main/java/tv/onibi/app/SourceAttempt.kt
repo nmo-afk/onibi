@@ -116,7 +116,10 @@ internal fun resumePoint(position: Long, duration: Long): Float? {
 }
 
 // File names are suggestions only. They cannot establish the IMDb identity of an edition.
-internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit: Int): List<StreamChoice> {
+internal fun libraryMatches(
+    title: PlaybackTitle, items: List<TorBoxItem>, limit: Int,
+    prepare: (StreamChoice) -> StreamChoice? = { it }
+): List<StreamChoice> {
     val name = searchText(Edition.name(title))
     val aliases = if (title.anime!=null && title.mapping!=null)
         listOfNotNull(title.animeName,title.animeAlias).map(::searchText).filter { it.isNotBlank() && it!=name }
@@ -124,7 +127,7 @@ internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit
     fun relevant(clean: String) = (name.isNotBlank() && " $name " in " $clean ") ||
         (title.imdbId.isNotBlank() && " ${title.imdbId} " in " $clean ")
     val seriesCode = Regex("""(?i)\b(s\d+e\d+|\d+x\d+)\b""")
-    return items.asSequence().flatMap { item ->
+    val matches = items.asSequence().flatMap { item ->
         val parent = searchText(item.name)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val pack by lazy {
@@ -144,5 +147,14 @@ internal fun libraryMatches(title: PlaybackTitle, items: List<TorBoxItem>, limit
             StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = if (aliasOnly) Match.UNKNOWN else match,
                 fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex,cloudKind=item.kind,cloudPack=if (aliasOnly) null else pack)
         }
-    }.take(30).toList()
+    }
+    // Scan the whole snapshot. A matching pack near the end must not be lost
+    // because the provider listed lower-quality files or uncertain editions first.
+    val best = java.util.PriorityQueue(TorBoxFirst.fileOrder.reversed())
+    for (file in matches) {
+        val offer = prepare(file) ?: continue
+        best.add(offer)
+        if (best.size > 120) best.poll()
+    }
+    return best.sortedWith(TorBoxFirst.fileOrder)
 }

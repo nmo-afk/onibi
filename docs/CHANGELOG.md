@@ -1,5 +1,12 @@
 # Onibi — Changelog
 
+## 1.0.7-step01 · 21 December 2026 · Development build
+
+- Check the TorBox library before submitting other providers. Keep the manual picker on the library until the viewer chooses **Run Scrapers**.
+- Show resolution, selected pack, edition status, available format hints and file size on the TV. Retain library matches after expanding the search.
+- Apply exact file checks and the resolution cap before selecting library results. Prefer the verified saved pack. Keep uncertain files manual.
+- Keep direct TorBox playback, account isolation, the shared cooldown and deliberate saved-download searches. See [Step 1](BUILD_1.0.7-step01.md).
+
 ## 1.0.6 · 21 December 2026 · Fire Stick candidate
 
 - Add a home row picker, original genre artwork, sharper backdrops, a Light mode detail option and episode thumbnails.

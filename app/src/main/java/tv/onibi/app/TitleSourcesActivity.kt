@@ -106,6 +106,10 @@ internal class TitleSourcesActivity : ServiceScreen() {
     }
     private var providerOrder = emptyList<String>()
     private var preferFast = false
+    // Non-null while the source picker is showing only this account's TorBox files.
+    // Constructing adapters does no network I/O. They are submitted in separate batches.
+    private var pendingScrapers: List<Adapter>? = null
+    private var libraryOwner: String? = null
     private var checkedLibrary = false
     private var hasTorBox = false
     private var rejected = 0
@@ -193,6 +197,9 @@ internal class TitleSourcesActivity : ServiceScreen() {
     }
 
     private fun refreshOrigins() {
+        pendingScrapers = null
+        libraryOwner = null
+        providerOrder = emptyList()
         ranking = PlaybackRanking(applicationContext,title,memory)
         lastFailure = null
         failures.clear()
@@ -204,7 +211,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
         }
         subscription = xtream()
         suppressed = TorBoxRequests(this).blocked()
-        hasTorBox = torBox.connected && !suppressed
+        libraryOwner = torBox.owner
+        hasTorBox = libraryOwner != null && !suppressed
         checkedLibrary = false
         strict = settings.getBoolean("strict_edition",true)
         savedPack = memory.pack(title)
@@ -272,11 +280,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
             (completed[p.key]==DiscoveryState.FAILED || completed[p.key]==DiscoveryState.TIMEOUT)
 
     private fun search(autoplay: Boolean,remainingOnly: Boolean=false,retryKey: String?=null) {
+        if (searching || libraryBusy || catalogBusy || resolveTask!=null || inPlayer) return
         val waiting = if (remainingOnly) origins.filter {
             if (retryKey!=null) it.key==retryKey && retryable(it)
             else (it.kind==SourceKind.INDEX || it.kind==SourceKind.SITE) && completed[it.key]==DiscoveryState.QUEUED
         }.map { it.key }.toSet() else emptySet()
-        if (remainingOnly && (waiting.isEmpty() || searching || libraryBusy || catalogBusy || resolveTask!=null)) return
+        if (remainingOnly && (waiting.isEmpty() || pendingScrapers!=null)) return
         reset()
         if (!stillValid() || !currentViewer()) {
             message("Account or edition changed. Reopen the title.")
@@ -307,17 +316,52 @@ internal class TitleSourcesActivity : ServiceScreen() {
             else -> origins
         }
         val jobs = registry.plan(selected,title,settings.getInt("max_resolution",0),strict,memory,savedPack)
-        if (remainingOnly) jobs.forEach { completed.remove(it.key) }
-        else providerOrder = jobs.map { it.key }
+        if (remainingOnly) {
+            jobs.forEach { completed.remove(it.key) }
+            discover(jobs)
+            return
+        }
         preferFast = settings.getBoolean("fast_provider",false)
+        val cloud = selected.singleOrNull { it.kind==SourceKind.CLOUD && it.enabled && registry.permitted(it,title) }
+        val first = TorBoxFirst(jobs,cloud?.state,autoplay)
+        if (first.showLibrary) pendingScrapers = first.remaining
+        providerOrder = first.initial.map { it.key }
+        if (!title.animeOnly && autoplay && first.initial.isNotEmpty())
+            attempt = SourceAttempt(settings.getBoolean("autoplay_fallback",false))
+        discover(first.initial)
+    }
+
+    private fun runScrapers(automatic: Boolean = false) {
+        val next = pendingScrapers ?: return
+        if (next.isEmpty() || !foreground || searching || libraryBusy || catalogBusy ||
+            resolveTask!=null || inPlayer || isFinishing) return
+        if (!stillValid() || !currentViewer() || libraryOwner!=torBox.owner) {
+            attempt = null
+            message("Account or edition changed. Reopen this title.")
+            return
+        }
+        if (!automatic) attempt = null
+        // Consume once, retaining the library choices and diagnostics. Neither an
+        // expansion nor a retry submits the TorBox adapter again.
+        pendingScrapers = null
+        providerOrder = next.map { it.key }
+        page = 0
+        quality = null
+        showOnlyAvailable = false
+        discover(next)
+    }
+
+    private fun discover(jobs: List<Adapter>) {
         if (jobs.isEmpty()) {
+            attempt = null
             showChoices()
             return
         }
-        if (!title.animeOnly && autoplay && !remainingOnly) attempt = SourceAttempt(settings.getBoolean("autoplay_fallback",false))
+        main.removeCallbacks(repaint)
+        repaintQueued = false
         searching = true
         showChoices()
-        val token = generation
+        val token = ++generation
         val ranker = ranking
         val connected = hasTorBox
         searchTask = workers.submit {
@@ -326,7 +370,16 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     val ordered = ranker.order(batch.offers,emptyMap(),SourceSort.RECOMMENDED,emptySet(),connected)
                     runOnUiThread {
                         if (token!=generation || isFinishing || inPlayer) return@runOnUiThread
+                        if (key==SourceRegistry.CLOUD && (!currentViewer() || !stillValid() ||
+                            libraryOwner!=torBox.owner || ordered.any { it.owner!=libraryOwner })) {
+                            reset()
+                            showChoices()
+                            message("Account or edition changed. Reopen this title.")
+                            return@runOnUiThread
+                        }
                         accept(key,batch.copy(offers=ordered))
+                        // Never advance on a partial callback from the library batch.
+                        if (pendingScrapers!=null) return@runOnUiThread
                         if (resolveTask==null && !libraryBusy && !catalogBusy) {
                             if (!repaintQueued) {
                                 repaintQueued=true
@@ -380,7 +433,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private fun checkLibrary(allDownloads: Boolean=false) {
         if (title.animeOnly || searching || resolveTask!=null || libraryBusy || catalogBusy || inPlayer || suppressed) return
         attempt = null
-        if (!currentViewer() || !stillValid()) return message("Account or episode changed. Reopen this title.")
+        if (!currentViewer() || !stillValid() || libraryOwner!=torBox.owner)
+            return message("Account or episode changed. Reopen this title.")
         val job = registry.plan(registry.entries(),title,settings.getInt("max_resolution",0),strict,memory,savedPack,cloudOnly=true,allDownloads=allDownloads)
             .singleOrNull() ?: return message("Check TorBox connection, search settings and cooldown.")
         val token = generation
@@ -399,8 +453,14 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     (!allDownloads && it.cloudKind==CloudKind.TORRENT && result.state in
                         setOf(DiscoveryState.FOUND,DiscoveryState.EMPTY,DiscoveryState.FILTERED))) }
                 indexResults()
-                if (!foreground || !stillValid() || !currentViewer() ||
-                    result.offers.any { it.owner!=owner }) return@runOnUiThread
+                if (!foreground || !stillValid() || !currentViewer() || libraryOwner!=owner ||
+                    result.offers.any { it.owner!=owner }) {
+                    if (foreground) {
+                        showChoices()
+                        message("Account or episode changed. Reopen this title.")
+                    }
+                    return@runOnUiThread
+                }
                 accept(job.key,result)
                 page = 0
                 showChoices()
@@ -617,6 +677,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             "   ·   " + (timings.firstOfferMs?.let { "First result $it ms" } ?: "No results yet"))
         rows.add("${streams.size} results  ·  $rejected conflicts  ·  ${streams.count { ranking.incompatible(it) }} missing decoder")
         rows.add("${streams.count { it.match==Match.CHECKED || it.match==Match.PACK }} verified  ·  ${streams.count { it.pending }} unavailable")
+        if (pendingScrapers!=null) rows.add("TorBox first  ·  Other sources have not been searched")
         if (!title.animeOnly) rows.add("TorBox  ·  "+when { suppressed -> "Paused"; hasTorBox -> "Connected"; else -> "Disconnected" })
         lastFailure?.let { rows.add("Last failure  ·  $it") }
         for ((state,count) in completed.values.groupingBy { it }.eachCount()) rows.add("$count  ·  ${state.label}")
@@ -625,12 +686,82 @@ internal class TitleSourcesActivity : ServiceScreen() {
         dialog.window?.setDimAmount(1f)
     }
 
+    private fun showLibrary(files: List<StreamChoice>, scrapers: List<Adapter>) {
+        val description = if (title.series) "${Edition.label(title)}   ·   S${title.season} E${title.episode}"
+            else Edition.label(title)
+        if (searching) {
+            screen("TorBox library",description) {
+                note("Checking your saved files. Other providers are waiting.")
+                action("Cancel library check") {
+                    reset()
+                    showChoices()
+                }
+            }
+            return
+        }
+        val state = completed[SourceRegistry.CLOUD]
+        val blocked = suppressed || TorBoxRequests(this).blocked()
+        val ownerChanged = libraryOwner!=torBox.owner
+        val visible = if (ownerChanged || blocked) emptyList() else files
+        val verified = visible.count { it.match==Match.PACK || it.match==Match.CHECKED }
+        val first = page * 30
+        val rows = visible.drop(first).take(30)
+        fun rowKey(file: StreamChoice) = "stream:${memory.fingerprint(file)}"
+        val restore = (currentFocus?.tag as? String)?.takeIf { key ->
+            key=="quality" || rows.any { rowKey(it)==key }
+        } ?: rows.firstOrNull()?.let(::rowKey)
+        screen("TorBox library",description,restore) {
+            note(when {
+                ownerChanged -> "TorBox account changed. Reopen this title."
+                blocked || state==DiscoveryState.PAUSED -> "TorBox is paused. No automatic retry."
+                state==DiscoveryState.TIMEOUT -> "Library check timed out. No other providers have been searched."
+                state==DiscoveryState.FAILED || state==DiscoveryState.SETUP ->
+                    "Couldn’t read your library. Check your connection or choose another source."
+                state==null && !registry.includeCloud -> "Automatic library reads are off. Check your files or run scrapers."
+                state==null || state==DiscoveryState.CHECK -> "Library check pending. Choose a search below."
+                state==DiscoveryState.FILTERED && streams.isEmpty() -> "No TorBox files within your resolution limit."
+                visible.isEmpty() && streams.isNotEmpty() -> "No files with these filters."
+                visible.isEmpty() -> "No matching TorBox files for this title."
+                verified==0 -> "${visible.size} possible matches. Confirm the edition before playing."
+                else -> "$verified verified  ·  ${visible.size} shown  ·  No outside providers searched"
+            })
+            if (ownerChanged) {
+                action("Reopen source selection") { search(false) }
+                action("Back") { finish() }
+                return@screen
+            }
+            if (!blocked && !checkedLibrary && streams.isEmpty())
+                action("Check TorBox library","cloud") { checkLibrary() }
+            if (scrapers.isNotEmpty())
+                action("Run Scrapers   ·   Search other enabled sources","run_scrapers") { runScrapers() }
+            else note("No other sources are enabled for this title.")
+            for (file in rows) {
+                choice(tv.torBoxRow(file,tier(file),ranking.hints(file),failures[file.resultKey]),rowKey(file)) {
+                    manual(file)
+                }
+            }
+            if (first+30<visible.size) action("More TorBox files") { page++; showChoices() }
+            if (page>0) action("Previous TorBox files") { page--; showChoices() }
+            if (visible.isNotEmpty() || quality!=null || showOnlyAvailable)
+                action("Sort and filter   ·   ${sort.label}   ·   ${quality ?: "All resolutions"}","quality") { filters() }
+            if (!blocked && hasTorBox) {
+                action("Search saved TorBox downloads   ·   Torrent, Usenet and web","all_downloads") { checkLibrary(true) }
+                if (checkedLibrary || streams.isNotEmpty())
+                    action("Refresh TorBox library","cloud") { checkLibrary() }
+            }
+            action("Playback details","diagnostics") { showDiagnostics() }
+            action("Sources and libraries","setup") { configure(SourceProvidersActivity::class.java) }
+            action("Back") { finish() }
+        }
+    }
+
     private fun showChoices() {
         if (catalogBusy || libraryBusy) return
         val ranks = providerOrder.withIndex().associate { it.value to it.index }
         val filtered = ranking.order(streams,ranks,sort,failures.keys,hasTorBox).filter { (quality == null || tier(it)==quality) &&
             (!showOnlyAvailable || (it.releasePage==null && it.animePage==null && !it.pending && (!it.needsCloud || hasTorBox))) }
         page = page.coerceIn(0,(filtered.size-1).coerceAtLeast(0)/30)
+        pendingScrapers?.let { return showLibrary(filtered,it) }
         screen(title.title, title.subtitle, (currentFocus?.tag as? String)?.takeUnless { it == "Search again" }) {
             lastFailure?.let { note("Last source   ·   $it. Choose a different result.") }
             if (title.animeOnly) note("Manual anime search   ·   Confirm the episode. Watch history stays unchanged.")
@@ -787,19 +918,30 @@ internal class TitleSourcesActivity : ServiceScreen() {
 
     private fun advance() {
         val plan = attempt ?: return
-        if (!foreground || inPlayer || resolveTask != null || isFinishing) return
+        if (!foreground || inPlayer || resolveTask != null || isFinishing || libraryBusy || catalogBusy) return
+        val first = pendingScrapers!=null
+        if (first && searching) return
+        if (first && (!TorBoxFirst.canExpand(completed[SourceRegistry.CLOUD]) ||
+            !currentViewer() || !stillValid() || libraryOwner!=torBox.owner ||
+            suppressed || TorBoxRequests(this).blocked())) {
+            attempt = null
+            return
+        }
         val finished = completedProviders(providerOrder,completed.keys)
         if (searching && !preferFast && finished.isEmpty()) return
         val available = if (preferFast) streams else streams.sortedBy { providerOrder.indexOf(it.providerId) }
         if (savedPack != null && searching && available.none { it.match == Match.PACK }) return
         val ordered = available.sortedByDescending { it.match == Match.PACK }
-        val eligible = if (preferFast || !searching) ordered else ordered.filter { it.providerId in finished }
+        val eligible = if (first) ranking.order(streams,emptyMap(),SourceSort.RECOMMENDED,failures.keys,hasTorBox)
+            else if (preferFast || !searching) ordered else ordered.filter { it.providerId in finished }
         val cap = settings.getInt("max_resolution",0)
         val next = plan.next(eligible.filter {
             canPlayAutomatically(it,cap) && (!fallbackOnly || (it.url!=null && !it.torBoxStream))
         },hasTorBox)
         if (next != null) open(next)
-        else if (!searching || !plan.canAdvance) {
+        else if (first && plan.canAdvance && !pendingScrapers.isNullOrEmpty()) {
+            runScrapers(automatic=true)
+        } else if (!searching || !plan.canAdvance) {
             attempt = null
             message(if (streams.any { it.match == Match.UNKNOWN }) "Check the edition and select a file manually."
                 else "Autoplay found no working source. Choose a source or check TorBox.")

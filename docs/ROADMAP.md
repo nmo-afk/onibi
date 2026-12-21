@@ -1,6 +1,24 @@
 # Onibi roadmap
 
-The current build is **1.0.6**, version code 10006. See the [guide and browsing changes](DEVELOPMENT_1.0.6.md), [install options](BUILD_1.0.6.md) and [earlier playback pass](DEVELOPMENT_1.0.5.md). The owner will try this build on Fire TV. Automated and live service testing remain pending.
+## 1.0.7 progress
+
+The current checkpoint is [1.0.7-step01](BUILD_1.0.7-step01.md), version code 10007. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Automated, live service and device testing remain deferred until approved.
+
+1. **Built, testing pending.** TorBox first for manual source selection and autoplay. Keep the separate direct library route.
+2. Season pack continuity, consistent quality and size ordering, compact provider rows and bounded fallback. Prefer an exact working pack, then TorBox, then other providers. Prefer compatible 4K within each tier. Never warm streams or retry a paused account.
+3. Anime metadata and episode matching. Follow AniList entries exactly, including long lists that open at the current episode. Use anime IDs where independent verification is possible.
+4. Anime sources, autoplay, English titles and English dubs. Offer alternatives manually when no dub can be confirmed. No separate dub calendar.
+5. Minimal player controls, paused playback on Back, focus restoration and a persistent Now Playing shortcut.
+6. Offer Skip Intro and Skip Outro. Prompt at credits or with 30 seconds left, then continue after the episode ends. Check for continued viewing after five episodes.
+7. Import large channel and guide feeds incrementally. Keep listings and logos on disk between sessions. Refresh automatically with the previous data available.
+8. Open groups in provider order with an immediate timeline. Offer personalized events, sports channels and a choice of broadcaster, quality and language.
+9. TV Shows, Movies, Anime, Live TV, Sports, Search and Settings. Use cinematic horizontal shelves and category tiles. Merge duplicate Anime Lists rows and move My Library shortcuts to their relevant sections.
+10. Narrow season selector on the left, scrolling episode thumbnails and synopses, progress indicators, sensible defaults and full customization in Settings.
+11. In-app idle screensaver with trending movie, TV and anime posters, cached art and instant return to browsing.
+12. Integration review, performance work and consolidated release candidate.
+13. Owner verification, corrections and final release.
+
+Encrypted settings and credential backups are deferred. The GitHub checkpoints contain source and installable packages only.
 
 ## Before switching over from Kodi
 

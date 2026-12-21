@@ -72,7 +72,9 @@ internal class PlaybackRanking(context: Context, title: PlaybackTitle, private v
             SourceSort.PROVIDER -> priority.thenBy { rank(it) }
             SourceSort.QUALITY -> priority.thenByDescending { it.resolution ?: 0 }
             SourceSort.SIZE -> priority.thenBy { it.bytes?.takeIf { b -> b>0 } ?: Long.MAX_VALUE }
-            SourceSort.RECOMMENDED -> priority
+            SourceSort.RECOMMENDED -> if (choices.all { it.libraryFile!=null })
+                priority.thenBy { incompatible(it) }.then(TorBoxFirst.fileOrder)
+            else priority
         }
         return choices.sortedWith(selected.thenBy { incompatible(it) }
             .thenByDescending { it.match==Match.PACK }

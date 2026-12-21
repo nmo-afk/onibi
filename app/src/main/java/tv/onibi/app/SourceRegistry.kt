@@ -218,7 +218,8 @@ internal class SourceRegistry(private val app: Context) {
     }
     fun status(key: String) = prefs.getString("last/$key",null)
     fun record(key: String,state: DiscoveryState) = prefs.edit().putString("last/$key",state.label).apply()
-    val includeCloud get() = prefs.getBoolean("cloud_on_play",false)
+    // The new default applies only when the viewer has never chosen On or Off.
+    val includeCloud get() = prefs.getBoolean("cloud_on_play",true)
     fun autoCloud(on: Boolean) = prefs.edit().putBoolean("cloud_on_play",on).apply()
 
     fun useTvdb(key: String) = prefs.getBoolean("tvdb/$key",false)
@@ -242,6 +243,7 @@ internal class SourceRegistry(private val app: Context) {
         return origins.mapNotNull { source ->
             if (!source.enabled || !permitted(source,t) || source.state in listOf(DiscoveryState.SETUP,DiscoveryState.PAUSED,DiscoveryState.DISABLED) ||
                 (cloudOnly && source.kind!=SourceKind.CLOUD) || (!cloudOnly && !includeCloud && source.state==DiscoveryState.CHECK)) return@mapNotNull null
+            val cloudOwner = if (source.kind==SourceKind.CLOUD) TorBoxClient(app).owner else null
             Adapter(source.key) discovery@{ requests ->
                 val target = if (source.kind==SourceKind.CATALOGUE || source.kind==SourceKind.JELLYFIN) {
                     libraryOrder(t,useTvdb(source.key)) ?: return@discovery SourceResult(DiscoveryState.ORDER)
@@ -270,16 +272,24 @@ internal class SourceRegistry(private val app: Context) {
                     }
                     SourceKind.CLOUD -> {
                         val client = TorBoxClient(app)
-                        val owner = client.owner ?: return@discovery SourceResult(DiscoveryState.SETUP)
+                        val owner = cloudOwner ?: return@discovery SourceResult(DiscoveryState.SETUP)
+                        if (client.owner!=owner) return@discovery SourceResult(DiscoveryState.FAILED)
+                        if (TorBoxRequests(app).blocked()) return@discovery SourceResult(DiscoveryState.PAUSED)
                         val rows = if (cloudOnly && allDownloads) client.searchSaved(Edition.name(t),owner)
                             else if (cloudOnly) client.library() else CloudIndex.read(owner)
                             ?: if (includeCloud) client.library() else return@discovery SourceResult(DiscoveryState.CHECK)
                         if (owner!=client.owner) return@discovery SourceResult(DiscoveryState.FAILED)
-                        SourceResult(DiscoveryState.EMPTY,libraryMatches(t,rows,0).map {
-                            val offer = it.copy(provider="TorBox · ${it.cloudKind.label}",providerId=CLOUD,owner=owner)
+                        var limited = false
+                        val files = libraryMatches(t,rows,0) { file ->
+                            if (cap>0 && (file.resolution ?: 0)>cap) {
+                                limited = true
+                                return@libraryMatches null
+                            }
+                            val offer = file.copy(provider="TorBox · ${file.cloudKind.label}",providerId=CLOUD,owner=owner)
                             if (pack!=null && offer.match==Match.CHECKED && memory.packHash(offer)==pack)
                                 offer.copy(match=Match.PACK) else offer
-                        })
+                        }
+                        SourceResult(if (limited) DiscoveryState.FILTERED else DiscoveryState.EMPTY,files)
                     }
                     SourceKind.CATALOGUE -> catalogue(target,pack)
                     SourceKind.JELLYFIN -> JellySearch(requireNotNull(JellySession.read(app))).lookup(target,requests)
