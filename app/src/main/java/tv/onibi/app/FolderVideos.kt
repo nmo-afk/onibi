@@ -85,12 +85,9 @@ internal object FolderVideos {
     }
 
     fun lookup(c: Context,t: PlaybackTitle): SourceResult {
-        val query = searchText(Edition.name(t))
-        if (query.isEmpty()) return SourceResult(DiscoveryState.EMPTY)
-        fun related(text: String): Boolean {
-            val normalized = " "+searchText(text)+" "
-            return " $query " in normalized || " ${t.imdbId} " in normalized
-        }
+        val names = AnimeSources.titles(t) + listOfNotNull(t.imdbId.takeIf { it.isNotBlank() })
+        if (names.isEmpty()) return SourceResult(DiscoveryState.EMPTY)
+        fun related(text: String) = AnimeSources.related(names,text)
         val hits = mutableListOf<StreamChoice>()
         for (set in active(c)) for (file in set.files) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()

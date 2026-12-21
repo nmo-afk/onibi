@@ -207,10 +207,11 @@ internal class AnimeMappingActivity : ServiceScreen() {
         }
     }
 
-    private fun directAnime(film: Boolean) {
+    private fun directAnime(film: Boolean,manual: Boolean=true) {
         if (!sameViewer() || number !in 1..last || (film && number!=1)) return
         startActivity(Intent(this,TitleSourcesActivity::class.java)
             .putExtra("anime_only",anime).putExtra("anime_number",if (film) 0 else number)
+            .putExtra("manual",manual).putExtra("anime_episode_label",guide.names[number])
             .putExtra("title",name).putExtra("search_alias",guide.entry.romaji)
             .putExtra("search_mal",guide.entry.malId ?: 0)
             .putExtra("release_year",guide.entry.year ?: 0)
@@ -219,9 +220,19 @@ internal class AnimeMappingActivity : ServiceScreen() {
     }
 
     private fun missing(why: String,allowDirect: Boolean=true) {
-        screen(name,episodeHeading(),"native") {
+        val play = allowDirect && guide.released(number)==true && number in 1..last
+        screen(name,episodeHeading(),if (play) "play" else "native") {
             if (number<unaired) {
                 if (allowDirect && number in 1..last) {
+                    if (play) {
+                        val label = when {
+                            progress[number]?.done==true -> "Watch again"
+                            progress[number]?.percent!=null -> "Resume"
+                            guide.film -> "Play film"
+                            else -> "Play episode $number"
+                        }
+                        action(label,"play") { directAnime(guide.film,manual=false) }
+                    }
                     nativeAction()
                     if (number==1 && (total==null || total==1) && guide.entry.format==null)
                         action("Find direct anime sources  ·  Film") { directAnime(true) }
@@ -282,7 +293,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
             watched -> "Watch again"
             store.read(t)!=null -> "Resume"
             t.series -> "Play episode $number"
-            else -> "Choose film source"
+            else -> "Play film"
         }
         screen(name,episodeHeading()) {
             val continueHere = watched && checked && t.series && number<last
@@ -294,11 +305,11 @@ internal class AnimeMappingActivity : ServiceScreen() {
             }
             if (checked) action(label,"play") {
                 if (AnimeBinding.permits(this@AnimeMappingActivity,t))
-                    launchSources(t,manual=!t.series || t.absolute==null)
+                    launchSources(t,manual=t.absolute==null)
                 else find(number)
             }
             if (!checked) note("Release date unconfirmed. Check the release before choosing a file.")
-            if (t.series || !checked) action("Choose a source") { playMapped(t) }
+            action("Choose a source") { playMapped(t) }
             t.overview?.takeIf { it.isNotBlank() }?.let { note(it) }
             val provider = if (t.lookupEpisode!=null) "  ·  Provider S${t.lookupSeason} E${t.lookupEpisode}" else ""
             val tvdb = if (t.tvdbEpisode!=null) "  ·  TVDB S${t.tvdbSeason} E${t.tvdbEpisode}" else ""
@@ -543,6 +554,9 @@ internal class AnimeMappingActivity : ServiceScreen() {
         startActivityForResult(TitleSourcesActivity.intent(this,t,manual)
             .putExtra("search_alias",guide.entry.romaji.orEmpty().ifBlank { name })
             .putExtra("search_anime",name)
+            .putExtra("anime_year",guide.entry.year ?: 0)
+            .putExtra("anime_film",guide.film)
+            .putExtra("anime_episode_label",guide.names[number])
             .putExtra("search_mal",guide.entry.malId ?: 0)
             .putExtra("find_next_anime",canContinue),FIND_NEXT)
     }

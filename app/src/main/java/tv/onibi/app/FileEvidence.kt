@@ -62,6 +62,7 @@ internal object FileEvidence {
         t.absolute!=null && !code.containsMatchIn(file) && number(t,file)==t.absolute
 
     fun evidence(t: PlaybackTitle,description: String,file: String,strict: Boolean,saved: Boolean=false): Match {
+        if (t.anime!=null && AnimeEvidence.conflict(t,"$description $file")) return Match.CONFLICT
         val fileMatch = Edition.evaluate(t,file,strict=true)
         if (fileMatch.blocked) return fileMatch
         if (t.absolute!=null && t.series && !code.containsMatchIn(file)) {
@@ -96,7 +97,8 @@ internal object FileEvidence {
             val file = runCatching { java.net.URI(choice.url).path.substringAfterLast('/') }.getOrNull()
             for (part in listOfNotNull(choice.fileName,choice.label,file)) {
                 if (code.containsMatchIn(part) || multiple(part)) return Match.WRONG_EPISODE
-                if (absolute.containsMatchIn(part) && number(t,part)!=t.absolute) return Match.WRONG_EPISODE
+                if (absolute.containsMatchIn(part) && number(t,part)!=t.absolute &&
+                    AnimeEvidence.match(t,part,"",true)!=Match.CHECKED) return Match.WRONG_EPISODE
             }
             return Match.UNKNOWN
         }
@@ -117,6 +119,12 @@ internal object FileEvidence {
     }
 
     fun match(t: PlaybackTitle,pack: String,file: TorBoxFile): Match? {
+        if (t.animeOnly) return AnimeEvidence.library(t,pack,file)
+        if (t.anime!=null) {
+            if (AnimeEvidence.conflict(t,"$pack ${file.name}")) return null
+            val entry=AnimeSources.entry(t)
+            if (entry!=null && AnimeEvidence.library(entry,pack,file)==Match.CHECKED) return Match.CHECKED
+        }
         if (TorBoxClient.chooseFile(listOf(file),null,null)==null) return null
         val name = file.name.substringAfterLast('/').substringAfterLast('\\')
         if (t.series && !absoluteMatch(t,name) &&

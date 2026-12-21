@@ -8,6 +8,10 @@ internal class SettingsActivity : ServiceScreen() {
 
     override fun onResume() {
         super.onResume()
+        // Preserve a previous explicit source-picker choice on upgrade. From here
+        // on the TV and anime switches are independent.
+        if (!settings.contains("autoplay_anime"))
+            settings.edit().putBoolean("autoplay_anime",settings.getBoolean("autoplay_episode",true)).apply()
         showSettings()
     }
 
@@ -35,7 +39,9 @@ internal class SettingsActivity : ServiceScreen() {
                 startActivity(Intent(this@SettingsActivity, PreviewActivity::class.java))
             }
             toggle("Play movies automatically", "autoplay_movie")
-            toggle("Play verified episodes automatically", "autoplay_episode",true)
+            toggle("Play verified TV episodes automatically", "autoplay_episode",true)
+            toggle("Play verified anime automatically", "autoplay_anime",settings.getBoolean("autoplay_episode",true))
+            note("Anime episodes and films use the anime audio preference. Use Choose a source for manual selection.")
             toggle("Remember working season packs", "remember_season_pack",true)
             toggle("Try another verified direct link before video starts", "autoplay_fallback")
             if (settings.getBoolean("autoplay_fallback",false)) {

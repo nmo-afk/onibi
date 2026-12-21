@@ -35,7 +35,9 @@ internal data class PlaybackTitle(
     val malId: Int? = null,
     val kitsuId: Int? = null,
     // Transient discovery only. Never serialize this mode into progress or a canonical title.
-    val animeOnly: Boolean = false
+    val animeOnly: Boolean = false,
+    val animeYear: Int? = null,
+    val animeFilm: Boolean? = null
 ) {
     val animeEpisode: Boolean get() = series || (animeOnly && absolute!=null)
     val series: Boolean get() = season != null && episode != null
@@ -79,7 +81,11 @@ internal data class StreamChoice(
     val releasePage: ReleasePage? = null,
     val easynews: EasynewsItem? = null,
     val animePage: AnimePage? = null,
-    val seasonFiles: Boolean = false
+    val seasonFiles: Boolean = false,
+    val audioLanguages: Set<String> = emptySet(),
+    // Numbered with AniList, even when a canonical TV route is also available.
+    val animeFile: Boolean = false,
+    val animeIdBound: Boolean = false
 )
 
 internal class SourceProviders(context: Context) {
@@ -263,6 +269,7 @@ internal class StreamSources(
                     Regex("""(?i)\b(uncached|pending download|downloading|not cached)\b""").containsMatchIn(label)
                 StreamChoice(provider, label, resolution, direct, magnet, fileName = fileName,
                     fileIndex = item.optInt("fileIdx",-1).takeIf { it>=0 }, bytes = size, pending = pending,
+                    audioLanguages = AnimeAudio.declared(item),
                     language = item.optString("language").takeIf { it.matches(Regex("[A-Za-z-]{2,12}")) },
                     hls = direct != null && isHls(direct, item.optString("mimeType").ifBlank { item.optString("format") }))
             }

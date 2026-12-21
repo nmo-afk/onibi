@@ -89,7 +89,7 @@ internal enum class IndexFormat(val label: String, val root: String = "", val an
             detail -> "Search reads one list. Select an entry to inspect its release page, then confirm the result before any cached file request."
             page -> "Reads named hashes and magnets from one search page. No scripts, second pages, file downloads or sign-in challenges are followed."
             streams -> "Searches the public stream interface by IMDb ID and episode. Only torrent metadata is used here. For direct streams install your own compatible manifest."
-            animeOnly -> "Searches by anime title. Matching checks the selected episode and available mapping. Use the HTTPS service base if using a different server."
+            animeOnly -> "Searches the English or romaji title and checks the AniList number. Title-only listings require manual selection. A cached file must match the episode."
             this==EZTV -> "Searches for TV episodes by series IMDb ID."
             this==YTS -> "Searches the movie catalogue by IMDb ID."
             else -> "Searches the release index by title."
@@ -147,9 +147,10 @@ internal class IndexProfile(
         val episode = t.lookupEpisode ?: t.episode
         val query = OnibiHttp.encode(queryText(t))
         // Split a single search per anime index across translated and romanized names.
-        val alias = t.animeAlias?.takeIf { t.anime!=null && t.mapping!=null && it.isNotBlank() &&
+        val alias = t.animeAlias?.takeIf { t.anime!=null && (t.mapping!=null || t.animeOnly) && it.isNotBlank() &&
             format in listOf(IndexFormat.NYAA,IndexFormat.NNMCLUB,IndexFormat.TSUKIHIME,IndexFormat.SUBSPLEASE) }
-        val name = OnibiHttp.encode((alias ?: Edition.name(t)).trim().take(200))
+        val english = t.animeName?.takeIf { format.animeOnly && it.isNotBlank() }
+        val name = OnibiHttp.encode((alias ?: english ?: Edition.name(t)).trim().take(200))
         val imdb = t.imdbId.takeIf { it.matches(Regex("""tt\d{6,12}""")) }
         fun imdbId() = imdb ?: throw ServiceError("This source needs an IMDb ID.")
         fun lookup(): String {
@@ -170,7 +171,7 @@ internal class IndexProfile(
             IndexFormat.AIO -> "$base/api/v1/search?type=${t.providerType}&id=${lookup()}"
             IndexFormat.TORZ -> "$base/v0/torrents?sid=${lookup()}"
             IndexFormat.SEADEX -> {
-                val anime = t.anime?.takeIf { it>0 && t.mapping!=null } ?: throw ServiceError("Choose a mapped AniList title.")
+                val anime = t.anime?.takeIf { it>0 && (t.mapping!=null || t.animeOnly) } ?: throw ServiceError("Choose an AniList title.")
                 "$base/api/collections/entries/records?filter=alID%3D$anime&expand=trs"
             }
             IndexFormat.ANIMETOSHO -> "$base/json?q=$name"

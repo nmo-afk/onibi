@@ -71,7 +71,8 @@ internal object IndexResults {
             else -> json(source.format,body)
         }
         val expected = searchText(Edition.name(t))
-        val alias = t.animeAlias?.takeIf { t.anime!=null && t.mapping!=null }?.let(::searchText).orEmpty()
+        val alias = t.animeAlias?.takeIf { t.anime!=null && (t.animeOnly || t.mapping!=null) }?.let(::searchText).orEmpty()
+        val anime = if (source.format.animeOnly || t.animeOnly) AnimeSources.entry(t) else null
         val unique = linkedMapOf<String,StreamChoice>()
         var supported = false
         for (r in rows) {
@@ -89,6 +90,16 @@ internal object IndexResults {
             val tmdb = number(r.tmdb)
             val conflict = (imdb!=null && imdb!=number(t.imdbId)) ||
                 (tmdb!=null && t.tmdbId!=null && tmdb!=t.tmdbId.toLong())
+            // Title feeds never prove a specific cached file, even for a perfect
+            // name and number. Require a manual decision and recheck the cache.
+            if (anime!=null && anime.released==true && file.isBlank() && !conflict &&
+                AnimeEvidence.library(anime,"",TorBoxFile(0,title,0))!=null) {
+                val listing = StreamChoice(source.label,title,StreamSources.pixels(title),null,
+                    "magnet:?xt=urn:btih:$hash",providerId=source.id,match=Match.UNKNOWN,animeFile=true)
+                unique.putIfAbsent(listing.identity,listing)
+                continue
+            }
+            if (t.animeOnly) continue
             val exactId = imdb!=null && imdb==number(t.imdbId)
             val words = " ${searchText(description)} "
             val primary = expected.isNotBlank() && " $expected " in words
@@ -111,7 +122,8 @@ internal object IndexResults {
             val label = r.indexer.cleanLabel(48).let { if (it.isBlank()) source.label else "${source.label} · $it" }
             val item = StreamChoice(label,title,r.stream?.resolution ?: StreamSources.pixels(description),
                 null,"magnet:?xt=urn:btih:$hash",providerId=source.id,fileName=file,match=match,
-                fileIndex=r.stream?.fileIndex,bytes=r.stream?.bytes,pending=r.stream?.pending==true,language=r.stream?.language)
+                fileIndex=r.stream?.fileIndex,bytes=r.stream?.bytes,pending=r.stream?.pending==true,language=r.stream?.language,
+                audioLanguages=r.stream?.audioLanguages.orEmpty())
             val previous = unique[item.identity]
             if (previous==null || (previous.match.blocked && !match.blocked) ||
                 (!match.blocked && item.betterThan(previous,emptyList()))) unique[item.identity]=item
@@ -127,7 +139,9 @@ internal object IndexResults {
     }
 
     private fun seaDex(source: IndexProfile,t: PlaybackTitle,body: String): List<StreamChoice> {
-        val anime = t.anime?.takeIf { it>0 && t.mapping!=null } ?: return emptyList()
+        val anime = t.anime?.takeIf { it>0 && (t.mapping!=null || t.animeOnly) } ?: return emptyList()
+        val native = AnimeSources.entry(t)?.takeIf { it.released==true }
+        if (t.animeOnly && native==null) return emptyList()
         val releases = JSONObject(body).getJSONArray("items").rows().filter { it.optInt("alID",-1)==anime }
             .flatMap { entry ->
                 entry.optJSONObject("expand")?.optJSONArray("trs")?.rows() ?: emptySequence()
@@ -149,19 +163,23 @@ internal object IndexResults {
                     name.substringAfterLast('.').lowercase() !in setOf("mkv","mp4","avi","mov","webm","m4v","ts")) continue
                 val video = TorBoxFile(i.toLong(),name,size)
                 if (TorBoxClient.chooseFile(listOf(video),null,null)==null) continue
-                if (t.series && !FileEvidence.absoluteMatch(t,name) &&
+                val exact = native!=null && AnimeEvidence.match(native,name,"",true)==Match.CHECKED
+                if (t.animeOnly && !exact) continue
+                if (!exact && t.series && !FileEvidence.absoluteMatch(t,name) &&
                     TorBoxClient.chooseFile(listOf(video),t.lookupSeason ?: t.season,t.lookupEpisode ?: t.episode)==null) continue
                 candidates.add(video)
                 if (candidates.size>1) break
             }
             val video = candidates.singleOrNull() ?: continue
-            val match = FileEvidence.evidence(t,video.name,video.name,true)
+            val byId = native!=null && AnimeEvidence.match(native,video.name,"",true)==Match.CHECKED
+            val match = if (byId) Match.CHECKED else FileEvidence.evidence(t,video.name,video.name,true)
             if (match.blocked || FileEvidence.multiple(video.name)) continue
             val group = row.text("releaseGroup").cleanLabel(45)
             val label = listOf(source.label,group,if (row.optBoolean("dualAudio")) "Dual audio" else "")
                 .filter { it.isNotBlank() }.joinToString(" · ")
             choices.add(StreamChoice(label,video.name,StreamSources.pixels(video.name),null,
-                "magnet:?xt=urn:btih:$hash",providerId=source.id,fileName=video.name,bytes=video.bytes,match=match))
+                "magnet:?xt=urn:btih:$hash",providerId=source.id,fileName=video.name,bytes=video.bytes,match=match,
+                audioLanguages=AnimeAudio.declared(row),animeFile=byId,animeIdBound=byId))
             seen.add(hash)
             if (choices.size>=MAX_OFFERS) break
         }

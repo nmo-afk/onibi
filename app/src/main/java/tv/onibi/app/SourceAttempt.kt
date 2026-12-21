@@ -99,10 +99,24 @@ internal class SourceMemory(context: Context) {
 
     fun pinned(title: PlaybackTitle) = SeasonPack.decode(prefs.getString(packKey(title),null))
     fun preference(title: PlaybackTitle): SeasonPack? {
+        if (title.animeOnly && title.anime!=null && title.absolute!=null)
+            return if (settings.getBoolean("remember_season_pack",true))
+                SeasonPack.decode(prefs.getString(nativeKey(title.anime),null)) else null
         if (!title.series) return null
         pinned(title)?.let { return it }
         if (!settings.getBoolean("remember_season_pack",true)) return null
         return SeasonPack.decode(prefs.getString(learnedKey(title),null))
+    }
+    private fun nativeKey(id: Int) = "ani-pack/"+digest("anilist-pack|$viewer|$id")
+    fun rememberAnimePack(id: Int,pack: SeasonPack) {
+        if (id<=0 || !settings.getBoolean("remember_season_pack",true)) return
+        val key = nativeKey(id)
+        val edit = prefs.edit()
+        if (!prefs.contains(key)) {
+            val packs = prefs.all.keys.filter { it.startsWith("ani-pack/") }
+            if (packs.size>=60) edit.remove(packs.first())
+        }
+        edit.putString(key,pack.encode()).apply()
     }
     fun pack(title: PlaybackTitle) = preference(title)?.key
     fun savePack(title: PlaybackTitle, value: String?, torrent: String?=null) {
@@ -183,25 +197,28 @@ internal fun libraryMatches(
     fun relevant(clean: String) = (name.isNotBlank() && " $name " in " $clean ") ||
         (title.imdbId.isNotBlank() && " ${title.imdbId} " in " $clean ")
     val seriesCode = Regex("""(?i)\b(s\d+e\d+|\d+x\d+)\b""")
+    val anime = AnimeSources.entry(title)
     val matches = items.asSequence().flatMap { item ->
         val parent = searchText(item.name)
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
-        val pack by lazy { if (title.series) item.packFingerprint() else null }
+        val pack by lazy { if (title.animeEpisode) item.packFingerprint() else null }
         val seasonFiles by lazy { pack!=null && item.containsSeason(title) }
         item.files.asSequence().mapNotNull { file ->
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val clean = searchText(file.name)
             val aliasOnly = !relevant(clean) && !relevant(parent)
             if (aliasOnly && aliases.none { " $it " in " $clean " || " $it " in " $parent " } &&
-                !(title.animeOnly && AnimeEvidence.tagged(item.name,file.name))) return@mapNotNull null
+                !(anime!=null && AnimeEvidence.tagged(item.name,file.name))) return@mapNotNull null
             if (!title.series && seriesCode.containsMatchIn(clean)) return@mapNotNull null
-            val match = (if (title.animeOnly) AnimeEvidence.library(title,item.name,file)
-                else FileEvidence.match(title,item.name,file)) ?: return@mapNotNull null
+            val match = FileEvidence.match(title,item.name,file) ?: return@mapNotNull null
+            val trusted = !aliasOnly || title.animeOnly ||
+                (anime!=null && AnimeEvidence.library(anime,item.name,file)==Match.CHECKED)
             val pixels = StreamSources.pixels(file.name) ?: StreamSources.pixels(item.name)
             if (limit > 0 && (pixels ?: 0) > limit) return@mapNotNull null
-            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = if (aliasOnly && !title.animeOnly) Match.UNKNOWN else match,
+            StreamChoice("Library", file.name.take(130), pixels, null, null, libraryFile = item.id to file.id, match = if (trusted) match else Match.UNKNOWN,
+                audioLanguages=if (title.anime!=null) AnimeAudio.packAudio(item.name,file.name) else emptySet(),
                 fileName=file.name,bytes=file.bytes.takeIf { it>0 },fileIndex=file.sourceIndex,cloudKind=item.kind,
-                cloudPack=if (aliasOnly) null else pack,seasonFiles=!aliasOnly && seasonFiles)
+                cloudPack=if (trusted) pack else null,seasonFiles=trusted && seasonFiles)
         }
     }
     // Scan the whole snapshot. A matching pack near the end must not be lost

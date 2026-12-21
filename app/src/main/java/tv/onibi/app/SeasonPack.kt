@@ -23,7 +23,11 @@ internal fun TorBoxItem.packFingerprint(): String? {
 /** Learn only from an actual series pack. Two encodes, a trailer or another season
  * beside a single episode are insufficient. Every future episode is matched afresh. */
 internal fun TorBoxItem.containsSeason(t: PlaybackTitle): Boolean {
-    if (!t.series || kind!=CloudKind.TORRENT || files.size<2) return false
+    if (!t.animeEpisode || kind!=CloudKind.TORRENT || files.size<2) return false
+    val entry = AnimeSources.entry(t)
+    if (entry!=null && entry.absolute!=null && files.any { AnimeEvidence.library(entry,name,it)==Match.CHECKED })
+        return files.any { AnimeEvidence.anotherEpisode(entry,name,it) }
+    if (!t.series) return false
     val season = t.lookupSeason ?: t.season
     val episode = t.lookupEpisode ?: t.episode
     var current = false

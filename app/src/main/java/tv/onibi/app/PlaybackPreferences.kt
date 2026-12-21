@@ -14,11 +14,11 @@ internal class PlaybackPreferences : ServiceScreen() {
     private val common = listOf("en","es","ja","fr","de","it","pt","pt-br","ko","zh","hi","ar")
     private var editing = false
     private var animeMode = ""
-    private val animeModes = linkedMapOf("" to "Use audio defaults","en" to "English dub","ja" to "Japanese with subtitles")
+    private val animeModes = linkedMapOf("en" to "English dub","ja" to "Japanese with subtitles","default" to "Use audio defaults")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        animeMode=savedInstanceState?.getString("anime_audio") ?: prefs.getString("anime_audio","").orEmpty()
+        animeMode=savedInstanceState?.getString("anime_audio") ?: animeMode(this)
         savedInstanceState?.getStringArrayList("audio")?.let { audio.apply { clear(); addAll(it) } }
         savedInstanceState?.getStringArrayList("text")?.let { subtitles.apply { clear(); addAll(it) } }
         home()
@@ -47,6 +47,8 @@ internal class PlaybackPreferences : ServiceScreen() {
                         home("anime")
                     }.setNegativeButton("Cancel",null).show()
             }
+            if (animeMode=="en") note("Autoplay requires English audio. If Onibi can’t confirm a dub, choose a file manually.")
+            if (animeMode=="default") note("Anime follows your general audio order. Autoplay can start a file in any language.")
             if (animeMode=="ja") note("Uses your subtitle order, or English if empty. Forced only and Off still apply.")
             for ((label, mode) in listOf("Save  ·  Preferred subtitles" to "preferred",
                 "Save  ·  Forced subtitles only" to "forced", "Save  ·  Subtitles off" to "off")) {
@@ -114,9 +116,14 @@ internal class PlaybackPreferences : ServiceScreen() {
         internal fun valid(code: String) = code.matches(Regex("[a-z]{2,3}(-[a-z0-9]{2,8})?"))
         private fun languages(text: String) = text.lowercase().split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
+        // Old builds wrote an empty string when saving general track defaults.
+        fun animeMode(context: Context) = context.getSharedPreferences("track_defaults",Context.MODE_PRIVATE)
+            .getString("anime_audio",null)?.takeIf { it=="ja" || it=="default" } ?: "en"
+        fun requiredAudio(context: Context) = animeMode(context).takeUnless { it=="default" }
+
         fun audioOrder(context: Context,anime: Boolean): List<String> {
             val prefs = context.getSharedPreferences("track_defaults",Context.MODE_PRIVATE)
-            val first = prefs.getString("anime_audio","")?.takeIf { anime && (it=="ja" || it=="en") }
+            val first = if (anime) requiredAudio(context) else null
             return (listOfNotNull(first)+languages(prefs.getString("audio","").orEmpty())).distinct()
         }
 

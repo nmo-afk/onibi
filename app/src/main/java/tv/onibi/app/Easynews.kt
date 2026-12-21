@@ -95,8 +95,8 @@ internal object Easynews {
         val port = root.optInt("dlPort",0)
         if (root.optString("downURL").trimEnd('/')!=DOWNLOAD || root.isNull("dlFarm") ||
             !farm.matches(node) || port !in 1..65535) throw UnsupportedStreams()
-        val expected = searchText(Edition.name(t))
-        if (expected.isBlank()) return emptyList()
+        val expected = AnimeSources.titles(t)
+        if (expected.isEmpty()) return emptyList()
         val hits = linkedMapOf<String,StreamChoice>()
         for (i in 0 until minOf(data.length(),100)) {
             val row = data.optJSONObject(i) ?: continue
@@ -106,7 +106,7 @@ internal object Easynews {
             val ext = row.optString("11").removePrefix(".")
             val title = (row.opt("10") as? String)?.trim() ?: continue
             if (!postId.matches(hash) || ext.lowercase() !in extensions ||
-                !safeName.matches(title) || title.cleanLabel(400)!=title || " $expected " !in " ${searchText(title)} ") continue
+                !safeName.matches(title) || title.cleanLabel(400)!=title || !AnimeSources.related(expected,title)) continue
             val name = if (title.endsWith(".$ext",true)) title else "$title.$ext"
             val size = row.optLong("rawSize",0)
             if (FileEvidence.multiple(name)) continue
@@ -117,7 +117,8 @@ internal object Easynews {
             val resolution = listOfNotNull(height,StreamSources.pixels(name)).maxOrNull()
             val language = row.optJSONArray("alangs")?.optString(0)?.takeIf { it.matches(Regex("[A-Za-z-]{2,12}")) }
             hits.putIfAbsent(hash.lowercase(),StreamChoice("Easynews",name,resolution,null,null,providerId=KEY,
-                fileName=name,match=match,bytes=size.takeIf { it>0 },language=language,easynews=EasynewsItem(scope,url)))
+                fileName=name,match=match,bytes=size.takeIf { it>0 },language=language,easynews=EasynewsItem(scope,url),
+                audioLanguages=AnimeAudio.declared(JSONObject().put("audioLanguages",row.optJSONArray("alangs")))))
             if (hits.size>=60) break
         }
         return hits.values.toList()

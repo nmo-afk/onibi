@@ -71,10 +71,13 @@ internal enum class AnimeSite(val label: String,val base: String) {
                 WCO -> wcoPath.matches(path)
             }
             if (!known) return
-            val label = alternatives.asSequence().map { plain(it) }.firstOrNull { label ->
-                val normal = searchText(label)
-                normal in names || normal.removeSuffix(" english dubbed").removeSuffix(" english subbed")
-                    .removeSuffix(" dub").removeSuffix(" sub").removeSuffix(" ita") in names
+            // Prefer the entry's English name, then an exact romaji alias. Strip only
+            // audio suffixes, never sequel, season or part numbers.
+            val label = alternatives.asSequence().map { plain(it) }.filter { value ->
+                val normal = searchText(value)
+                normal in names || normal.replace(audioSuffix,"") in names
+            }.minByOrNull { value ->
+                if (searchText(value).replace(audioSuffix,"")==names.firstOrNull()) 0 else 1
             } ?: return
             val pick = AnimePage(this,url,t.anime ?: return,t.absolute)
             hits[url] = StreamChoice(this.label,label,null,null,null,providerId=key,
@@ -87,7 +90,11 @@ internal enum class AnimeSite(val label: String,val base: String) {
                 val session = (row.opt("session") as? String)?.takeIf { slug.matches(it) } ?: continue
                 val type = row.optString("type")
                 if (type.equals("movie",true) && t.animeEpisode || type.equals("tv",true) && !t.animeEpisode) continue
-                add("/anime/$session",listOf(row.optString("title"),row.optString("title_english")))
+                val year = row.optInt("year",0)
+                val expected = if (t.animeOnly) t.releaseYear else t.animeYear
+                if (year in 1900..2200 && expected!=null && year!=expected) continue
+                if (differentId(t,row.optString("anilist_id"),row.optString("mal_id"))) continue
+                add("/anime/$session",listOf(row.optString("title_english"),row.optString("title")))
             }
         } else {
             val html = if (this==MIX) JSONObject(body).optString("result") else body
@@ -95,6 +102,7 @@ internal enum class AnimeSite(val label: String,val base: String) {
             val clean = MagnetPage.markup(html)
             for (hit in anchors.findAll(clean).take(1000)) {
                 val meta = hit.groupValues[1]
+                if (differentId(t,attr(meta,"data-anilist-id"),attr(meta,"data-mal-id"))) continue
                 val href = attr(meta,"href") ?: continue
                 val text = hit.groupValues[2]
                 val named = nameBlock.find(text)?.groupValues?.get(1)
@@ -106,6 +114,10 @@ internal enum class AnimeSite(val label: String,val base: String) {
     }
 
     companion object {
+        private val audioSuffix = Regex(" (?:english (?:dub(?:bed)?|sub(?:bed|s)?)|dub(?:bed)?|sub(?:bed|s)?|ita)$")
+        private fun differentId(t: PlaybackTitle,anime: String?,mal: String?): Boolean =
+            anime?.toIntOrNull()?.let { it>0 && it!=t.anime }==true ||
+                (t.malId!=null && mal?.toIntOrNull()?.let { it>0 && it!=t.malId }==true)
         private val encodedPath = Regex("""(?i)%(2e|2f|5c|00|25|3f|23|0a|0d)""")
         internal val slug = Regex("""[a-zA-Z0-9_-]{2,140}""")
         internal val hiDetails = Regex("""/details/([a-zA-Z0-9_-]{1,220})-([a-z0-9]{4,8})/?""")
@@ -180,7 +192,10 @@ internal class AnimePage(val site: AnimeSite,val titleUrl: String,private val an
                 val link = AnimeSite.attr(attrs,"href")?.let { site.address(it) } ?: continue
                 val path = URI(link).rawPath
                 val text = AnimeSite.plain(a.groupValues[2])
-                val explicit = (AnimeSite.attr(attrs,"data-episode-num") ?: AnimeSite.attr(attrs,"data-num"))
+                val numbers = listOfNotNull(AnimeSite.attr(attrs,"data-episode-num"),AnimeSite.attr(attrs,"data-num"),
+                    AnimeSite.attr(attrs,"data-episode-number"))
+                if (numbers.any { it.toDoubleOrNull()!=n.toDouble() }) continue
+                val explicit = numbers.firstOrNull()
                 when (site) {
                     AnimeSite.WORLD -> {
                         val ep = (explicit ?: text).toDoubleOrNull()
@@ -235,7 +250,13 @@ internal class AnimePage(val site: AnimeSite,val titleUrl: String,private val an
             if (promo.containsMatchIn(path) || promo.containsMatchIn(attrs) || FileEvidence.multiple(path)) continue
             val quality = AnimeSite.attr(attrs,"label") ?: AnimeSite.attr(attrs,"data-resolution").orEmpty()
             val hls = isHls(url,null)
-            val description = "${site.label} · ${selected.label}" + if (hls) " · HLS" else ""
+            val audio = AnimeSite.attr(attrs,"data-audio") ?: AnimeSite.attr(attrs,"data-audio-language")
+            val description = "${site.label} · ${selected.label}" + (if (hls) " · HLS" else "") +
+                when (AnimeAudio.code(audio)) {
+                    "en" -> " · English audio"
+                    "ja" -> " · Japanese audio"
+                    else -> ""
+                }
             val choice = StreamChoice(site.label,description,StreamSources.pixels("$quality $path"),url,null,
                 providerId=site.key,hls=hls,match=Match.UNKNOWN)
             if (!FileEvidence.provider(t,choice,true).blocked) choices.add(choice)

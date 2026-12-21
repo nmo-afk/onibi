@@ -25,8 +25,8 @@ internal object DeviceVideos {
         val base = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(MediaStore.MediaColumns._ID,OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE,
             MediaStore.MediaColumns.HEIGHT)
-        val name = searchText(Edition.name(t))
-        if (name.isBlank()) return SourceResult(DiscoveryState.EMPTY)
+        val names = AnimeSources.titles(t)
+        if (names.isEmpty()) return SourceResult(DiscoveryState.EMPTY)
         val result = mutableListOf<StreamChoice>()
         val cursor = c.contentResolver.query(base,projection,null,null,"date_added DESC")
             ?: return SourceResult(DiscoveryState.FAILED)
@@ -34,7 +34,7 @@ internal object DeviceVideos {
             while (it.moveToNext() && it.position<5000 && result.size<40) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val label = it.getString(1)?.take(400) ?: continue
-                if (!(" "+searchText(label)+" ").contains(" $name ")) continue
+                if (!AnimeSources.related(names,label)) continue
                 val file = TorBoxFile(it.getLong(0),label,it.getLong(2))
                 val match = FileEvidence.match(t,"",file) ?: continue
                 val uri = ContentUris.withAppendedId(base,file.id).toString()
@@ -152,9 +152,14 @@ internal class JellySearch(private val session: JellySession) {
             val streams = media.optJSONArray("MediaStreams")
             val height = (0 until (streams?.length() ?: 0)).mapNotNull { streams?.optJSONObject(it) }
                 .firstOrNull { it.optString("Type")=="Video" }?.optInt("Height")?.takeIf { it>0 }
+            val audio = (0 until minOf(128,streams?.length() ?: 0)).mapNotNull { i ->
+                val track = streams?.optJSONObject(i) ?: return@mapNotNull null
+                if (track.optString("Type")!="Audio" || track.optBoolean("IsExternal")) return@mapNotNull null
+                AnimeAudio.track(track.opt("Language") as? String,track.opt("Title") as? String,track.optBoolean("IsCommentary"))
+            }.toSet()
             val label = if (t.series) "$parentTitle   S${t.season} E${t.episode}" else parentTitle
             return SourceResult(DiscoveryState.FOUND,listOf(StreamChoice("Jellyfin",label,height,null,null,
-                SourceRegistry.JELLY,fileName=file,match=Match.CHECKED,jelly=JellyItem(scope,id),
+                SourceRegistry.JELLY,fileName=file,match=Match.CHECKED,jelly=JellyItem(scope,id),audioLanguages=audio,
                 bytes=media.optLong("Size").takeIf { it>0 })))
         }
     }

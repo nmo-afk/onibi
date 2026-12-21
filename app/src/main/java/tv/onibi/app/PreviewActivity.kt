@@ -75,6 +75,19 @@ class PreviewActivity : Activity() {
     private var issue: PlaybackIssue? = null
     private var retryCount = 0
     private var selectedTracks: TrackSelectionParameters? = null
+    private val requiredAudio by lazy {
+        intent.getStringExtra("required_anime_audio")?.takeIf {
+            !live && (nativeAnime!=null || trackedTitle?.anime!=null) && (it=="en" || it=="ja")
+        }
+    }
+    private var checkingAudio = false
+    private var requestedAudio = false
+    private var audioTimer = false
+    private var manualAudio = false
+    private val audioTimeout = Runnable {
+        audioTimer=false
+        if (checkingAudio && issue==null && player?.playbackState==Player.STATE_READY) rejectAudio()
+    }
     private val seek = SeekSteps()
     private var stats = PlaybackStats(0)
     private val hidePanel = Runnable {
@@ -151,6 +164,14 @@ class PreviewActivity : Activity() {
                 intent.getStringExtra("source_hash")?.let { SourceMemory(this@PreviewActivity).remember(title,it,
                     intent.getStringExtra("winning_provider"),working) }
                 ViewingHistory(this@PreviewActivity).record(title.series,intent)
+            }
+            if (nativeAnime!=null && !remembered && viewingMs>=10_000 && animeProgress.current() &&
+                intent.getStringExtra("anime_scope")==animeProgress.scope && intent.getBooleanExtra("learn_pack",false)) {
+                remembered=true
+                intent.getStringExtra("pack_hash")?.let {
+                    SourceMemory(this@PreviewActivity).rememberAnimePack(requireNotNull(nativeAnime),
+                        SeasonPack(it,intent.getStringExtra("pack_torrent")))
+                }
             }
             if (viewingMs-lastSave >= 15_000) {
                 checkpoint(active)
@@ -283,7 +304,7 @@ class PreviewActivity : Activity() {
         if (streamUrl == null || live) {
             panel.addView(caption(if (live) "Live TV" else "Offline preview", 13, 0xffdfb7f6.toInt()))
         }
-        heading = caption(lineup.getOrNull(channelIndex)?.name ?: intent.getStringExtra(EXTRA_TITLE) ?: "Onibi", 28, Color.WHITE).apply {
+        heading = caption(lineup.getOrNull(channelIndex)?.name ?: intent.getStringExtra("anime_heading") ?: intent.getStringExtra(EXTRA_TITLE) ?: "Onibi", 28, Color.WHITE).apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
         panel.addView(heading)
@@ -295,7 +316,7 @@ class PreviewActivity : Activity() {
                 panel.addView(this)
             }
         }
-        intent.getStringExtra(EXTRA_SUBTITLE)?.takeIf(String::isNotBlank)?.let {
+        (intent.getStringExtra("anime_caption") ?: intent.getStringExtra(EXTRA_SUBTITLE))?.takeIf(String::isNotBlank)?.let {
             panel.addView(caption(it, 16, 0xffd9dde5.toInt()))
         }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -335,6 +356,59 @@ class PreviewActivity : Activity() {
             return
         }
         startPlayer()
+    }
+
+    private fun rejectAudio() {
+        if (isFinishing || !checkingAudio) return
+        panel.removeCallbacks(audioTimeout)
+        allowFallback=false
+        setResult(RESULT_CANCELED,Intent().putExtra("audio_rejected",requiredAudio))
+        finish()
+    }
+
+    // Hold this one selection paused until Media3 reports a playable main audio track.
+    // An override has to take effect before playback or a resume seek can start.
+    private fun confirmAudio(session: ExoPlayer) {
+        val wanted = requiredAudio ?: return
+        if (!checkingAudio || issue!=null || isFinishing || session!==player ||
+            session.playbackState!=Player.STATE_READY) return
+        var preferred: TrackSelectionOverride? = null
+        for (group in session.currentTracks.groups) {
+            if (group.type!=C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val track = group.getTrackFormat(i)
+                val special = track.roleFlags and (C.ROLE_FLAG_COMMENTARY or C.ROLE_FLAG_DESCRIBES_VIDEO) != 0
+                if (AnimeAudio.track(track.language,track.label,special)!=wanted) continue
+                if (group.isTrackSelected(i)) {
+                    panel.removeCallbacks(audioTimeout)
+                    checkingAudio=false
+                    resumeSelection(session)
+                    return
+                }
+                if (preferred==null) preferred=TrackSelectionOverride(group.mediaTrackGroup,i)
+            }
+        }
+        if (preferred==null) return rejectAudio()
+        if (!requestedAudio) {
+            requestedAudio=true
+            session.trackSelectionParameters=session.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,false).setOverrideForType(preferred).build()
+        }
+        if (checkingAudio && !audioTimer) {
+            audioTimer=true
+            panel.postDelayed(audioTimeout,3000)
+        }
+    }
+
+    private fun resumeSelection(session: ExoPlayer) {
+        val resume = resumePercent
+        if (!resumeApplied && resume!=null) {
+            resumeApplied=true
+            if (session.duration>0 && session.isCurrentMediaItemSeekable)
+                session.seekTo((session.duration*resume/100).toLong())
+        }
+        session.playWhenReady=playWhenReady
     }
 
     private fun startPlayer() {
@@ -438,9 +512,14 @@ class PreviewActivity : Activity() {
         if (localClip) session.repeatMode = Player.REPEAT_MODE_ONE
         val resume = resumePercent
         val shouldSeek = !live && !localClip && !resumeApplied && resume != null
+        checkingAudio=requiredAudio!=null && !manualAudio
+        requestedAudio=false
+        audioTimer=false
         session.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (player !== this@PreviewActivity.player) return
+                if (checkingAudio && events.containsAny(Player.EVENT_TRACKS_CHANGED,Player.EVENT_PLAYBACK_STATE_CHANGED))
+                    confirmAudio(session)
                 stats.state(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, player.playWhenReady)
                 if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYER_ERROR)) showPanel()
@@ -469,12 +548,8 @@ class PreviewActivity : Activity() {
                     pauseTracking(session)
                     offerNext(session)
                 }
-                if (playbackState != Player.STATE_READY || !shouldSeek || resumeApplied) return
-                resumeApplied = true
-                if (session.duration > 0 && session.isCurrentMediaItemSeekable) {
-                    session.seekTo((session.duration * resume / 100).toLong())
-                }
-                session.playWhenReady = playWhenReady
+                if (playbackState == Player.STATE_READY && shouldSeek && !resumeApplied && !checkingAudio)
+                    resumeSelection(session)
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (session !== player) return
@@ -509,6 +584,9 @@ class PreviewActivity : Activity() {
                         return
                     }
                 }
+                panel.removeCallbacks(audioTimeout)
+                requestedAudio=false
+                audioTimer=false
                 val failure = PlaybackIssue.classify(error.errorCode,http)
                 lastHttp = http?.takeIf { it in 100..599 }
                 val result = Intent().putExtra("playback_issue",failure.name).putExtra("http_status",lastHttp ?: 0)
@@ -532,7 +610,7 @@ class PreviewActivity : Activity() {
             }
         })
         session.setMediaItem(media, if (live) C.TIME_UNSET else position)
-        session.playWhenReady = playWhenReady && !shouldSeek
+        session.playWhenReady = playWhenReady && !shouldSeek && !checkingAudio
         val now = SystemClock.elapsedRealtime()
         openedAt = if (rendered) now else intent.getLongExtra("ready_at",now)
         firstFrameAt = null
@@ -546,6 +624,7 @@ class PreviewActivity : Activity() {
         allowFallback=false
         guideGeneration++
         panel.removeCallbacks(updateProgramme)
+        panel.removeCallbacks(audioTimeout)
         panel.removeCallbacks(sample)
         ambiguousLive = null
         menu?.dismiss()
@@ -563,7 +642,7 @@ class PreviewActivity : Activity() {
                 fileId?.let { id -> FileProgress(this,accountKey).save(id,position,it.duration) }
             }
             pauseTracking(it)
-            if (resumeApplied || resumePercent == null) playWhenReady = it.playWhenReady
+            if (!checkingAudio && (resumeApplied || resumePercent == null)) playWhenReady = it.playWhenReady
             it.release()
         }
         super.onStop()
@@ -658,7 +737,7 @@ class PreviewActivity : Activity() {
         outState.putBoolean("corrected",correctedLive)
         outState.putBoolean("recovered",liveRecovered)
         outState.putLong("position", player?.currentPosition ?: position)
-        val playing = if (resumeApplied || resumePercent == null) player?.playWhenReady ?: playWhenReady
+        val playing = if (!checkingAudio && (resumeApplied || resumePercent == null)) player?.playWhenReady ?: playWhenReady
             else playWhenReady
         outState.putBoolean("resume", playing)
         outState.putBoolean("resumeApplied", resumeApplied)
@@ -729,8 +808,12 @@ class PreviewActivity : Activity() {
                     stats = PlaybackStats(openedAt)
                     if (live) active.seekToDefaultPosition()
                     active.prepare()
-                    active.play()
+                    if (!checkingAudio) active.play()
                 }
+            }
+            checkingAudio -> {
+                if (code==KeyEvent.KEYCODE_MEDIA_PAUSE) playWhenReady=false
+                if (code==KeyEvent.KEYCODE_MEDIA_PLAY) playWhenReady=true
             }
             code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_MENU -> chooseTracks(active)
             forward || rewind -> {
@@ -771,6 +854,7 @@ class PreviewActivity : Activity() {
             error != null -> if (error.canRetryNow && retryCount < MAX_RETRIES)
                 "${error.message}  ·  Select to retry  ·  Back for other sources"
                 else "${error.message}  ·  Press Back to return"
+            checkingAudio -> "Checking the audio track…  ·  Back to cancel"
             active == null || active.playbackState == Player.STATE_IDLE -> "Opening video…"
             active.playbackState == Player.STATE_BUFFERING -> "Buffering…"
             ending -> "Finished  ·  Select to replay"
@@ -955,12 +1039,13 @@ class PreviewActivity : Activity() {
                 val parameters = active.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(type)
                     .setTrackTypeDisabled(type, disabled)
+                if (type==C.TRACK_TYPE_AUDIO) manualAudio=true
                 if (override != null) parameters.setOverrideForType(override)
                 active.trackSelectionParameters = parameters.build()
             }
         }
         val episode = trackedTitle
-        if (episode != null) options += "Change source and keep my place" to {
+        if (episode != null || nativeAnime!=null) options += "Change source and keep my place" to {
             val percent = if (active.duration > 0) active.currentPosition*100.0/active.duration else 0.0
             setResult(RESULT_OK,Intent().putExtra("switch_progress",percent))
             finish()

@@ -60,8 +60,8 @@ internal enum class SavedService(val label: String,val listUrl: String,val help:
             PREMIUM -> success(body).getJSONArray("files")
             ALL -> success(body).getJSONObject("data").getJSONArray("links")
         }
-        val title = searchText(Edition.name(t))
-        if (title.isBlank()) return emptyList()
+        val titles = AnimeSources.titles(t)
+        if (titles.isEmpty()) return emptyList()
         val choices = mutableListOf<StreamChoice>()
         for (i in 0 until minOf(files.length(),10000)) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -77,7 +77,7 @@ internal enum class SavedService(val label: String,val listUrl: String,val help:
             if (name.length>450 || name.substringAfterLast('.').lowercase() !in extensions ||
                 name!=name.cleanLabel(450)) continue
             val folder = if (this==PREMIUM) row.optString("path").substringBeforeLast('/',"").takeLast(350) else ""
-            if (" $title " !in " ${searchText(name)} " && " $title " !in " ${searchText(folder)} ") continue
+            if (!AnimeSources.related(titles,name) && !AnimeSources.related(titles,folder)) continue
             val bytes = row.optLong(when (this) {
                 REAL -> "filesize"
                 OFFCLOUD -> "fileSize"
@@ -99,7 +99,8 @@ internal enum class SavedService(val label: String,val listUrl: String,val help:
             val saved = SavedFile(this,session,reference,name,bytes)
             // Saved links can consume an unlock. Never auto-select them or a parent-only match.
             val match = if (this!=ALL && evidence==Match.CHECKED &&
-                FileEvidence.evidence(t,name,name,true)==Match.CHECKED) Match.CHECKED else Match.UNKNOWN
+                (if (t.animeOnly) AnimeEvidence.match(t,name,"",false)
+                 else FileEvidence.evidence(t,name,name,true))==Match.CHECKED) Match.CHECKED else Match.UNKNOWN
             choices.add(StreamChoice(label,name,StreamSources.pixels(name),null,null,
                 providerId=key,fileName=name,bytes=bytes.takeIf { it>0 },match=match,saved=saved))
             if (choices.size>=60) break

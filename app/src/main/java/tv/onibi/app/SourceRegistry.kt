@@ -238,13 +238,11 @@ internal class SourceRegistry(private val app: Context) {
         prefs.edit().putBoolean("sources103/allow/$key/${category.name}",on).apply()
 
     fun permitted(source: Origin,t: PlaybackTitle) =
-        (!t.animeOnly || source.kind==SourceKind.SITE ||
-            (source.kind==SourceKind.CLOUD && t.released==true && (t.anime ?: 0)>0) ||
-            source.kind==SourceKind.MANIFEST && source.manifest?.rules?.supports(t)==true) &&
+        AnimeSources.supports(source,t) &&
             includes(source.key,VideoCategory.of(t)) && source.manifest?.rules?.supports(t)!=false &&
             source.site?.supports(t)!=false &&
             source.index?.format?.accepts(VideoCategory.of(t))!=false &&
-            (t.mapping!=null || (source.index?.format!=IndexFormat.SEADEX && source.index?.format!=IndexFormat.NNMCLUB))
+            (t.mapping!=null || t.animeOnly || (source.index?.format!=IndexFormat.SEADEX && source.index?.format!=IndexFormat.NNMCLUB))
 
     fun plan(origins: List<Origin>,t: PlaybackTitle,cap: Int,strict: Boolean,memory: SourceMemory,
         pack: SeasonPack?,cloudOnly: Boolean=false,allDownloads: Boolean=false): List<Adapter> {
@@ -253,6 +251,7 @@ internal class SourceRegistry(private val app: Context) {
         return origins.mapNotNull { source ->
             if (!source.enabled || !permitted(source,t) || source.state in listOf(DiscoveryState.SETUP,DiscoveryState.PAUSED,DiscoveryState.DISABLED) ||
                 (cloudOnly && source.kind!=SourceKind.CLOUD) || (!cloudOnly && !includeCloud && source.state==DiscoveryState.CHECK)) return@mapNotNull null
+            val audio = if (source.kind==SourceKind.CLOUD && t.anime!=null) PlaybackPreferences.requiredAudio(app) else null
             val cloudOwner = if (source.kind==SourceKind.CLOUD) TorBoxClient(app).owner else null
             Adapter(source.key) discovery@{ requests ->
                 val target = if (source.kind==SourceKind.CATALOGUE || source.kind==SourceKind.JELLYFIN) {
@@ -267,16 +266,17 @@ internal class SourceRegistry(private val app: Context) {
                         requireNotNull(source.index).lookup(t,requests)
                     }
                     SourceKind.MANIFEST -> {
-                        val raw = manifestSearch.find(requireNotNull(source.manifest),t,requests)
+                        val provider = requireNotNull(source.manifest)
+                        val route = provider.rules?.route(t)
+                        val byAnime = route!=null && route.id!=t.lookupId && t.anime!=null
+                        val targetAnime = if (byAnime) AnimeSources.entry(t) else null
+                        if (t.animeOnly && targetAnime==null) return@discovery SourceResult(DiscoveryState.RESTRICTED)
+                        val raw = manifestSearch.find(provider,t,requests)
                         val hits = raw.mapNotNull { file ->
-                            if (t.animeOnly) {
-                                if (file.url?.startsWith("https://",true)!=true || file.torBoxStream || file.pending)
-                                    return@mapNotNull null
-                                return@mapNotNull file.copy(magnet=null,match=AnimeEvidence.manifest(t,file))
-                            }
-                            file.copy(match=FileEvidence.provider(t,file,strict))
+                            if (targetAnime!=null) AnimeSources.manifest(targetAnime,file)
+                            else file.copy(match=FileEvidence.provider(t,file,strict))
                         }
-                        if (t.animeOnly && raw.isNotEmpty() && hits.isEmpty()) SourceResult(DiscoveryState.UNSUPPORTED)
+                        if (byAnime && raw.isNotEmpty() && hits.isEmpty()) SourceResult(DiscoveryState.UNSUPPORTED)
                         else SourceResult(DiscoveryState.EMPTY,hits)
                     }
                     SourceKind.CLOUD -> {
@@ -290,7 +290,8 @@ internal class SourceRegistry(private val app: Context) {
                         if (owner!=client.owner) return@discovery SourceResult(DiscoveryState.FAILED)
                         var limited = false
                         val files = libraryMatches(t,rows,0,compatible={ choice ->
-                            (cap==0 || choice.resolution!=null) && PlaybackRanking.decodable(choice)
+                            (cap==0 || choice.resolution!=null) && PlaybackRanking.decodable(choice) &&
+                                (audio==null || (choice.verified && AnimeAudio.read(choice).allows(audio)))
                         }) { file ->
                             if (cap>0 && (file.resolution ?: 0)>cap) {
                                 limited = true

@@ -10,6 +10,15 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private val animeProgress by lazy { AnimeProgress(applicationContext) }
     private var animeResume: Double? = null
     private lateinit var title: PlaybackTitle
+    // Keep the English AniList display name out of canonical Trakt and provider IDs.
+    private val heading get() = title.animeName ?: title.title
+    private val caption get() = if (title.animeName==null) title.subtitle else
+        listOfNotNull(if (title.animeEpisode) "AniList episode ${title.absolute}" else "Anime film",
+            intent.getStringExtra("anime_episode_label")?.cleanLabel(140)).joinToString("  ·  ")
+    private fun animeAutoplay(manual: Boolean) = AnimeSources.autoplay(title,
+        settings.getBoolean("autoplay_anime",settings.getBoolean("autoplay_episode",true)),manual)
+    private val audioName get() = if (ranking.requiredAudio=="ja") "Japanese audio" else "English dub"
+    private var preferredAudioOnly = false
     private val streams = mutableListOf<StreamChoice>()
     private val positions = mutableMapOf<String,Int>()
     private fun indexResults() {
@@ -47,7 +56,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private var accountKey: String? = null
     private var animeViewer: String? = null
     private fun currentViewer() = accountKey==TraktClient(this).connectionKey() &&
-        ((!title.animeOnly && title.absolute==null) || animeViewer==AniListClient(this).connectionKey())
+        (title.anime==null || animeViewer==AniListClient(this).connectionKey())
     private fun stillValid() = if (title.animeOnly) {
         title.imdbId.isEmpty() && title.anime!=null && title.released!=false && title.mapping==null &&
             (title.absolute==null || title.absolute in 1..10000)
@@ -78,11 +87,13 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private fun filters() {
         attempt = null
         val sorts = SourceSort.values()
+        val byAudio = if (ranking.requiredAudio!=null) listOf(if (preferredAudioOnly) "Show all audio" else "$audioName only") else emptyList()
         val labels = listOf("All resolutions") + levels + sorts.map { "Sort  ·  ${it.label}" } +
-            if (showOnlyAvailable) "Include unavailable sources" else "Hide unavailable sources"
+            byAudio + if (showOnlyAvailable) "Include unavailable sources" else "Hide unavailable sources"
         android.app.AlertDialog.Builder(this).setTitle("Filter results").setOnKeyListener(RemoteGuard())
             .setItems(labels.toTypedArray()) { _,index ->
                 if (index == labels.lastIndex) showOnlyAvailable = !showOnlyAvailable
+                else if (byAudio.isNotEmpty() && index==labels.lastIndex-1) preferredAudioOnly = !preferredAudioOnly
                 else if (index>levels.size) sort = sorts[index-levels.size-1]
                 else quality = levels.getOrNull(index - 1)
                 page = 0
@@ -136,14 +147,15 @@ internal class TitleSourcesActivity : ServiceScreen() {
             accountKey = TraktClient(this).connectionKey()
             animeViewer = AniListClient(this).connectionKey()
             aniListMal = intent.getIntExtra("search_mal",0).takeIf { it>0 }
+            val auto = animeAutoplay(intent.getBooleanExtra("manual",true))
             if (savedInstanceState==null && released) {
                 screen(name,title.subtitle) { note("Checking local progress…") }
                 load("Checking your place…",{ animeProgress.read(id)[n.coerceAtLeast(1)]?.percent }) { resume ->
                     if (!currentViewer()) return@load finish()
-                    if (resume==null) search(false)
-                    else screen(name,title.subtitle) {
-                        action("Resume verified files  ·  ${resume.toInt()}%") { animeResume=resume; search(false) }
-                        action("Start from beginning") { animeResume=null; search(false) }
+                    if (resume==null) search(auto)
+                    else screen(name,caption) {
+                        action("Resume verified files  ·  ${resume.toInt()}%") { animeResume=resume; search(auto) }
+                        action("Start from beginning") { animeResume=null; search(auto) }
                     }
                 }
             } else if (savedInstanceState==null) search(false)
@@ -171,7 +183,9 @@ internal class TitleSourcesActivity : ServiceScreen() {
             intent.getIntExtra("release_year", 0).takeIf { it in 1900..2100 }).fromRequest(intent)
         if (title.anime!=null && title.mapping!=null) {
             title = title.copy(animeAlias=intent.getStringExtra("search_alias")?.cleanLabel(180)?.takeIf { it.isNotBlank() },
-                animeName=intent.getStringExtra("search_anime")?.cleanLabel(180)?.takeIf { it.isNotBlank() },
+                animeName=intent.getStringExtra("search_anime")?.cleanLabel(220)?.takeIf { it.isNotBlank() },
+                animeYear=intent.getIntExtra("anime_year",0).takeIf { it in 1900..2200 },
+                animeFilm=intent.getBooleanExtra("anime_film",false).takeIf { intent.hasExtra("anime_film") },
                 malId=intent.getIntExtra("search_mal",0).takeIf { it>0 })
             aniListMal = title.malId
         }
@@ -180,11 +194,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
             return
         }
         accountKey = TraktClient(this).connectionKey()
-        if (title.absolute!=null) animeViewer = AniListClient(this).connectionKey()
+        if (title.anime!=null) animeViewer = AniListClient(this).connectionKey()
         val key = if (series) "autoplay_episode" else "autoplay_movie"
         val configured = if (settings.contains(key)) settings.getBoolean(key,false) else null
-        val preferAutoplay = PlayDefaults.autoplay(series,configured,intent.getBooleanExtra("manual",false),
-            title.released,title.anime==null || (title.absolute!=null && title.released==true))
+        val manual = intent.getBooleanExtra("manual",false)
+        val preferAutoplay = if (title.anime!=null) animeAutoplay(manual)
+            else PlayDefaults.autoplay(series,configured,manual,title.released,true)
         val local = LocalProgress(this).resume(title)
         title = title.copy(progressPercent = local)
         if (savedInstanceState!=null && savedInstanceState.getBoolean("has_searched",false)) {
@@ -197,7 +212,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             return
         }
         if (local != null) {
-            screen(title.title, title.subtitle) {
+            screen(heading, caption) {
                 action("Resume on this device · ${local.toInt()}%") {
                     title = title.copy(progressPercent = local)
                     search(preferAutoplay)
@@ -226,8 +241,9 @@ internal class TitleSourcesActivity : ServiceScreen() {
         checkedLibrary = false
         if (title.animeOnly) {
             title = AnimeIdentifiers(applicationContext).project(title.copy(malId=aniListMal,kitsuId=null))
-            origins = registry.entries().filter { it.site!=null || (title.released==true && it.kind==SourceKind.CLOUD) ||
-                (it.kind==SourceKind.MANIFEST && it.manifest?.rules?.supports(title)==true) }
+            strict=true
+            savedPack=memory.preference(title)
+            origins = registry.entries().filter { AnimeSources.supports(it,title) }
             return
         }
         subscription = xtream()
@@ -320,6 +336,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             page = 0
             quality = null
             showOnlyAvailable = false
+            preferredAudioOnly = false
             refreshOrigins()
             for (origin in origins) if (origin.enabled && origin.state!=DiscoveryState.SETUP &&
                 origin.index?.format?.accepts(VideoCategory.of(title))!=false &&
@@ -343,7 +360,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
         val first = TorBoxFirst(jobs,cloud?.state,autoplay)
         if (first.showLibrary) pendingScrapers = first.remaining
         providerOrder = first.initial.map { it.key }
-        if (!title.animeOnly && autoplay && first.initial.isNotEmpty())
+        if (autoplay && first.initial.isNotEmpty())
             attempt = SourceAttempt(settings.getBoolean("autoplay_fallback",false),settings.getInt("direct_attempts",4))
         discover(first.initial)
     }
@@ -365,6 +382,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
         page = 0
         quality = null
         showOnlyAvailable = false
+        preferredAudioOnly = false
         discover(next)
     }
 
@@ -436,7 +454,14 @@ internal class TitleSourcesActivity : ServiceScreen() {
             if (old==null) {
                 positions[identity]=streams.size
                 streams.add(entry)
-            } else if (entry.betterThan(streams[old],providerOrder)) streams[old]=entry
+            } else {
+                val previous = streams[old]
+                // Keep the entire better offer. Never copy an audio claim onto a different match.
+                val better = if (entry.verified && previous.verified && entry.match==previous.match &&
+                    entry.pending==previous.pending && ranking.audioAllowed(entry)!=ranking.audioAllowed(previous))
+                    ranking.audioAllowed(entry) else entry.betterThan(previous,providerOrder)
+                if (better) streams[old]=entry
+            }
         }
     }
 
@@ -685,7 +710,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
         attempt=null
         val cap=settings.getInt("max_resolution",0)
         val rows=mutableListOf<String>()
-        rows.add(VideoCategory.of(title).label + if (title.animeOnly) "  ·  Manual only" else "  ·  ${title.imdbId}")
+        rows.add(VideoCategory.of(title).label + if (title.animeOnly) "  ·  AniList numbering" else "  ·  ${title.imdbId}")
+        if (ranking.requiredAudio!=null) rows.add("$audioName  ·  ${streams.count { it.verified && ranking.audioAllowed(it) }} verified files labeled")
         if (title.series) rows.add("Episode S${title.season} E${title.episode}  ·  Provider S${title.lookupSeason ?: title.season} E${title.lookupEpisode ?: title.episode}")
         title.anime?.let { id -> rows.add("AniList $id"+title.absolute?.let { "  ·  Episode $it" }.orEmpty()+
             title.malId?.let { "  ·  MAL $it" }.orEmpty()+title.kitsuId?.let { "  ·  Kitsu $it" }.orEmpty()) }
@@ -698,7 +724,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
         if (savedPack!=null) rows.add(if (streams.any { it.match==Match.PACK }) "Season pack matched" else "No verified file from the saved pack yet")
         val tries = if (settings.getBoolean("autoplay_fallback",false)) settings.getInt("direct_attempts",4).coerceIn(2,4) else 1
         rows.add("Automatic selections  ·  TorBox 1  ·  Direct up to $tries")
-        if (!title.animeOnly) rows.add("TorBox  ·  "+when { suppressed -> "Paused"; hasTorBox -> "Connected"; else -> "Disconnected" })
+        rows.add("TorBox  ·  "+when { suppressed -> "Paused"; hasTorBox -> "Connected"; else -> "Disconnected" })
         lastFailure?.let { rows.add("Last failure  ·  $it") }
         for ((state,count) in completed.values.groupingBy { it }.eachCount()) rows.add("$count  ·  ${state.label}")
         val dialog=android.app.AlertDialog.Builder(this).setTitle("Playback details")
@@ -707,7 +733,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
     }
 
     private fun showLibrary(files: List<StreamChoice>, scrapers: List<Adapter>) {
-        val description = if (title.series) "${Edition.label(title)}   ·   S${title.season} E${title.episode}"
+        val description = if (title.animeName!=null) "$heading  ·  $caption" else if (title.series) "${Edition.label(title)}   ·   S${title.season} E${title.episode}"
             else Edition.label(title)
         if (searching) {
             screen("TorBox library",description) {
@@ -745,6 +771,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 verified==0 -> "${visible.size} possible matches. Confirm the edition before playing."
                 else -> "$verified verified  ·  ${visible.size} shown  ·  No outside providers searched"
             })
+            lastFailure?.let { note("Last source  ·  $it") }
+            if (ranking.requiredAudio!=null && visible.isNotEmpty()) note(audioStatus(visible))
             if (ownerChanged) {
                 action("Reopen source selection") { search(false) }
                 action("Back") { finish() }
@@ -762,7 +790,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             }
             if (first+30<visible.size) action("More TorBox files") { page++; showChoices() }
             if (page>0) action("Previous TorBox files") { page--; showChoices() }
-            if (visible.isNotEmpty() || quality!=null || showOnlyAvailable)
+            if (visible.isNotEmpty() || quality!=null || showOnlyAvailable || preferredAudioOnly)
                 action("Sort and filter   ·   ${sort.label}   ·   ${quality ?: "All resolutions"}","quality") { filters() }
             if (!blocked && hasTorBox) {
                 action("Search saved TorBox downloads   ·   Torrent, Usenet and web","all_downloads") { checkLibrary(true) }
@@ -775,16 +803,26 @@ internal class TitleSourcesActivity : ServiceScreen() {
         }
     }
 
+    private fun audioStatus(files: List<StreamChoice>): String {
+        val n = files.count { it.verified && !it.pending && ranking.audioAllowed(it) && it.resultKey !in failures }
+        return when {
+            n>0 -> "$audioName  ·  $n labeled matches  ·  Autoplay checks the track"
+            searching -> "Looking for $audioName…"
+            else -> "No verified file labeled for $audioName. Choose another version manually."
+        }
+    }
+
     private fun showChoices() {
         if (catalogBusy || libraryBusy) return
         val ranks = providerOrder.withIndex().associate { it.value to it.index }
         val filtered = ranking.order(streams,ranks,sort,failures.keys,hasTorBox).filter { (quality == null || tier(it)==quality) &&
+            (!preferredAudioOnly || ranking.audioAllowed(it)) &&
             (!showOnlyAvailable || (it.releasePage==null && it.animePage==null && !it.pending &&
                 (!it.needsCloud || hasTorBox) && (!it.torBoxStream || !suppressed) &&
                 !ranking.incompatible(it) && it.resultKey !in failures)) }
         page = page.coerceIn(0,(filtered.size-1).coerceAtLeast(0)/30)
         pendingScrapers?.let { return showLibrary(filtered,it) }
-        screen(title.title, title.subtitle, (currentFocus?.tag as? String)?.takeUnless { it == "Search again" }) {
+        screen(heading, caption, (currentFocus?.tag as? String)?.takeUnless { it == "Search again" }) {
             lastFailure?.let { note("Last source   ·   $it. Choose a different result.") }
             if (title.animeOnly) note(if (title.released==true) "AniList  ·  Verified matches save progress locally. Other files need confirmation."
                 else "Manual anime search  ·  Confirm the episode. History stays unchanged.")
@@ -798,9 +836,10 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 val inspections = streams.count { it.releasePage!=null || it.animePage!=null }
                 val summary = if (inspections==0) "${streams.size} sources" else "${streams.size} results · $inspections need inspection"
                 note("$summary   ·   " + levels.joinToString("     ") { "$it  ${counts[it] ?: 0}" })
-                val mode = (quality ?: "All resolutions") + if (showOnlyAvailable) "   ·   Ready to try" else ""
+                if (ranking.requiredAudio!=null) note(audioStatus(streams))
+                val mode = (quality ?: "All resolutions") + (if (preferredAudioOnly) "  ·  $audioName" else "") + if (showOnlyAvailable) "   ·   Ready to try" else ""
                 action("${sort.label}   ·   $mode   ·   ${filtered.size} shown   ·   Sort and filter", "quality") { filters() }
-                if (!searching && !title.animeOnly && title.released!=false &&
+                if (!searching && title.released!=false &&
                     ((!title.series && title.anime==null) || title.released==true)) {
                     val cap = settings.getInt("max_resolution",0)
                     val candidate = SourceAttempt(false)
@@ -810,12 +849,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
                         if (best.needsCloud && best.libraryFile==null) {
                             android.app.AlertDialog.Builder(this@TitleSourcesActivity).setTitle("Use TorBox for this cached file?")
                                 .setMessage(best.fileName.ifBlank { best.label })
-                                .setPositiveButton("Play") { _,_ -> manual(best) }
+                                .setPositiveButton("Play") { _,_ -> open(best,bestMatch=true) }
                                 .setNegativeButton("Cancel",null).setOnKeyListener(RemoteGuard()).show()
-                        } else manual(best)
+                        } else open(best,bestMatch=true)
                     }
                 }
-                if (filtered.isEmpty()) note("Choose a different resolution or include unavailable results.")
+                if (filtered.isEmpty()) note("Adjust the audio, resolution or availability filters.")
             }
             if (searching) action("Stop search","stop_search") { reset(); showChoices() }
             val start = page * 30
@@ -841,7 +880,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 }
             }
             if (active.isEmpty()) {
-                note(if (title.animeOnly) "Enable an anime site or a manifest with anime IDs."
+                note(if (title.animeOnly) "Enable a video library, anime index or manifest with anime IDs."
                     else "Your catalogue supplies descriptions and artwork. Connect a library that holds your videos.")
                 action("Set up a video source","setup") { configure(SourceProvidersActivity::class.java) }
             }
@@ -897,7 +936,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     rejected>0 -> "The available files conflicted with the selected edition or episode."
                     completed.values.any { it==DiscoveryState.FILTERED } && streams.isEmpty() ->
                         "Matching files exceeded your quality limit. Check the maximum resolution in Settings."
-                    title.animeOnly && streams.isEmpty() -> "No direct match. Back returns to episode and edition choices."
+                    title.animeOnly && streams.isEmpty() -> "No matching anime file. Back returns to episode and edition choices."
                     completed.isEmpty() && cloud -> "Check your TorBox library to look for this title."
                     streams.isEmpty() -> "No matching files from the selected libraries. Review sources or try another edition."
                     else -> "Adjust the results filter."
@@ -920,7 +959,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
     }
 
     private fun canPlayAutomatically(entry: StreamChoice,cap: Int) =
-        !title.animeOnly && (cap==0 || entry.resolution?.let { it<=cap }==true) &&
+        (title.anime==null || AnimeSources.autoplay(title,enabled=true,manual=false)) &&
+            ranking.audioAllowed(entry) && (cap==0 || entry.resolution?.let { it<=cap }==true) &&
             entry.verified && !entry.pending && entry.releasePage==null && entry.animePage==null &&
             !ranking.incompatible(entry) &&
             (!entry.torBoxStream || !suppressed) && entry.resultKey !in failures
@@ -955,12 +995,14 @@ internal class TitleSourcesActivity : ServiceScreen() {
             runScrapers(automatic=true)
         } else if (!searching || !plan.canAdvance) {
             attempt = null
-            message(if (streams.any { it.match == Match.UNKNOWN }) "Check the edition and select a file manually."
+            message(if (ranking.requiredAudio!=null && streams.none { it.verified && ranking.audioAllowed(it) })
+                "No verified $audioName found. Select a source manually."
+                else if (streams.any { it.match == Match.UNKNOWN }) "Check the edition and select a file manually."
                 else "Autoplay found no working source. Choose a source or check TorBox.")
         }
     }
 
-    private fun open(entry: StreamChoice) {
+    private fun open(entry: StreamChoice,bestMatch: Boolean=false) {
         if (inPlayer || resolveTask != null || !foreground || !stillValid()) return
         if (!currentViewer() || entry.match.blocked || entry.pending || entry.releasePage!=null || entry.animePage!=null) {
             message("Account or match changed. Reopen this title.")
@@ -969,12 +1011,21 @@ internal class TitleSourcesActivity : ServiceScreen() {
         if (title.animeOnly) {
             val url = entry.url
             val origin = origins.singleOrNull { it.key==entry.providerId } ?: return
-            if (!origin.enabled || !registry.permitted(origin,title) || entry.magnet!=null ||
+            if (!origin.enabled || !registry.permitted(origin,title) ||
                 (entry.verified && title.released!=true) || !animeProgress.current()) return
-            if (origin.kind==SourceKind.CLOUD) {
-                if (entry.libraryFile==null || entry.owner==null || url!=null || title.released!=true) return
-            } else if (url==null || !url.startsWith("https://",true) || entry.torBoxStream ||
-                origin.site?.let { it.address(url,true)!=url }==true) return
+            val allowed = when (origin.kind) {
+                SourceKind.CLOUD -> entry.libraryFile!=null && entry.owner!=null && url==null && entry.magnet==null
+                SourceKind.FOLDERS,SourceKind.DEVICE -> entry.document!=null
+                SourceKind.SAVED -> entry.saved!=null && entry.saved.service==origin.saved
+                SourceKind.EASYNEWS -> entry.easynews!=null
+                SourceKind.INDEX -> entry.animeFile && entry.magnet!=null && url==null
+                SourceKind.MANIFEST -> entry.animeIdBound && entry.animeFile &&
+                    (if (url!=null) url.startsWith("https://",true) && !entry.torBoxStream && entry.magnet==null
+                     else entry.magnet!=null && entry.verified && title.released==true)
+                SourceKind.SITE -> url!=null && origin.site?.address(url,true)==url && !entry.verified
+                else -> false
+            }
+            if (!allowed) return
         }
         if (entry.torBoxStream && (suppressed || TorBoxRequests(this).blocked())) {
             attempt = null
@@ -995,6 +1046,11 @@ internal class TitleSourcesActivity : ServiceScreen() {
         }
         val automatic = attempt != null
         val cap = settings.getInt("max_resolution",0)
+        if ((automatic || bestMatch) && title.anime!=null &&
+            (!canPlayAutomatically(entry,cap) || ranking.requiredAudio!=PlaybackPreferences.requiredAudio(this))) {
+            attempt=null
+            return message("Audio or source changed. Search again.")
+        }
         if (cap>0 && (entry.resolution ?: 0)>cap) {
             attempt = null
             return message("This file exceeds your resolution limit.")
@@ -1006,7 +1062,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
         message("$opening…  ·  Back to cancel")
         val token = generation
         resolveTask = workers.submit {
-            var pack = if (entry.verified && title.series && entry.magnet==null)
+            var pack = if (entry.verified && title.animeEpisode && entry.magnet==null)
                 memory.packHash(entry)?.let { SeasonPack(it) } else null
             var learn = entry.seasonFiles || entry.catalogPack!=null
             val result = runCatching {
@@ -1024,7 +1080,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     entry.magnet!=null && cloudOwner!=null -> torBox.resolve(entry.magnet,title,entry,
                         automatic=automatic,strict=strict,expectedOwner=cloudOwner,cap=cap)?.let { selected ->
                         CloudIndex.includeSelected(cloudOwner,selected.item)
-                        if (title.series && entry.verified) {
+                        if (title.animeEpisode && entry.verified) {
                             pack = selected.item.packFingerprint()?.let { fingerprint ->
                                 SeasonPack(memory.cloudPack(cloudOwner,fingerprint),memory.torrentPack(cloudOwner,entry))
                             }
@@ -1078,7 +1134,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 val plan = attempt
                 val fallback = plan!=null && plan.canAdvance && entry.directAttemptKey!=null &&
                     streams.any { canPlayAutomatically(it,cap) && plan.canFollow(it) }
-                val request = playbackIntent(title.title, title.subtitle, url, tracking = title.takeUnless { it.animeOnly })
+                val tracking = title.takeUnless { it.animeOnly || (it.anime!=null && !entry.verified) }
+                val request = playbackIntent(title.title, title.subtitle, url, tracking = tracking)
                     .carryDiscovery(intent)
                     .putExtra("allow_next", fallback)
                     .putExtra("find_next_anime",intent.getBooleanExtra("find_next_anime",false))
@@ -1097,8 +1154,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     .putExtra("winning_provider",opaque(entry.providerId).takeIf { entry.match==Match.CHECKED || entry.match==Match.PACK })
                     .putExtra("source_hash", memory.fingerprint(entry).takeIf { entry.match==Match.CHECKED || entry.match==Match.PACK })
                     .putExtra("started_at", started)
+                if (title.anime!=null) {
+                    request.putExtra("anime_playback",true).putExtra("anime_heading",heading)
+                        .putExtra("anime_caption",caption)
+                    if (automatic || bestMatch) request.putExtra("required_anime_audio",ranking.requiredAudio)
+                }
                 if (title.animeOnly) {
-                    request.putExtra("anime_playback",true)
                     if (entry.verified && title.released==true) {
                         request.putExtra("native_anime",requireNotNull(title.anime))
                             .putExtra("native_episode",title.absolute ?: 1).putExtra("anime_scope",animeProgress.scope)
@@ -1118,19 +1179,22 @@ internal class TitleSourcesActivity : ServiceScreen() {
         inPlayer = false
         val key = playingKey
         playingKey = null
+        val rejectedAudio = data?.getStringExtra("audio_rejected")
+        if (rejectedAudio!=null) {
+            attempt=null
+            fallbackOnly=false
+            recordFailure(key,if (rejectedAudio=="en") "No supported English audio track" else "No supported Japanese audio track")
+            showChoices()
+            return
+        }
         val issue = PlaybackIssue.values().firstOrNull { it.name==data?.getStringExtra("playback_issue") }
         if (issue!=null) {
             val status = data?.getIntExtra("http_status",0)?.takeIf { it in 100..599 }
             recordFailure(key,issue.message+(status?.let { " (HTTP $it)" } ?: ""))
         } else if (key!=null && failures.remove(key)!=null) lastFailure=failures.values.lastOrNull()
-        if (title.animeOnly) {
-            if (data?.getBooleanExtra("rate_limited",false)==true) { suppressed=true; hasTorBox=false }
-            showChoices()
-            return
-        }
         // A pack may have been learned, pinned or forgotten in the player. Update the
         // current picker without resubmitting a search or touching a playback link.
-        if (title.series && currentViewer() && stillValid() && libraryOwner==torBox.owner) {
+        if (title.animeEpisode && currentViewer() && stillValid() && libraryOwner==torBox.owner) {
             val changed = memory.preference(title)
             if (changed!=savedPack) {
                 savedPack = changed
@@ -1141,7 +1205,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             }
         }
         val n = title.absolute
-        if (n!=null && intent.getBooleanExtra("find_next_anime",false) && resultCode==RESULT_OK &&
+        if (!title.animeOnly && n!=null && intent.getBooleanExtra("find_next_anime",false) && resultCode==RESULT_OK &&
             data?.getIntExtra("next_number",0)==n+1 && currentViewer() &&
             stillValid() && LocalProgress(this).finished(title)) {
             reset()
@@ -1150,7 +1214,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             return
         }
         val next = data?.getStringExtra("continue_episode")?.let { runCatching { org.json.JSONObject(it).decodeTitle() }.getOrNull() }
-        if (next!=null && currentViewer() && next.imdbId==title.imdbId && next.released==true && AnimeBinding.permits(this,next)) {
+        if (!title.animeOnly && next!=null && currentViewer() && next.imdbId==title.imdbId && next.released==true && AnimeBinding.permits(this,next)) {
             reset()
             startActivity(Companion.intent(this,next,manual=next.anime!=null && next.absolute==null).carryDiscovery(intent))
             finish()
@@ -1161,7 +1225,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
             !suppressed && key!=null && attempt?.canAdvance==true && settings.getBoolean("autoplay_fallback",false)
         if (!fallbackOnly) attempt = null
         val resume = data?.getDoubleExtra("switch_progress",0.0)?.takeIf { it in 0.01..94.99 }
-        if (resume != null) title = title.copy(progressPercent=resume)
+        if (title.animeOnly) {
+            if (!currentViewer() || !stillValid()) return finish()
+            if (resume!=null) animeResume=resume
+            else if (issue==null && streams.any { it.resultKey==key && it.verified })
+                animeResume=animeProgress.read(requireNotNull(title.anime))[title.absolute ?: 1]?.percent
+        } else if (resume != null) title = title.copy(progressPercent=resume)
         else if (resultCode!=PreviewActivity.NEXT_SOURCE) title = title.copy(progressPercent=LocalProgress(this).read(title))
         showChoices()
     }

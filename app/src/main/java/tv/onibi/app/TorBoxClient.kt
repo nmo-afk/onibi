@@ -144,6 +144,12 @@ internal class TorBoxClient(context: Context) {
     fun resolve(magnet: String, title: PlaybackTitle, hint: StreamChoice, automatic: Boolean,
                 strict: Boolean, expectedOwner: String?=owner, cap: Int=0): ResolvedTorrent? {
         if (hint.pending || hint.match.blocked || (automatic && !hint.match.auto)) return null
+        if (title.animeOnly || hint.animeFile) {
+            val entry = AnimeSources.entry(title) ?: return null
+            if (!hint.animeFile || hint.magnet!=magnet || entry.released!=true ||
+                (automatic && (!hint.verified || !hint.animeIdBound || hint.fileName.isBlank() ||
+                    AnimeEvidence.match(entry,hint.fileName,hint.label,true)!=Match.CHECKED))) return null
+        }
         if (!magnet.matches(Regex("magnet:\\?xt=urn:btih:[A-Za-z0-9]{32,40}(&[^\\r\\n]*)?"))) return null
         if (expectedOwner==null) return null
         val session = checkedSession(expectedOwner)
@@ -261,6 +267,7 @@ internal class TorBoxClient(context: Context) {
         internal fun selectCachedFile(
             pack: TorBoxItem, title: PlaybackTitle, hint: StreamChoice, automatic: Boolean, strict: Boolean
         ): TorBoxFile? {
+            if (title.animeOnly || hint.animeFile) return AnimeSources.cached(pack,title,hint,automatic)
             val season = title.lookupSeason ?: title.season
             val episode = title.lookupEpisode ?: title.episode
             val named = hint.fileName.substringAfterLast('/').substringAfterLast('\\')

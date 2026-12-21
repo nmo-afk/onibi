@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 1.0.7-step04 · 21 December 2026 · Development build
+
+- Add separate anime autoplay and English dub defaults. Verify the actual audio track before starting and return to the picker on a mismatch.
+- Keep the English AniList name through source selection and playback. Use romaji for provider searches when appropriate.
+- Search six anime indexes, compatible manifests, configured feeds and supported libraries without a TV match. Keep title-only and interactive results manual.
+- Recheck the selected cached file and remember verified working anime packs by viewer and entry. Retain the TorBox-first picker, cooldowns and single automatic selection.
+- See [Step 4 packages and pending verification](BUILD_1.0.7-step04.md).
+
 ## 1.0.7-step03 · 21 December 2026 · Development build
 
 - Open AniList entries at the viewer’s current episode. Jump with Menu, scroll long lists and keep sequels, films and specials separate.

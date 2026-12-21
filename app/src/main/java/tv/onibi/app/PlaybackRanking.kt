@@ -31,8 +31,9 @@ internal class PlaybackRanking(context: Context, title: PlaybackTitle, private v
     private val audio = PlaybackPreferences.audioOrder(context,title.anime!=null)
         .map { it.substringBefore('-') }.distinct()
     private val anime = title.anime!=null
+    val requiredAudio = if (anime) PlaybackPreferences.requiredAudio(context) else null
     private data class Score(val codec: String?,val problem: String?,val tier: Int,val language: Int,
-        val version: String?,val remembered: Boolean)
+        val version: String?,val remembered: Boolean,val audioAllowed: Boolean)
     private val scores = java.util.IdentityHashMap<StreamChoice,Score>()
 
     // Filled on the discovery worker. A missing or inconclusive system list never blocks a file.
@@ -40,41 +41,21 @@ internal class PlaybackRanking(context: Context, title: PlaybackTitle, private v
         val text = (s.fileName+" "+s.label).lowercase().take(800).replace('_','.')
         val format = codec(text)
         val problem = format?.let { decoderProblem(it.second,s.resolution) }
-        val dual = anime && dualAudio.containsMatchIn(text)
-        val sub = anime && subbed.containsMatchIn(text)
-        val dub = anime && dubbed.containsMatchIn(text)
-        val english = englishDub.containsMatchIn(text)
-        val japanese = japaneseAudio.containsMatchIn(text)
-        val explicit = when (val primary = s.language?.lowercase()?.substringBefore('-')) {
-            "eng","english" -> "en"
-            "jpn","japanese" -> "ja"
-            else -> primary
-        }
-        val priority = audio.indexOfFirst { it==explicit || (it=="en" && english) || (it=="ja" && japanese) }
-        val language = when {
-            audio.isEmpty() -> 0
-            priority>=0 -> priority*2
-            audio.first() in listOf("en","ja") && dual -> 1
-            audio.first()=="ja" && sub && !dub -> 1
-            audio.first()=="en" && dub && !sub -> 1
-            else -> Int.MAX_VALUE
-        }
-        val version = when {
-            !anime -> null
-            dual -> "Multi audio"
-            dub && sub -> "Dub / sub"
-            english -> "English dub"
-            dub -> "Dub"
-            sub -> "Sub"
-            japanese -> "Japanese"
-            else -> null
-        }
-        return Score(format?.first,problem,SourcePriority.tier(s),language,version,preferred!=null && memory.fingerprint(s)==preferred)
+        val evidence = if (anime) AnimeAudio.read(s) else null
+        val explicit = s.language?.lowercase()?.substringBefore('-')?.let { AnimeAudio.code(it) ?: it }
+        val language = audio.indexOfFirst {
+            if (evidence==null) it==explicit || (it=="en" && englishDub.containsMatchIn(text)) ||
+                (it=="ja" && japaneseAudio.containsMatchIn(text))
+            else it in evidence.spoken || (it!="en" && it!="ja" && it==explicit)
+        }.takeIf { it>=0 } ?: Int.MAX_VALUE
+        return Score(format?.first,problem,SourcePriority.tier(s),language,evidence?.label,
+            preferred!=null && memory.fingerprint(s)==preferred,evidence?.allows(requiredAudio)!=false)
     }
 
     private fun score(s: StreamChoice): Score = synchronized(scores) { scores[s] } ?: evaluate(s).also {
         synchronized(scores) { scores[s]=it }
     }
+    fun audioAllowed(s: StreamChoice) = score(s).audioAllowed
     fun incompatible(s: StreamChoice) = score(s).problem!=null
     fun hints(s: StreamChoice): String? = score(s).let {
         listOfNotNull(it.problem,it.codec,it.version)
@@ -90,6 +71,12 @@ internal class PlaybackRanking(context: Context, title: PlaybackTitle, private v
             .thenBy { it.pending || (it.needsCloud && !cloud) || it.match.blocked }
         val recommended = compareBy<StreamChoice> { ratings.getValue(it).problem!=null }
             .thenBy { it.releasePage!=null || it.animePage!=null }
+            .thenBy { if (requiredAudio==null) 0 else when {
+                it.verified && ratings.getValue(it).audioAllowed -> 0
+                it.verified -> 1
+                ratings.getValue(it).audioAllowed -> 2
+                else -> 3
+            } }
             .then(SourcePriority.recommended { ratings.getValue(it).tier })
         val selected = when (sort) {
             SourceSort.PROVIDER -> priority.thenBy { rank(it) }.then(recommended)
@@ -120,9 +107,6 @@ internal class PlaybackRanking(context: Context, title: PlaybackTitle, private v
             return decoderProblem(format.second,choice.resolution)==null
         }
 
-        private val dualAudio = Regex("""\b(?:dual|multi)[ ._-]?audio\b""")
-        private val subbed = Regex("""\b(?:sub|subs|subbed|engsub|hardsub)\b""")
-        private val dubbed = Regex("""\b(?:dub|dubbed|engdub)\b""")
         private val englishDub = Regex("""\b(?:eng(?:lish)?[ ._-]?dub(?:bed)?|eng(?:lish)?[ ._-]?audio)\b""")
         private val japaneseAudio = Regex("""\b(?:jpn|japanese[ ._-]?audio)\b""")
         // Consult the system locally once. One decoder with missing capability data
