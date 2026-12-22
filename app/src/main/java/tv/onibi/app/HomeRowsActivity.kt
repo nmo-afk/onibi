@@ -9,6 +9,28 @@ import org.json.JSONArray
 internal class HomeLayout(context: Context) {
     private val owner = TraktClient(context).connectionKey()
     private val prefs = context.getSharedPreferences("rows_${owner ?: "local"}",Context.MODE_PRIVATE)
+    init {
+        // Import the unique rows from the retired tab once. Keep explicit Anime preferences
+        // for the shared Next Up, Plan to Watch and Genres rows.
+        if (!prefs.getBoolean("merged_anime",false)) {
+            val unique=setOf("Anime Trending","Anime In Progress Episodes","Anime Most Watched","Search Anime")
+            val edit=prefs.edit().putBoolean("merged_anime",true)
+            val imported=hidden("anime-lists").intersect(unique)
+            if (imported.isNotEmpty()) edit.putStringSet("anime-otaku.hidden",hidden("anime-otaku")+imported)
+            val order=runCatching {
+                val previous=JSONArray(prefs.getString("anime-lists.order","[]"))
+                (0 until previous.length()).map { previous.getString(it) }.filter { it in unique }
+            }.getOrDefault(emptyList())
+            if (order.isNotEmpty()) {
+                val orderKey="anime-otaku.order"
+                val rows=runCatching { JSONArray(prefs.getString(orderKey,"[]")) }.getOrElse { JSONArray() }
+                if (rows.length()==0) DemoCatalog.sections.last().rows.filterNot { it.title in unique }.forEach { rows.put(it.title) }
+                order.forEach { rows.put(it) }
+                edit.putString(orderKey,rows.toString())
+            }
+            edit.apply()
+        }
+    }
     val revision get() = owner.orEmpty()+"/"+prefs.getLong("revision",0)+"/"+BrowsePerformance.sharp
     fun custom(id: String): Map<String,String> = prefs.all.entries.filter { it.key.startsWith("$id.list:") }
         .associate { it.key.substringAfter('.') to it.value.toString() }.toSortedMap()

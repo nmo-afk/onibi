@@ -25,7 +25,7 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
     private val sampleScrim = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
         intArrayOf(0xfa100d16.toInt(), 0xd8100d16.toInt(), 0x10100d16))
     private val backdropScrim = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-        intArrayOf(panelColor, panelColor, panelColor, 0xb8100d16.toInt(), 0x10100d16))
+        intArrayOf(panelColor, panelColor, 0xee100d16.toInt(), 0xbd100d16.toInt(), 0x36100d16, 0x04100d16))
     private val scrim = View(shell.context)
     private var installed: Artwork? = null
     private var installedTile: String? = null
@@ -35,9 +35,12 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
         private set
 
     init {
-        tv.outlineClip(shell, 20)
-        // Fill the right half to avoid cropping almost all of a 16:9 backdrop on a short TV panel.
-        val imageWidth = (shell.resources.configuration.screenWidthDp - 68).coerceAtLeast(2) / 2
+        tv.outlineClip(shell, 14)
+        kicker.letterSpacing=.055f
+        title.letterSpacing=-.018f
+        summary.setLineSpacing(0f,1.08f)
+        // Carry the backdrop under the synopsis with a directional fade for legibility.
+        val imageWidth = (shell.resources.configuration.screenWidthDp - 68).coerceAtLeast(2) * 2 / 3
         shell.addView(images, FrameLayout.LayoutParams(tv.dp(imageWidth), MATCH_PARENT, Gravity.END))
         shell.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         for (label in listOf(kicker, title, subtitle, summary, action)) {
@@ -45,7 +48,7 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
             label.maxLines = 1
             text.addView(label, tv.wrap())
         }
-        val width = minOf(550, (shell.resources.configuration.screenWidthDp - 68).coerceAtLeast(1))
+        val width = minOf(575, ((shell.resources.configuration.screenWidthDp - 68)*.60f).toInt().coerceAtLeast(240))
         shell.addView(text, FrameLayout.LayoutParams(tv.dp(width), WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
     }
 
@@ -81,11 +84,14 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
         val score = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }
         kicker.text = if (browsing) listOfNotNull(score,item.year?.toString(),source).joinToString("  ·  ") else source
         title.text = item.title
+        if (browsing && item.kind==ItemKind.EPISODE && item.subtitle.isNotBlank())
+            kicker.text=listOf(item.subtitle,source).joinToString("   ·   ")
         if (!browsing) {
             val rating = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }
             subtitle.text = listOfNotNull(item.subtitle.takeIf(String::isNotBlank), rating).joinToString("  ·  ")
         }
-        summary.text = item.description
+        summary.text = item.description.ifBlank { if (browsing && item.kind!=ItemKind.EPISODE) item.subtitle else "" }
+        summary.visibility=if (summary.text.isEmpty()) View.GONE else View.VISIBLE
         val art = Artwork.spotlight(item)
         val tileKey=item.id.takeIf { tile }
         if (art == installed && tileKey==installedTile) {

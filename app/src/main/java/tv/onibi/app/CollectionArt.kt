@@ -12,6 +12,13 @@ internal class CollectionArt(context: Context,item: MediaItem,private val hero: 
     private val key=searchText(item.title)
     private val mark=when {
         item.kind==ItemKind.SEARCH -> LENS
+        item.id=="shortcut/later" -> HEART
+        item.id=="shortcut/next" || item.id=="shortcut/continue" -> TV
+        item.id=="shortcut/apps" -> HOUSE
+        item.id=="shortcut/files" -> LIST
+        item.id=="shortcut/torbox" -> PLANET
+        item.id=="shortcut/catalogue" -> FILM
+        item.id=="shortcut/setup" -> STARS
         item.id.startsWith("decade/") || "season" in key || "year" in key || "newest" in key -> CALENDAR
         item.id.startsWith("language/") -> GLOBE
         item.id.startsWith("certificate/") -> SHIELD

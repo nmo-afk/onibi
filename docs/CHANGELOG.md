@@ -1,5 +1,11 @@
 # Onibi — Changelog
 
+## 1.0.7-step09 · 22 December 2026 · Streaming home
+
+Put TV Shows, Movies, Anime, Live TV, Sports, Search and Settings on the main navigation. Bring progress shelves forward, combine the two anime tabs, and move saved titles, files and app shortcuts into horizontal rows.
+
+[Step 9 changes and packages](BUILD_1.0.7-step09.md)
+
 ## 1.0.7-step06 · 22 December 2026 · Development build
 
 - Offer the next released episode at the outro or in the last 30 seconds. Allow Play Now, Play When Finished and Cancel Autoplay. Ask for confirmation after five episodes by default.

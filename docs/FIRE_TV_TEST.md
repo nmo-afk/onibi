@@ -1,5 +1,12 @@
 # Fire TV test plan
 
+## 1.0.7 Step 9 · Pending approval
+
+1. Upgrade with a saved Anime Lists start screen, hidden rows and custom Trakt lists. Check the merged tab, order, labels, focus and restoration.
+2. Compare TV and movie Watch later, Continue watching and History against the unfiltered Menu view. Check Shortcuts while offline. Try the direct TorBox entry, Files and TV apps.
+3. Check horizontal scrolling beyond card 40, category art, D-pad focus with Now Playing, delayed artwork and a compact display. Compare local and mapped anime progress with two different account pairs.
+4. Open Search, Sports and Live TV with zero, one and two live services configured.
+
 ## 1.0.7 Step 6 · Pending approval
 
 The APKs are signed. These checks have not been run.

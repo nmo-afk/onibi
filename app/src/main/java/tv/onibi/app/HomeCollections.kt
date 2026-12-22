@@ -4,6 +4,7 @@ import java.util.Locale
 
 /** Build navigable shelves from the catalogues already in memory. No title-by-title requests. */
 internal object HomeCollections {
+    const val SHORTCUTS="Shortcuts"
     const val DECADES="Decades"
     const val LANGUAGES="Original languages"
     const val RATINGS="Content ratings"
@@ -16,7 +17,7 @@ internal object HomeCollections {
     fun templates(section: String): List<MediaRow> {
         val names=if (section.startsWith("anime-")) listOf(SEASONS,CALENDAR,DECADES)
             else listOf(BROWSE,DECADES,LANGUAGES,RATINGS)
-        return names.map { MediaRow(it,if (it==CALENDAR) RowStyle.LANDSCAPE else RowStyle.TILE,emptyList()) }
+        return (names+SHORTCUTS).map { MediaRow(it,if (it==CALENDAR) RowStyle.LANDSCAPE else RowStyle.TILE,emptyList()) }
     }
 
     private fun language(item: MediaItem) = item.language?.let { code ->

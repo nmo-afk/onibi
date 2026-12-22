@@ -66,7 +66,10 @@ data class Channel(
 )
 
 object DemoCatalog {
-    val sections: List<Section> = listOf(tvShows(), movies(), otakuAnime(), animeLists())
+    val sections: List<Section> = listOf(tvShows(), movies(), otakuAnime())
+
+    // Preserve both the old launch preference and Android-restored instances.
+    fun homeId(id: String?) = if (id=="anime-lists") "anime-otaku" else id
 
     val channels: List<Channel> = listOf(
         Channel(
@@ -144,19 +147,19 @@ object DemoCatalog {
         )
         return Section(
             id = "tv",
-            label = "TV Shows · Red Light",
+            label = "TV Shows",
             spotlight = signal,
             spotlightSource = "Trakt Trending Recent",
             rows = listOf(
-                tile("Networks", category("tv", "Coastline"), category("tv", "Meridian"), category("tv", "Fieldwork")),
-                poster("TV Shows Recommended", signal, water, valley, town),
-                poster("Random Because You Watched TV Shows", town, valley, water),
-                tile("Genres", category("tv", "Mystery"), category("tv", "Drama"),
-                    category("tv", "Science Fiction"), category("tv", "Documentary")),
                 landscape("In Progress Episodes", signalEpisode, valleyEpisode),
                 landscape("Next Episodes", waterNext, signalNext),
                 poster("In Progress", signal, valley, water),
                 poster("TV Shows Watchlist", town, water, valley),
+                tile("Networks", category("tv", "Coastline"), category("tv", "Meridian"), category("tv", "Fieldwork")),
+                tile("Genres", category("tv", "Mystery"), category("tv", "Drama"),
+                    category("tv", "Science Fiction"), category("tv", "Documentary")),
+                poster("TV Shows Recommended", signal, water, valley, town),
+                poster("Random Because You Watched TV Shows", town, valley, water),
                 tile("Search TV Shows", search("tv", "Search TV Shows")),
             ),
         )
@@ -190,19 +193,19 @@ object DemoCatalog {
         )
         return Section(
             id = "movies",
-            label = "Movies · Red Light",
+            label = "Movies",
             spotlight = sky,
             spotlightSource = "Trakt Top 10 Box Office",
             rows = listOf(
+                landscape("In Progress", rain, sky),
+                poster("Movies Watchlist", parade, sun, hour, rain),
                 poster("Trending Recent", sky, rain, parade, sun),
+                tile("Genres", category("movies", "Adventure"), category("movies", "Mystery"),
+                    category("movies", "Drama"), category("movies", "Science Fiction")),
                 tile("Providers", category("movies", "Silver Screen"), category("movies", "Picture House"),
                     category("movies", "Open Reel")),
                 poster("Movies Recommended", rain, hour, sky, sun),
-                tile("Genres", category("movies", "Adventure"), category("movies", "Mystery"),
-                    category("movies", "Drama"), category("movies", "Science Fiction")),
                 poster("Random Because You Watched Movies", hour, parade, sun),
-                landscape("In Progress", rain, sky),
-                poster("Movies Watchlist", parade, sun, hour, rain),
                 tile("Search Movies", search("movies", "Search Movies")),
             ),
         )
@@ -245,29 +248,19 @@ object DemoCatalog {
             spotlight = trains,
             spotlightSource = "Trending This Year",
             rows = listOf(
-                poster("Airing This Season", trains, garden, radio),
+                landscape("Anime In Progress Episodes", gardenNext),
                 landscape("Next Up", trainsNext, gardenNext),
                 poster("Current", garden, trains, radio),
                 poster("Rewatching", atlas, garden),
                 poster("Plan to Watch", radio, atlas, trains),
+                poster("Airing This Season", trains, garden, radio),
+                poster("Anime Trending", trains, atlas, radio),
                 tile("Genres & Tags", category("otaku", "Fantasy"), category("otaku", "Adventure"),
                     category("otaku", "Slice of Life"), category("otaku", "Coming of Age")),
+                poster("Anime Most Watched", garden, atlas),
+                tile("Search Anime", search("anime-otaku","Search Anime")),
             ),
         )
-    }
-
-    private fun animeLists(): Section {
-        val original = otakuAnime()
-        fun row(label: String,slot: String) = original.rows.first { it.title==slot }.copy(title=label)
-        return Section("anime-lists","Anime Lists",original.spotlight,"Anime Trending",listOf(
-            row("Anime Trending","Airing This Season"),
-            row("Anime In Progress Episodes","Next Up"),
-            row("Anime Next Episodes","Next Up"),
-            row("Anime Watchlist","Plan to Watch"),
-            row("Anime Genres","Genres & Tags"),
-            row("Anime Most Watched","Current"),
-            tile("Search Anime",search("anime-lists","Search Anime"))
-        ))
     }
 
     private fun poster(title: String, vararg items: MediaItem) = MediaRow(title, RowStyle.POSTER, items.toList())

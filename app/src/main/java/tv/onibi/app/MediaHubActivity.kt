@@ -114,7 +114,7 @@ internal class MediaHubActivity : ServiceScreen() {
         val providerCount = SourceRegistry(this).entries().count {
             it.enabled && it.state in setOf(DiscoveryState.READY,DiscoveryState.CHECK)
         }
-        val section = settings.getString("start_tab", "tv")
+        val section = DemoCatalog.homeId(settings.getString("start_tab", "tv"))
         fun state(connected: Boolean) = if (connected) "Saved" else "Set up"
         screen("Connections", "Browse freely. To play a title, connect the services that hold your videos.") {
             note("Catalogue and tracking")
@@ -157,6 +157,12 @@ internal class MediaHubActivity : ServiceScreen() {
                 "history" -> latest.map { SavedTitle(it, false, it.updatedAt ?: 0) }
                 else -> latest.filter { it.progressPercent != null }.distinctBy { it.imdbId }
                     .map { SavedTitle(it, false, it.updatedAt ?: 0) }
+            }.filter { row ->
+                when (intent.getStringExtra("section").takeIf { requested==intent.getStringExtra("page") }) {
+                    "tv" -> row.show || row.title.series
+                    "movies" -> !row.show && !row.title.series
+                    else -> true
+                }
             }
         }) { entries ->
             if (requested != page || owner != TraktClient(this).connectionKey()) return@load

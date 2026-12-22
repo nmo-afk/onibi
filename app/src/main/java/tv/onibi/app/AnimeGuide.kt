@@ -90,7 +90,24 @@ internal class AnimeProgress(private val app: android.content.Context) {
         return if (current()) values else emptyMap()
     }
 
-    fun save(id: Int,n: Int,position: Long,duration: Long) {
+    data class Recent(val id: Int,val number: Int,val title: String,val at: Long,val percent: Double?)
+    fun recent(): List<Recent> {
+        val prefix="anime/$scope/"
+        if (!current()) return emptyList()
+        val result=prefs.all.mapNotNull { (k,v) ->
+            if (!k.startsWith(prefix) || v !is String) return@mapNotNull null
+            val row=runCatching { JSONObject(v) }.getOrNull() ?: return@mapNotNull null
+            val id=k.removePrefix(prefix).substringBefore('/').toIntOrNull()?.takeIf { it>0 } ?: return@mapNotNull null
+            val n=k.substringAfterLast('/').toIntOrNull()?.takeIf { it in 1..10000 } ?: return@mapNotNull null
+            if (row.optBoolean("film")) return@mapNotNull null
+            val percent=row.optDouble("percent").takeIf { it>0 && it<95 }
+            if (percent==null && !row.optBoolean("done")) return@mapNotNull null
+            Recent(id,n,row.optString("name"),row.optLong("at"),percent)
+        }
+        return if (current()) result else emptyList()
+    }
+
+    fun save(id: Int,n: Int,position: Long,duration: Long,name: String?=null,film: Boolean=false) {
         if (id<=0 || n !in 1..10000 || !current()) return
         val progress = resumePoint(position,duration) ?: return
         val done = position.toDouble()/duration >= 0.95
@@ -104,6 +121,7 @@ internal class AnimeProgress(private val app: android.content.Context) {
             }?.let { edit.remove(it.key) }
         }
         val data = JSONObject().put("at",System.currentTimeMillis()).put("done",done).put("percent",progress.toDouble())
+        data.put("name",name?.cleanLabel(180)).put("film",film)
         edit.putString(key,data.toString()).apply()
     }
 }

@@ -214,7 +214,8 @@ class PreviewActivity : Activity() {
         trackedTitle?.let { progressStore.save(it,active.currentPosition,active.duration) }
         nativeAnime?.let { id ->
             if (intent.getStringExtra("anime_scope")==animeProgress.scope)
-                animeProgress.save(id,nativeNumber,active.currentPosition,active.duration)
+                animeProgress.save(id,nativeNumber,active.currentPosition,active.duration,
+                    sourceOptions.getString("title"),sourceOptions.getInt("anime_number",0)==0)
         }
     }
 

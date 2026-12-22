@@ -6,27 +6,31 @@ import org.junit.Test
 
 class DemoCatalogTest {
     @Test
-    fun savedWidgetsAreInTheirOriginalSectionsAndOrder() {
+    fun streamingShelvesStartWithProgressAndKeepOneAnimeSection() {
         val expected = linkedMapOf(
             "tv" to listOf(
-                "Networks", "TV Shows Recommended", "Random Because You Watched TV Shows", "Genres",
-                "In Progress Episodes", "Next Episodes", "In Progress", "TV Shows Watchlist", "Search TV Shows"
+                "In Progress Episodes", "Next Episodes", "In Progress",
+                "TV Shows Watchlist", "Networks", "Genres",
+                "TV Shows Recommended", "Random Because You Watched TV Shows", "Search TV Shows"
             ),
             "movies" to listOf(
-                "Trending Recent", "Providers", "Movies Recommended", "Genres",
-                "Random Because You Watched Movies", "In Progress", "Movies Watchlist", "Search Movies"
+                "In Progress", "Movies Watchlist", "Trending Recent",
+                "Genres", "Providers", "Movies Recommended",
+                "Random Because You Watched Movies", "Search Movies"
             ),
             "anime-otaku" to listOf(
-                "Airing This Season", "Next Up", "Current", "Rewatching", "Plan to Watch", "Genres & Tags"
+                "Anime In Progress Episodes", "Next Up", "Current",
+                "Rewatching", "Plan to Watch", "Airing This Season",
+                "Anime Trending", "Genres & Tags", "Anime Most Watched",
+                "Search Anime"
             ),
-            "anime-lists" to listOf("Anime Trending","Anime In Progress Episodes","Anime Next Episodes",
-                "Anime Watchlist","Anime Genres","Anime Most Watched","Search Anime")
         )
+        assertEquals("anime-otaku",DemoCatalog.homeId("anime-lists"))
         val actual = DemoCatalog.sections.associate { it.id to it.rows.map(MediaRow::title) }
         assertEquals(expected.keys.toList(), actual.keys.toList())
         assertEquals(expected, actual)
         assertEquals(
-            listOf("Trakt Trending Recent", "Trakt Top 10 Box Office", "Trending This Year", "Anime Trending"),
+            listOf("Trakt Trending Recent", "Trakt Top 10 Box Office", "Trending This Year"),
             DemoCatalog.sections.map(Section::spotlightSource)
         )
     }

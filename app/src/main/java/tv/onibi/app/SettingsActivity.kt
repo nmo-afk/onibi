@@ -20,7 +20,8 @@ internal class SettingsActivity : ServiceScreen() {
             action("Connections and start screen","connections") {
                 startActivity(Intent(this@SettingsActivity,MediaHubActivity::class.java).putExtra("page","setup"))
             }
-            destination("My library and shortcuts", "hub", MediaHubActivity::class.java)
+            destination("Home rows and order","home_rows",HomeRowsActivity::class.java)
+            destination("Saved titles and TV app shortcuts", "hub", MediaHubActivity::class.java)
             destination("Video files and folders", "files", LocalFilesActivity::class.java)
             destination("Live playlists and guide", "m3u", LivePlaylistActivity::class.java)
             destination("TorBox  ·  ${connection(TorBoxClient(this@SettingsActivity).connected)}", "torbox", TorBoxActivity::class.java)
@@ -74,7 +75,6 @@ internal class SettingsActivity : ServiceScreen() {
                 showSettings()
             }
             destination("Audio and subtitle defaults","audio",PlaybackPreferences::class.java)
-            destination("Home rows and personal lists","rows",HomeRowsActivity::class.java)
             destination("Pending Trakt changes","sync",SyncActivity::class.java)
             destination("Search all","search",SearchActivity::class.java)
             destination("My teams and spelling variants","teams",TeamsActivity::class.java)

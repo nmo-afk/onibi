@@ -53,8 +53,7 @@ internal class ConnectedShelfLoader(context: Context) {
             if (account == null && metadata == null && provider==null) null
             else "${account.orEmpty()}${provider?.let { "|$it" }.orEmpty()}/${metadata.orEmpty()}"
         }
-        "anime-lists" -> "anime-lists:${trakt.connectionKey().orEmpty()}/${aniList.connectionKey().orEmpty()}"
-        "anime-otaku" -> "anime/${aniList.connectionKey().orEmpty()}"
+        "anime-otaku" -> "anime/${aniList.connectionKey().orEmpty()}/${trakt.connectionKey().orEmpty()}"
         else -> null
     }
 
@@ -66,27 +65,27 @@ internal class ConnectedShelfLoader(context: Context) {
     )
 
     private fun feeds(section: String): List<Feed> = buildList {
-        if (section=="anime-lists") {
-            add(Feed("Anime Trending",spotlightPriority=2) { aniList.list("Trending").map(::media) })
-            if (aniList.connected) {
-                add(Feed("Anime Watchlist","Anime Watchlist  ·  Plan to Watch") { aniList.list("Plan to Watch").map(::media) })
-                add(Feed("Anime Next Episodes","Anime Next Episodes  ·  AniList") { aniList.list("Next Up").map(::media) })
-            }
-            return@buildList
-        }
         if (section == "anime-otaku") {
             val signedIn = aniList.connected
-            add(Feed("Airing This Season", spotlightPriority = 1) { aniList.list("Airing This Season").map(::media) })
-            add(Feed(if (signedIn) SPOTLIGHT else "Next Up", "Trending This Year", 2) {
-                aniList.list("Trending This Year").map(::media)
-            })
             if (signedIn) {
-                for (label in listOf("Next Up", "Current", "Rewatching", "Plan to Watch")) {
-                    add(Feed(label) { aniList.list(label).map(::media) })
-                }
-            } else {
-                add(Feed("Current", "Top Rated") { aniList.list("Top Rated").map(::media) })
+                // Next Up and Current are two views of the same AniList query.
+                val current by lazy { aniList.list("Current") }
+                add(Feed("Next Up") {
+                    current.mapNotNull { item ->
+                        val n=item.next ?: return@mapNotNull null
+                        if (n>(item.total ?: 10000) || n>=(item.unaired ?: 10001) ||
+                            item.status=="NOT_YET_RELEASED" || item.format=="MOVIE") null
+                        else media(item.copy(subtitle="Next episode $n"))
+                    }
+                })
+                add(Feed("Current") { current.map(::media) })
             }
+            add(Feed("Airing This Season", spotlightPriority=1) { aniList.list("Airing This Season").map(::media) })
+            add(Feed("Anime Trending","Trending on AniList",2) { aniList.list("Trending").map(::media) })
+            add(Feed(SPOTLIGHT,"Trending This Year",3) { aniList.list("Trending This Year").map(::media) })
+            if (signedIn) {
+                for (label in listOf("Rewatching","Plan to Watch")) add(Feed(label) { aniList.list(label).map(::media) })
+            } else add(Feed("Current","Top Rated") { aniList.list("Top Rated").map(::media) })
             return@buildList
         }
         val tv = section == "tv"
@@ -177,22 +176,34 @@ internal class ConnectedShelfLoader(context: Context) {
 
     private fun progressCard(t: PlaybackTitle) = media(TraktEntry(t,false,Edition.label(t),t.tmdbId))
     fun local(section: String,source: ConnectedShelves): ConnectedShelves {
-        if (section=="anime-otaku") return source
-        if (section=="anime-lists") {
-            val saved = LocalProgress(app)
-            val history = saved.latest(true).filter { it.anime!=null }
-            val rows = source.rows.toMutableMap()
-            val paused = history.filter { it.progressPercent!=null }.distinctBy { it.anime }
-            rows["Anime In Progress Episodes"] = paused.take(30).map(::progressCard)
-            rows["Anime Most Watched"] = history.filter { saved.finished(it) }.groupBy { it.anime }
-                .values.sortedByDescending { it.size }.take(20).map { episodes ->
-                    val t = episodes.first()
-                    MediaItem("anilist:${t.anime}",Edition.name(t),"${episodes.size} watched here",
-                        "Based on completed episodes saved on this device.",ItemKind.SHOW,fromAccount=true,
-                        next=if (aniList.connected) null else t.absolute?.let { it+1 })
+        if (section=="anime-otaku") {
+            val mapped=LocalProgress(app).latest(true).mapNotNull { t ->
+                val id=t.anime ?: return@mapNotNull null
+                val n=t.absolute ?: return@mapNotNull null
+                AnimeProgress.Recent(id,n,Edition.name(t),t.updatedAt ?: 0L,t.progressPercent)
+            }
+            val history=(mapped+AnimeProgress(app).recent()).sortedByDescending { it.at }.distinctBy { it.id to it.number }
+            val rows=source.rows.toMutableMap()
+            rows.remove("Anime In Progress Episodes")
+            rows.remove("Anime Most Watched")
+            val available=rows.values.flatten().associateBy { it.id }
+            fun card(mark: AnimeProgress.Recent): MediaItem {
+                val key="anilist:${mark.id}"
+                return available[key] ?: MediaItem(key,mark.title.ifBlank { "AniList #${mark.id}" },
+                    "","Open this AniList entry to continue.",ItemKind.SHOW,fromAccount=true)
+            }
+            rows["Anime In Progress Episodes"]=history.filter { it.percent!=null }.distinctBy { it.id }.map {
+                card(it).copy(subtitle="Episode ${it.number}",progressPercent=it.percent,progressTime=it.at,
+                    absolute=it.number)
+            }
+            rows["Anime Most Watched"]=history.filter { it.percent==null }.groupBy { it.id }
+                .values.sortedByDescending { it.size }.take(20).map { series ->
+                    card(series.first()).copy(subtitle="${series.size} watched here")
                 }
-            val labels = source.labels + ("Anime Most Watched" to "Anime Most Watched  ·  On this device")
-            return source.copy(rows=rows,labels=labels,spotlight=source.spotlight ?: rows.values.flatten().firstOrNull())
+            val labels=source.labels+("Anime Most Watched" to "Most watched on this device")+
+                ("Anime In Progress Episodes" to "Continue watching")
+            val local=rows["Anime In Progress Episodes"]?.firstOrNull() ?: rows["Anime Most Watched"]?.firstOrNull()
+            return source.copy(rows=rows,labels=labels,spotlight=source.spotlight ?: local)
         }
         val tv = section=="tv"
         val store = LocalProgress(app)

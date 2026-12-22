@@ -106,9 +106,9 @@ class MainActivity : BrowsingActivity() {
         BrowsePerformance.configure(this)
         tv = TvStyle(this)
         val start = getSharedPreferences("onibi_settings",MODE_PRIVATE).getString("start_tab","tv")
-        section = DemoCatalog.sections.firstOrNull { it.id == start } ?: section
+        section = DemoCatalog.sections.firstOrNull { it.id == DemoCatalog.homeId(start) } ?: section
         savedInstanceState?.let { saved ->
-            section = DemoCatalog.sections.firstOrNull { it.id == saved.getString("section") } ?: section
+            section = DemoCatalog.sections.firstOrNull { it.id == DemoCatalog.homeId(saved.getString("section")) } ?: section
             liveGroup = saved.getString("liveGroup", Guide.ALL)
             if (saved.getBoolean("live")) {
                 backStack.addLast(BackEntry(Page.Home, null))
@@ -354,7 +354,55 @@ class MainActivity : BrowsingActivity() {
     }
 
     private fun library(page: String = "") {
-        startActivity(Intent(this,MediaHubActivity::class.java).putExtra("page",page))
+        startActivity(Intent(this,MediaHubActivity::class.java).putExtra("page",page)
+            .putExtra("section",section.id.takeIf { page in listOf("continue","later","next","history") }))
+    }
+
+    private fun liveDestination(sports: Boolean) {
+        val m3u=M3uProfile.current(this)
+        val useList=m3u!=null && (!sports || m3u.xml.isNotBlank())
+        val provider=xtream()!=null
+        fun openFeed(playlist: Boolean) {
+            val target=when {
+                sports -> SportsBoard::class.java
+                playlist -> LivePlaylistActivity::class.java
+                else -> XtreamActivity::class.java
+            }
+            startActivity(Intent(this,target).putExtra("playlist",playlist))
+        }
+        when {
+            useList && provider -> android.app.AlertDialog.Builder(this)
+                .setTitle(if (sports) "Sports guide" else "Live TV")
+                .setOnKeyListener(RemoteGuard()).setItems(arrayOf("Xtream","M3U")) { _,i -> openFeed(i==1) }.show()
+            provider || useList -> openFeed(useList)
+            !sports -> startActivity(Intent(this,LivePlaylistActivity::class.java))
+            else -> android.app.AlertDialog.Builder(this).setTitle("Sports")
+                .setMessage("Connect a guide to see live events and channels.")
+                .setOnKeyListener(RemoteGuard()).setItems(arrayOf("Xtream","M3U and XMLTV","My teams")) { _,i ->
+                    startActivity(Intent(this,listOf(XtreamActivity::class.java,LivePlaylistActivity::class.java,TeamsActivity::class.java)[i]))
+                }.show()
+        }
+    }
+
+    private fun shortcutRow(hasXtream: Boolean): MediaRow {
+        val tiles=buildList {
+            fun tile(page: String,label: String,hint: String) {
+                add(MediaItem("shortcut/$page",label,"On this device",hint,ItemKind.CATEGORY))
+            }
+            if (!section.id.startsWith("anime-")) {
+                tile("continue","Continue watching","Resume from your saved position.")
+                if (section.id=="tv") tile("next","Next episodes","Continue a series from your local viewing history.")
+                tile("later","Watch later","Open titles you saved on this device.")
+                tile("history","Viewing history","Recent playback and Trakt activity.")
+            }
+            tile("torbox","TorBox","Open the files already in your TorBox library.")
+            tile("files","Files and folders","Browse files you have made available to Onibi.")
+            if (hasXtream && !section.id.startsWith("anime-"))
+                tile("catalogue","Provider library","Open the saved catalogue for this section.")
+            tile("apps","TV apps","Manage and launch your favorite apps.")
+            tile("setup","Connections","Edit accounts, sources and your start screen.")
+        }
+        return MediaRow(HomeCollections.SHORTCUTS,RowStyle.TILE,tiles)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -461,11 +509,11 @@ class MainActivity : BrowsingActivity() {
             val selected = page != Page.Live && target == section
             navButton(tabLabel(target), "nav:${target.id}", selected) { switchTo(target) }
         } + navButton("Live TV", "nav:live", page == Page.Live) {
-            val target = if (xtream()!=null && M3uProfile.current(this)==null) XtreamActivity::class.java
-                else LivePlaylistActivity::class.java
-            startActivity(Intent(this,target))
-        } + navButton("My library","nav:library",false) {
-            library()
+            liveDestination(false)
+        } + navButton("Sports","nav:sports",false) {
+            liveDestination(true)
+        } + navButton("Search","nav:search",false) {
+            startActivity(Intent(this,SearchActivity::class.java))
         } + navButton("Settings", "nav:settings", false) {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
@@ -488,7 +536,18 @@ class MainActivity : BrowsingActivity() {
     private fun tabLabel(target: Section) = target.label.substringBefore(" ·")
 
     private fun navButton(label: String, key: String, selected: Boolean, onClick: () -> Unit): View =
-        bind(tv.control(label, selected), key, onClick)
+        bind(tv.control(label, selected).apply {
+            setSingleLine()
+            val pad=if (resources.configuration.screenWidthDp<1000) 10 else 16
+            setPadding(tv.dp(pad),0,tv.dp(pad),0)
+            if (!selected) {
+                val drawable=background as? android.graphics.drawable.StateListDrawable
+                background=android.graphics.drawable.StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused),drawable)
+                    addState(intArrayOf(),android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+                }
+            }
+        }, key, onClick)
 
     private fun home(content: LinearLayout, rows: MutableList<List<View>>, navigation: List<View>): View {
         val hero = HomeSpotlight(tv, artwork())
@@ -508,28 +567,17 @@ class MainActivity : BrowsingActivity() {
         }
         val refresh = bind(tv.control("Refresh"), "refresh") { refreshShelves(force = true) }
         val controls = mutableListOf<View>()
-        controls += bind(tv.control("Jump to row"),"home:jump") { jumpToShelf() }
+        controls += bind(tv.control("Browse rows"),"home:jump") { jumpToShelf() }
         controls += account
         controls += refresh
-        controls += bind(tv.control("Watch later"),"home:later") { library("later") }
+        if (!anime) controls += bind(tv.control("Watch later"),"home:later") { library("later") }
         controls += bind(tv.control(if (anime) "Search Anime" else "Search"),"search:quick") {
             if (anime) startActivity(Intent(this,SearchActivity::class.java).putExtra("anime_only",true))
             else open(Page.Search())
         }
-        controls += bind(tv.control("Search all"),"global:search") { startActivity(Intent(this,SearchActivity::class.java)) }
         val hasXtream = xtream()!=null
-        val m3u=M3uProfile.current(this)
-        if (hasXtream || m3u!=null) controls += bind(tv.control("TV guide"),"home:quick_guide") {
-            fun showGuide(playlist: Boolean) {
-                startActivity(Intent(this,TimelineActivity::class.java).putExtra("playlist",playlist))
-            }
-            if (hasXtream && m3u!=null) android.app.AlertDialog.Builder(this).setTitle("TV guide")
-                .setOnKeyListener(RemoteGuard()).setItems(arrayOf("Xtream","M3U")) { _,i -> showGuide(i==1) }.show()
-            else showGuide(!hasXtream)
-        }
-        if (hasXtream || m3u?.xml?.isNotBlank()==true) controls += bind(tv.control("Sports"),"home:sports") {
-            startActivity(Intent(this,SportsBoard::class.java).putExtra("playlist",!hasXtream))
-        }
+        val shortcutsRow=shortcutRow(hasXtream)
+        controls += bind(tv.control("TorBox"),"home:torbox") { startActivity(Intent(this,TorBoxActivity::class.java)) }
         val status = tv.label("", 13, tv.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         val actions = tv.row()
         for (button in controls) actions.addView(button, tv.wrap().apply { marginEnd = tv.dp(9) })
@@ -635,6 +683,7 @@ class MainActivity : BrowsingActivity() {
             }
             for ((index, widget) in widgets.withIndex()) {
                 val full = when {
+                    widget.title==HomeCollections.SHORTCUTS -> shortcutsRow
                     waiting -> null
                     data == null -> null
                     else -> data.homeRow(widget)?.let { row ->
@@ -897,7 +946,7 @@ class MainActivity : BrowsingActivity() {
 
     private fun artwork(): Int = when (section.id) {
         "movies" -> R.drawable.hero_movies
-        "anime-otaku","anime-lists" -> if (page is Page.Detail) R.drawable.hero_anime else R.drawable.hero_otaku
+        "anime-otaku" -> if (page is Page.Detail) R.drawable.hero_anime else R.drawable.hero_otaku
         else -> R.drawable.hero_tv
     }
 
@@ -931,7 +980,9 @@ class MainActivity : BrowsingActivity() {
                     val id = item.id.substringAfter("anilist:","").toIntOrNull()
                     if (id!=null) startActivity(AnimeMappingActivity.request(this,AnimeTitle(id,item.title,item.description,
                         item.subtitle,item.posterUrl,item.backdropUrl,item.tags,item.total,item.next,item.unaired,item.romaji,item.malId,
-                        item.year,item.airingAt,item.animeFormat,item.animeStatus)))
+                        item.year,item.airingAt,item.animeFormat,item.animeStatus)).apply {
+                        item.absolute?.let { putExtra("requested_episode",it) }
+                    })
                     else startActivity(Intent(this,AniListActivity::class.java))
                 }
                 playable == null -> startActivity(TitleRecoveryActivity.request(this,item))
@@ -1350,6 +1401,15 @@ class MainActivity : BrowsingActivity() {
     }
 
     private fun select(item: MediaItem) {
+        if (item.kind==ItemKind.CATEGORY && item.id.startsWith("shortcut/")) {
+            when (val name=item.id.substringAfter('/')) {
+                "files" -> startActivity(Intent(this,LocalFilesActivity::class.java))
+                "torbox" -> startActivity(Intent(this,TorBoxActivity::class.java))
+                "catalogue" -> startActivity(Intent(this,VideoLibrary::class.java).putExtra("series",section.id=="tv"))
+                else -> library(name)
+            }
+            return
+        }
         if (item.id.startsWith("provider/") && item.kind==ItemKind.CATEGORY) {
             startActivity(Intent(this,VideoLibrary::class.java).putExtra("category",item.title).putExtra("series",section.id=="tv"))
             return
