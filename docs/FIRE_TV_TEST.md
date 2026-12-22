@@ -1,5 +1,16 @@
 # Fire TV test plan
 
+## 1.0.7 Step 6 · Pending approval
+
+The APKs are signed. These checks have not been run.
+
+1. Run the offline continuation and player suites after approval. Use short seekable episode fixtures with named chapters, no markers, a post-credits scene, malformed chapters and conflicting online times. Confirm a movie, live channel, unverified file or offline diagnostic clip never starts an episode search.
+2. With a verified episode, check the countdown at the outro and the 30-second fallback without chapters. Pause, buffer, change speed, seek back and jump to the last frame. Confirm the prompt follows the picture and that jumping to the end without a prior offer waits for input. Check the D-pad, Back, Menu, Stop and Now Playing.
+3. Try each choice, manual source mode and autoplay disabled. Confirm the fifth episode waits for a response, the sixth starts a new count and changing or disabling the interval works. Check cancellation persists through Now Playing. Play several episodes and press Back to check picker history and episode focus.
+4. Check a verified season finale and premiere, partial season data, gaps, unaired or watched successors, a different edition with the same name and an account change. Check both native and mapped AniList episodes, a split cour, a finale and an unconfirmed dub. Confirm that manual review is available where required and no unverified successor autoplays.
+5. In a controlled fixture, count requests and player lifetimes. Before Play Now or end of playback there should be no stream preload, provider search, new TorBox link request or second player for the next episode. Check the existing cooldown, verified pack preference and single transition on repeated end events. Simulate failures offline.
+6. Check that community timestamps default to off. With mock responses, check the public identifiers, runtime, mismatched cuts, missing markers and 429 cooldown. Confirm skipping stops at a known post-credits scene. Any live service, account or device checks require separate approval.
+
 ## 1.0.7 Step 5 · Pending approval
 
 The packages have been assembled and signed. The following checks are deferred.

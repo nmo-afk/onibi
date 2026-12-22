@@ -64,6 +64,42 @@ internal class AnimeMappingActivity : ServiceScreen() {
     private var inList = false
     private var opened = false
     private var returning = false
+    private var continuing: Intent?=null
+
+    private fun Intent.episodeMetadata(run: Int)=apply {
+        putExtra(RUN_NUMBER,run)
+        if (guide.refreshed) {
+            val next=number+1
+            putExtra("anilist_next",if (!guide.film && guide.released(next)==true) next else 0)
+            putExtra("next_name",guide.names[next])
+        }
+        putExtra("from_anime_browser",true)
+    }
+
+    private fun beginNext(n: Int,request: Intent) {
+        if (!sameViewer() || guide.film || guide.released(n)!=true || progress[n]?.done==true) {
+            browse(n)
+            return
+        }
+        continuing=request
+        find(n)
+    }
+
+    private fun launchNextIfReady(route: PlaybackTitle?=null): Boolean {
+        val request=continuing ?: return false
+        continuing=null
+        if (!sameViewer() || guide.film || guide.released(number)!=true ||
+            request.getIntExtra("next_number",0)!=number || request.getIntExtra("id",0)!=anime ||
+            progress[number]?.done==true || isFinishing) return false
+        val run=request.getIntExtra(RUN_NUMBER,1).coerceIn(1,10000)
+        val manual=request.getBooleanExtra("manual",false)
+        if (route!=null && !request.getBooleanExtra(DIRECT_ADVANCE,false)) {
+            if (route.absolute!=number || route.anime!=anime || route.released!=true || !route.series ||
+                !AnimeBinding.permits(this,route)) return false
+            launchSources(route,manual,run)
+        } else directAnime(false,manual,run)
+        return true
+    }
     private fun sameViewer() = viewer==account.connectionKey() && local.current()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -106,6 +142,10 @@ internal class AnimeMappingActivity : ServiceScreen() {
                         action("Back") { finish() }
                     }
                 }
+                intent.getBooleanExtra(ANIME_ADVANCE,false) && start==saved && !guide.film -> {
+                    intent.removeExtra(ANIME_ADVANCE)
+                    beginNext(start,intent)
+                }
                 guide.film || (reopen && start==saved) -> find(start)
                 else -> browse(start)
             }
@@ -117,6 +157,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         current=null
         visible=null
         returning=false
+        continuing=null
         inList=true
         subpage=false
         number=guide.focus(progress,at)
@@ -191,6 +232,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
         visible = null
         subpage = false
         if (n>=unaired) return missing("AniList lists this episode as upcoming.")
+        if (continuing?.getBooleanExtra(DIRECT_ADVANCE,false)==true)
+            return missing("Playing through the AniList entry.")
         if (!client.connected && routes.reusable(anime,n)==null)
             return missing("AniList numbering  ·  No linked TV edition")
         screen(name,"AniList #$anime  ·  Episode $number") {
@@ -215,7 +258,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         }
     }
 
-    private fun directAnime(film: Boolean,manual: Boolean=true) {
+    private fun directAnime(film: Boolean,manual: Boolean=true,run: Int=1) {
         if (!sameViewer() || number !in 1..last || (film && number!=1)) return
         startActivityForResult(Intent(this,TitleSourcesActivity::class.java)
             .putExtra("anime_only",anime).putExtra("anime_number",if (film) 0 else number)
@@ -224,10 +267,12 @@ internal class AnimeMappingActivity : ServiceScreen() {
             .putExtra("search_mal",guide.entry.malId ?: 0)
             .putExtra("release_year",guide.entry.year ?: 0)
             .putExtra("anilist_released",guide.released(number)==true && film==guide.film)
-            .putExtra("anime_scope",local.scope),FIND_NEXT)
+            .putExtra("anime_scope",local.scope).episodeMetadata(run),FIND_NEXT)
     }
 
     private fun missing(why: String,allowDirect: Boolean=true) {
+        if (allowDirect && launchNextIfReady()) return
+        continuing=null
         val play = allowDirect && guide.released(number)==true && number in 1..last
         screen(name,episodeHeading(),if (play) "play" else "native") {
             if (number<unaired) {
@@ -293,6 +338,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         visible = null
         subpage = false
         val t = route.title
+        if (launchNextIfReady(t)) return
         val checked = t.released==true && number in 1..last
         val store = LocalProgress(this)
         val watched = store.finished(t)
@@ -556,9 +602,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
         }
     }
 
-    private fun launchSources(t: PlaybackTitle,manual: Boolean) {
+    private fun launchSources(t: PlaybackTitle,manual: Boolean,run: Int=1) {
         if (!sameViewer()) return finish()
-        val canContinue = current?.title==t && t.series && t.absolute==number && number<last && t.released==true
         startActivityForResult(TitleSourcesActivity.intent(this,t,manual)
             .putExtra("search_alias",guide.entry.romaji.orEmpty().ifBlank { name })
             .putExtra("search_anime",name)
@@ -566,7 +611,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
             .putExtra("anime_film",guide.film)
             .putExtra("anime_episode_label",guide.names[number])
             .putExtra("search_mal",guide.entry.malId ?: 0)
-            .putExtra("find_next_anime",canContinue),FIND_NEXT)
+            .episodeMetadata(run),FIND_NEXT)
     }
 
     @Deprecated("Fire TV activity result")
@@ -577,11 +622,17 @@ internal class AnimeMappingActivity : ServiceScreen() {
             cancelRequest()
             return returnToList(number)
         }
-        if (resultCode!=RESULT_OK || data==null) return
-        val t = current?.title ?: return
-        if (data.getIntExtra("next_number",0)==number+1 && t.absolute==number && number<last &&
-            viewer==account.connectionKey() && AnimeBinding.permits(this,t) && LocalProgress(this).finished(t))
-            find(number+1)
+        if (resultCode!=RESULT_OK || data==null) {
+            if (current==null && !guide.film && opened && !inList) returnToList(number)
+            return
+        }
+        val n=data.getIntExtra("next_number",0)
+        if (n!=number+1 || n>last || !sameViewer() || data.getIntExtra("id",0)!=anime) return
+        if (!data.getBooleanExtra(DIRECT_ADVANCE,false)) {
+            val t=current?.title ?: return
+            if (t.absolute!=number || !AnimeBinding.permits(this,t)) return
+        }
+        beginNext(n,data)
     }
 
     private fun playMapped(t: PlaybackTitle) {
@@ -591,6 +642,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
 
     @Deprecated("Fire TV remote")
     override fun onBackPressed() {
+        continuing=null
         cancelRequest()
         when {
             subpage -> find(number)

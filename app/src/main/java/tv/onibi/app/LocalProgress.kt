@@ -181,6 +181,17 @@ internal class LocalProgress(private val context: Context, private val owner: St
     fun continuing(tv: Boolean): List<PlaybackTitle> = latest(tv).filter { it.progressPercent != null }
         .distinctBy { it.providerId }
 
+    // The end-of-episode card needs an exact neighbour before the current file is marked watched.
+    fun cachedFollowing(t: PlaybackTitle): PlaybackTitle? {
+        if (!t.series || t.anime!=null || t.mapping!=null || t.season==0) return null
+        val source=data(prefix+"season/"+t.imdbId+"/"+t.season)?.optJSONArray("entries") ?: return null
+        val rows=(0 until source.length()).mapNotNull { i ->
+            runCatching { source.getJSONObject(i).decodeTitle() }.getOrNull()
+        }
+        if (rows.none { it.providerId==t.providerId }) return null
+        return rows.singleOrNull { follows(t,it) }
+    }
+
     fun nextAfter(t: PlaybackTitle): PlaybackTitle? {
         if (!t.series || t.season==0 || !finished(t) || !AnimeBinding.permits(context,t)) return null
         if (t.absolute!=null && t.anime!=null) return AnimeRoutes(context).get(t.anime,t.absolute+1)?.title

@@ -1,5 +1,12 @@
 # Onibi — Changelog
 
+## 1.0.7-step06 · 22 December 2026 · Development build
+
+- Offer the next released episode at the outro or in the last 30 seconds. Allow Play Now, Play When Finished and Cancel Autoplay. Ask for confirmation after five episodes by default.
+- Keep the decision with Now Playing. Check TV edition, season boundaries, AniList numbering, account and progress before continuing. Resolve sources only after Play Now or the end of playback.
+- Offer manual Skip Intro and Skip Outro using named chapters from the selected stream. Add optional community timestamps and controls in Settings.
+- See [Step 6 packages, controls and limitations](BUILD_1.0.7-step06.md).
+
 ## 1.0.7-step05 · 22 December 2026 · Development build
 
 - Pause on Back after the first picture and return through the source picker to the prior browsing screen. Keep one on-demand session available through Now Playing. Release live connections and return to the selected station on request.

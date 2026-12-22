@@ -1,0 +1,167 @@
+package tv.onibi.app
+
+import android.content.Context
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import kotlin.math.ceil
+
+/** State travels with a parked player. No View, Activity, provider or media URL belongs here. */
+internal class EpisodeState {
+    @Volatile var chapters=emptyList<VideoChapter>()
+    var community=EpisodeSegments()
+    var readOnline=false
+    var lookedUp=false
+    var following: FollowingEpisode?=null
+    var choice=EndChoice.DEFAULT
+    var offered=false
+    var dismissed: Segment?=null
+    var advanced=false
+    private var previous=emptyList<VideoChapter>()
+    private var previousDuration=0L
+    private var local=EpisodeSegments()
+
+    fun segments(duration: Long,online: Boolean): EpisodeSegments {
+        val entries=chapters
+        if (entries!==previous || duration!=previousDuration) {
+            previous=entries
+            previousDuration=duration
+            local=EpisodeChapters.segments(entries,duration)
+        }
+        return if (online) local.withFallback(community.checked(duration)).checked(duration) else local
+    }
+}
+
+internal enum class EpisodeAction(val label: String) {
+    INTRO("Skip Intro"),OUTRO("Skip Outro"),NOW("Play Now"),FINISH("Play When Finished"),
+    CANCEL("Cancel Autoplay"),STAY("Stay Here")
+}
+
+/** A non-modal player overlay. All times come from the playhead, including after pause or seek. */
+internal class EpisodeOverlay(context: Context,root: FrameLayout,private val choose: (EpisodeAction)->Unit) {
+    private val tv=TvStyle(context)
+    private val box=tv.column().apply {
+        visibility=View.GONE
+        setPadding(tv.dp(16),tv.dp(12),tv.dp(16),tv.dp(12))
+        background=tv.shape(0xf4181423.toInt(),16,0xff514364.toInt())
+        elevation=tv.dp(5).toFloat()
+    }
+    private val kicker=tv.label("",14,tv.accent,true)
+    private val title=tv.label("",19,tv.text,true).apply {
+        maxLines=1
+        ellipsize=TextUtils.TruncateAt.END
+    }
+    private val detail=tv.label("",15,tv.muted).apply {
+        maxLines=1
+        ellipsize=TextUtils.TruncateAt.END
+    }
+    private val actions=tv.row()
+    private var buttons=emptyList<EpisodeAction>()
+    private var showingNext=false
+    val visible get()=box.visibility==View.VISIBLE
+    val hasNext get()=visible && showingNext
+
+    init {
+        box.addView(kicker)
+        box.addView(title,tv.wrap().apply { topMargin=tv.dp(5) })
+        box.addView(detail,tv.wrap().apply { topMargin=tv.dp(3) })
+        box.addView(actions)
+        root.addView(box,FrameLayout.LayoutParams(-2,-2,Gravity.END or Gravity.TOP).apply {
+            marginEnd=tv.dp(28)
+            topMargin=tv.dp(24)
+            bottomMargin=tv.dp(24)
+        })
+    }
+
+    fun hide() {
+        if (!visible) return
+        box.visibility=View.GONE
+        buttons=emptyList()
+        actions.removeAllViews()
+    }
+
+    fun show(next: FollowingEpisode?,skip: EpisodeAction?,left: Long,rate: Float,ended: Boolean,
+             confirm: Boolean,automatic: Boolean) {
+        if (next==null && skip==null) return hide()
+        val available=buildList {
+            if (next!=null) {
+                add(EpisodeAction.NOW)
+                if (!ended) add(EpisodeAction.FINISH)
+                add(if (ended) EpisodeAction.STAY else EpisodeAction.CANCEL)
+            }
+            if (skip!=null && !ended) add(skip)
+        }
+        if (available.isEmpty()) return hide()
+        if (next!=null) {
+            val time=playbackTime(ceil(left.coerceAtLeast(0)/(1000.0*rate)).toLong()*1000L)
+            kicker.text=when {
+                confirm -> "Still watching?   ·   Select to continue"
+                ended -> "Episode finished   ·   Up next"
+                automatic -> "Up next in $time"
+                else -> "Next episode   ·   $time left   ·   Select to continue"
+            }
+            title.text=next.name
+            detail.text=next.caption
+        }
+        if (available==buttons) return
+        val previous=buttons.getOrNull(actions.indexOfChild(actions.focusedChild))
+        buttons=available
+        showingNext=next!=null
+        val params=box.layoutParams as FrameLayout.LayoutParams
+        params.gravity=Gravity.END or if (showingNext) Gravity.TOP else Gravity.BOTTOM
+        params.width=if (showingNext) minOf(tv.dp(584),contextWidth()-tv.dp(56)) else -2
+        box.layoutParams=params
+        for (label in listOf(kicker,title,detail)) label.visibility=if (showingNext) View.VISIBLE else View.GONE
+        actions.removeAllViews()
+        actions.layoutParams=LinearLayout.LayoutParams(if (showingNext) -1 else -2,-2).apply {
+            if (showingNext) topMargin=tv.dp(12)
+        }
+        for (action in available) {
+            val button=tv.control(action.label,primary=action==EpisodeAction.NOW).apply {
+                isFocusable=true
+                isFocusableInTouchMode=true
+                setSingleLine()
+                textSize=if (contextWidth()<tv.dp(760) || available.size>=4) 12f else 14f
+                setPadding(tv.dp(if (showingNext) 3 else 18),0,tv.dp(if (showingNext) 3 else 18),0)
+                setOnClickListener { if (visible && action in buttons) choose(action) }
+            }
+            val weight=when (action) {
+                EpisodeAction.FINISH -> 1.65f
+                EpisodeAction.CANCEL -> 1.38f
+                else -> 1f
+            }
+            actions.addView(button,LinearLayout.LayoutParams(if (showingNext) 0 else -2,tv.dp(40),
+                if (showingNext) weight else 0f).apply { if (actions.childCount>0) marginStart=tv.dp(6) })
+        }
+        box.visibility=View.VISIBLE
+        val preferred=when {
+            previous!=null && previous in available && previous!=EpisodeAction.OUTRO -> previous
+            confirm && !ended -> EpisodeAction.FINISH
+            automatic && !ended -> EpisodeAction.FINISH
+            else -> available.first()
+        }
+        actions.getChildAt(available.indexOf(preferred)).requestFocus()
+    }
+
+    private fun contextWidth()=tv.dp(box.resources.configuration.screenWidthDp.coerceAtLeast(320))
+
+    fun key(event: KeyEvent): Boolean {
+        if (!visible) return false
+        val code=event.keyCode
+        if (code!=KeyEvent.KEYCODE_DPAD_LEFT && code!=KeyEvent.KEYCODE_DPAD_RIGHT &&
+            code!=KeyEvent.KEYCODE_DPAD_CENTER && code!=KeyEvent.KEYCODE_BUTTON_A &&
+            code!=KeyEvent.KEYCODE_ENTER && code!=KeyEvent.KEYCODE_NUMPAD_ENTER && code!=KeyEvent.KEYCODE_BACK) return false
+        if (event.action!=KeyEvent.ACTION_DOWN || event.repeatCount!=0) return true
+        val index=actions.indexOfChild(actions.focusedChild).coerceAtLeast(0)
+        when (code) {
+            KeyEvent.KEYCODE_BACK -> choose(EpisodeAction.CANCEL)
+            KeyEvent.KEYCODE_DPAD_LEFT -> actions.getChildAt((index-1).coerceAtLeast(0)).requestFocus()
+            KeyEvent.KEYCODE_DPAD_RIGHT -> actions.getChildAt((index+1).coerceAtMost(buttons.lastIndex)).requestFocus()
+            else -> actions.getChildAt(index).performClick()
+        }
+        return true
+    }
+}

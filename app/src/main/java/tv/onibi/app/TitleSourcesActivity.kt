@@ -1148,8 +1148,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 val request = playbackIntent(title.title, title.subtitle, url, tracking = tracking)
                     .carryDiscovery(intent)
                     .putExtra("allow_next", fallback)
-                    .putExtra("find_next_anime",intent.getBooleanExtra("find_next_anime",false))
-                    .putExtra("from_anime_map",intent.hasExtra("find_next_anime"))
+                    .putExtra("verified_episode",entry.verified && title.animeEpisode && title.released!=false)
+                    .putExtra(RUN_NUMBER,intent.getIntExtra(RUN_NUMBER,1).coerceIn(1,10000))
                     .putExtra("torbox_playback",entry.torBoxStream)
                     .putExtra("local_document",entry.document!=null)
                     .putExtra("jelly_scope",entry.jelly?.scope)
@@ -1222,22 +1222,25 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 }
             }
         }
-        val n = title.absolute
-        if (!title.animeOnly && n!=null && intent.getBooleanExtra("find_next_anime",false) && resultCode==RESULT_OK &&
-            data?.getIntExtra("next_number",0)==n+1 && currentViewer() &&
-            stillValid() && LocalProgress(this).finished(title)) {
+        val successor=data?.getStringExtra("continue_episode")
+        if (resultCode==RESULT_OK && successor!=null) {
+            val next=runCatching { org.json.JSONObject(successor).decodeTitle() }.getOrNull()
             reset()
-            if (intent.hasExtra("switch_progress")) {
-                startActivity(Intent(this,AnimeMappingActivity::class.java).putExtra("id",title.anime ?: 0)
-                    .putExtra("name",heading).putExtra("requested_episode",n+1))
-            } else setResult(RESULT_OK,Intent().putExtra("next_number",n+1))
+            if (next!=null && currentViewer() && stillValid() && follows(title,next,next.season!=title.season) &&
+                AnimeBinding.permits(this,next) && !LocalProgress(this,accountKey).finished(next)) {
+                val manual=intent.getBooleanExtra("manual",false)
+                startActivity(Companion.intent(this,next,manual).carryDiscovery(intent)
+                    .putExtra(RUN_NUMBER,data.getIntExtra(RUN_NUMBER,1).coerceIn(1,10000)))
+            }
             finish()
             return
         }
-        val next = data?.getStringExtra("continue_episode")?.let { runCatching { org.json.JSONObject(it).decodeTitle() }.getOrNull() }
-        if (!title.animeOnly && next!=null && currentViewer() && next.imdbId==title.imdbId && next.released==true && AnimeBinding.permits(this,next)) {
+        val n=title.absolute
+        if (resultCode==RESULT_OK && data!=null && n!=null && title.anime!=null &&
+            data.getIntExtra("next_number",0)==n+1 && data.getIntExtra("id",0)==title.anime &&
+            intent.getBooleanExtra("from_anime_browser",false) && currentViewer() && stillValid()) {
             reset()
-            startActivity(Companion.intent(this,next,manual=next.anime!=null && next.absolute==null).carryDiscovery(intent))
+            setResult(RESULT_OK,data)
             finish()
             return
         }

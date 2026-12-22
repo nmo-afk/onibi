@@ -200,8 +200,8 @@ internal class TraktClient(context: Context) {
 
     fun seasons(show: PlaybackTitle): List<Int> = seasonDetails(show).map { it.number }
 
-    fun seasonDetails(show: PlaybackTitle): List<SeasonDetails> {
-        val items=JSONArray(get("shows/${show.imdbId}/seasons?extended=full"))
+    fun seasonDetails(show: PlaybackTitle,expected: String?=null): List<SeasonDetails> {
+        val items=JSONArray(get("shows/${show.imdbId}/seasons?extended=full",expected=expected))
         return (0 until items.length()).mapNotNull { index ->
             val data=items.optJSONObject(index) ?: return@mapNotNull null
             val number=data.optInt("number",-1).takeIf { it>=0 } ?: return@mapNotNull null
@@ -210,12 +210,12 @@ internal class TraktClient(context: Context) {
         }.distinctBy { it.number }.sortedBy { it.number }
     }
 
-    fun episodes(show: PlaybackTitle, season: Int): List<PlaybackTitle> {
-        val items = JSONArray(get("shows/${show.imdbId}/seasons/$season?extended=full"))
+    fun episodes(show: PlaybackTitle, season: Int,expected: String?=null): List<PlaybackTitle> {
+        val items = JSONArray(get("shows/${show.imdbId}/seasons/$season?extended=full",expected=expected))
         return (0 until items.length()).mapNotNull { index ->
             val info = items.optJSONObject(index) ?: return@mapNotNull null
             val episode = info.optInt("number", -1)
-            if (episode <= 0) return@mapNotNull null
+            if (episode<=0 || info.optInt("season",season)!=season) return@mapNotNull null
             PlaybackTitle(info.optString("title").ifBlank { "Episode $episode" },
                 "${show.title}  ·  S$season E$episode", show.imdbId, season, episode, releaseYear = show.releaseYear,
                 tmdbId=show.tmdbId,released=aired(info.optString("first_aired")),

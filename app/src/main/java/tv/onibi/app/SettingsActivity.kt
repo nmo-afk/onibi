@@ -12,7 +12,7 @@ internal class SettingsActivity : ServiceScreen() {
         // on the TV and anime switches are independent.
         if (!settings.contains("autoplay_anime"))
             settings.edit().putBoolean("autoplay_anime",settings.getBoolean("autoplay_episode",true)).apply()
-        showSettings()
+        if (inNextOptions) nextOptions() else showSettings()
     }
 
     private fun showSettings() {
@@ -42,6 +42,7 @@ internal class SettingsActivity : ServiceScreen() {
             toggle("Play verified TV episodes automatically", "autoplay_episode",true)
             toggle("Play verified anime automatically", "autoplay_anime",settings.getBoolean("autoplay_episode",true))
             note("Anime episodes and films use the anime audio preference. Use Choose a source for manual selection.")
+            action("Next episode and skipping","next_options") { nextOptions() }
             toggle("Remember working season packs", "remember_season_pack",true)
             toggle("Try another verified direct link before video starts", "autoplay_fallback")
             if (settings.getBoolean("autoplay_fallback",false)) {
@@ -82,6 +83,45 @@ internal class SettingsActivity : ServiceScreen() {
                 destination("Saved provider library","library",VideoLibrary::class.java)
             }
         }
+    }
+
+    private var inNextOptions=false
+    private fun nextOptions() {
+        inNextOptions=true
+        screen("Next episode and skipping","These settings apply to episodes with a confirmed match.") {
+            fun option(key: String,label: String,default: Boolean) {
+                val enabled=settings.getBoolean(key,default)
+                action("$label  ·  ${if (enabled) "On" else "Off"}",key) {
+                    settings.edit().putBoolean(key,!enabled).apply()
+                    nextOptions()
+                }
+            }
+            fun cycle(key: String,label: String,choices: List<Int>,default: Int) {
+                val value=settings.getInt(key,default)
+                action("$label  ·  ${if (value==0) "Off" else value.toString()}",key) {
+                    settings.edit().putInt(key,choices[(choices.indexOf(value)+1)%choices.size]).apply()
+                    nextOptions()
+                }
+            }
+            option("next_prompt","Show the next episode",true)
+            option("next_automatic","Play when finished by default",true)
+            note("When off, choose Play Now or Play When Finished in the prompt. Manual source selection always waits for your choice.")
+            cycle("next_seconds","Seconds before the end without credits",listOf(10,20,30,45,60,90),30)
+            cycle("still_every","Ask if still watching after episodes",listOf(1,2,3,4,5,6,8,10,0),5)
+            option("skip_controls","Show Skip Intro and Skip Outro",true)
+            note("Onibi looks for named chapters in the current file. Skips only happen when you press Select.")
+            option("online_segments","Look up community timestamps",false)
+            note("For verified episodes, sends the IMDb ID, season and episode to IntroDB, or the MyAnimeList ID, episode and runtime to AniSkip. No account tokens or stream links are sent.")
+            action("Back to settings") { inNextOptions=false; showSettings() }
+        }
+    }
+
+    @Deprecated("Fire TV remote")
+    override fun onBackPressed() {
+        if (inNextOptions) {
+            inNextOptions=false
+            showSettings()
+        } else finish()
     }
 
     private fun LinearLayout.destination(title: String, key: String, activity: Class<*>) {

@@ -63,7 +63,7 @@ internal class PausedPlayback(
     val viewingMs: Long, val remembered: Boolean, val forgotPack: Boolean,
     val retryCount: Int, val manualAudio: Boolean, val subtitles: MediaItem.SubtitleConfiguration?,
     val subtitleAccess: SubtitleAccess, val stats: PlaybackStats, val openedAt: Long, val preparedMs: Long?, val firstFrameAt: Long?,
-    val previousChannel: Int
+    val previousChannel: Int, val episodeState: EpisodeState=EpisodeState()
 ) {
     val id = UUID.randomUUID().toString()
     val live get() = session==null
@@ -77,10 +77,16 @@ internal class PausedPlayback(
 
 /** Accessed on the main looper, like the player. A stale or repeated launch cannot steal a newer session. */
 @OptIn(UnstableApi::class)
-@Suppress("DEPRECATION")
+@Suppress("DEPRECATION","OVERRIDE_DEPRECATION")
 internal object NowPlaying : ComponentCallbacks2, android.content.SharedPreferences.OnSharedPreferenceChangeListener {
     data class Summary(val id: String,val title: String,val time: String,val live: Boolean)
     val summary get() = held?.let { Summary(it.id,it.label,it.clock,it.live) }
+    val episodeId: String? get() = held?.request?.let { request ->
+        val imdb=request.getStringExtra(PreviewActivity.EXTRA_TRAKT_IMDB) ?: return@let null
+        val season=request.getIntExtra(PreviewActivity.EXTRA_SEASON,-1)
+        val episode=request.getIntExtra(PreviewActivity.EXTRA_EPISODE,0)
+        if (season>0 && episode>0 && !request.hasExtra("anime_id")) "$imdb:$season:$episode" else null
+    }
     private fun accounts(context: Context) = context.getSharedPreferences("onibi_accounts", Context.MODE_PRIVATE)
 
     override fun onSharedPreferenceChanged(preferences: android.content.SharedPreferences?, key: String?) {

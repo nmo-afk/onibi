@@ -26,7 +26,8 @@ internal class TraktActivity : ServiceScreen() {
         super.onResume()
         val entry = selected ?: return
         val current = season ?: return
-        val restore = returnEpisode ?: currentFocus?.tag as? String
+        val parked=NowPlaying.episodeId?.takeIf { id -> returnEpisode!=null && visibleEpisodes.any { it.providerId==id } }
+        val restore = parked ?: returnEpisode ?: currentFocus?.tag as? String
         returnEpisode = null
         val index = visibleEpisodes.indexOfFirst { it.providerId==restore }
         if (index>=0) episodeStart = index/40*40

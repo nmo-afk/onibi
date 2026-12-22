@@ -144,7 +144,22 @@ class PreviewActivity : Activity() {
     private var remembered = false
     private var forgotPack = false
     private var allowFallback = false
-    private var nextOffered = false
+    private var episodeState=EpisodeState()
+    private lateinit var overlay: EpisodeOverlay
+    private var episodeJob: java.util.concurrent.Future<*>?=null
+    private var episodeGeneration=0
+    private var foreground=false
+    private var episodeViewer: String?=null
+    private val sourceOptions by lazy { intent.getBundleExtra("source_options") ?: Bundle() }
+    private val isEpisode by lazy {
+        !live && intent.getBooleanExtra("verified_episode",false) &&
+            ((trackedTitle?.season ?: 0)>0 || nativeAnime!=null && sourceOptions.getInt("anime_number",0)>0)
+    }
+    private val animeId get()=nativeAnime ?: trackedTitle?.anime
+    private val animeNumber get()=if (nativeAnime!=null) nativeNumber else trackedTitle?.absolute
+    private val manualSelection get()=sourceOptions.getBoolean("manual",false)
+    private val runNumber by lazy { intent.getIntExtra(RUN_NUMBER,1).coerceIn(1,10000) }
+    private lateinit var episodeOptions: EpisodeOptions
     private var lastSavedPosition = -1L
     private val accountKey by lazy { tracker.connectionKey() }
     private val progressStore by lazy { LocalProgress(this,accountKey) }
@@ -304,7 +319,11 @@ class PreviewActivity : Activity() {
         allowFallback = savedInstanceState==null && intent.getBooleanExtra("allow_next",false)
         accountKey
         if (intent.hasExtra("anime_number")) progressStore.captureAnimeViewer()
-        nextOffered = savedInstanceState?.getBoolean("nextOffered") == true
+        episodeState=retained?.episodeState ?: EpisodeState()
+        if (isEpisode && animeId!=null) episodeViewer=AniListClient(applicationContext).connectionKey()
+        savedInstanceState?.getString("next_choice")?.let { saved ->
+            episodeState.choice=EndChoice.values().firstOrNull { it.name==saved } ?: EndChoice.DEFAULT
+        }
         correctedLive = savedInstanceState?.getBoolean("corrected") == true
         liveRecovered = savedInstanceState?.getBoolean("recovered") == true
         position = savedInstanceState?.getLong("position") ?: intent.getLongExtra("file_start",0L)
@@ -402,6 +421,7 @@ class PreviewActivity : Activity() {
         }
         panel.addView(status)
         root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        overlay=EpisodeOverlay(this,root,::episodeAction)
         setContentView(root)
         playerView.requestFocus()
         status.text = "Opening video…"
@@ -410,6 +430,7 @@ class PreviewActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (isFinishing || !::panel.isInitialized) return
+        episodeOptions=EpisodeOptions.read(getSharedPreferences("onibi_settings",MODE_PRIVATE),animeId!=null,manualSelection)
         player?.let { active ->
             // A verified, paused session still owns its exact media, track overrides and buffer.
             // Never re-prepare, seek, resolve another URL or rerun autoplay on this path.
@@ -572,7 +593,14 @@ class PreviewActivity : Activity() {
             override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo) = C.TIME_UNSET
             override fun isEligibleForFallback(exception: java.io.IOException) = false
         } else PlaybackLoadPolicy
-        val sources = DefaultMediaSourceFactory(input).setLoadErrorHandlingPolicy(policy)
+        val markers=episodeState
+        val mediaInput=if (isEpisode && (episodeOptions.skip || episodeOptions.prompt) &&
+            !intent.getBooleanExtra("hls",false) && !isHls(uri.toString(),null)) {
+            androidx.media3.datasource.DataSource.Factory {
+                ChapterSource(input.createDataSource(),uri) { markers.chapters=it }
+            }
+        } else input
+        val sources = DefaultMediaSourceFactory(mediaInput).setLoadErrorHandlingPolicy(policy)
         val media = MediaItem.Builder().setUri(uri).apply {
             externalText?.let { setSubtitleConfigurations(listOf(it)) }
             if (correctedLive || intent.getBooleanExtra("hls", false) || isHls(uri.toString(), null)) setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -617,6 +645,9 @@ class PreviewActivity : Activity() {
                 stats.state(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, player.playWhenReady)
                 if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYER_ERROR)) showPanel()
+                if (isEpisode && events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED,Player.EVENT_IS_PLAYING_CHANGED,
+                    Player.EVENT_RENDERED_FIRST_FRAME,Player.EVENT_POSITION_DISCONTINUITY,Player.EVENT_PLAYBACK_PARAMETERS_CHANGED,
+                    Player.EVENT_PLAYER_ERROR,Player.EVENT_TRACKS_CHANGED)) scheduleEpisode()
             }
 
             override fun onRenderedFirstFrame() {
@@ -640,7 +671,11 @@ class PreviewActivity : Activity() {
                 if (playbackState==Player.STATE_READY && preparedMs==null) preparedMs=(SystemClock.elapsedRealtime()-openedAt).coerceAtLeast(0)
                 if (playbackState == Player.STATE_ENDED) {
                     pauseTracking(session)
-                    offerNext(session)
+                    if (isEpisode) {
+                        if (menu!=null || controlsOpen || !foreground || !hasWindowFocus()) episodeState.offered=false
+                        closeControls()
+                        scheduleEpisode()
+                    }
                 }
                 if (playbackState == Player.STATE_READY && shouldSeek && !resumeApplied && !checkingAudio)
                     resumeSelection(session)
@@ -703,6 +738,7 @@ class PreviewActivity : Activity() {
     }
 
     private fun detach(active: ExoPlayer) {
+        clearEpisodeWork()
         playbackListener?.let { active.removeListener(it) }
         analyticsListener?.let { active.removeAnalyticsListener(it) }
         playbackListener=null
@@ -718,6 +754,7 @@ class PreviewActivity : Activity() {
     @Deprecated("Fire TV remote")
     override fun onBackPressed() {
         if (isFinishing) return
+        if (::overlay.isInitialized && overlay.visible) return episodeAction(EpisodeAction.CANCEL)
         val active=player
         if (rendered && issue==null && active?.playbackState==Player.STATE_ENDED) return stopPlayback()
         // Back still cancels an opening file or returns a failed attempt to source selection.
@@ -737,7 +774,7 @@ class PreviewActivity : Activity() {
         val item=PausedPlayback(request,owner,isTorBox,if (live) null else active,
             heading.text.toString().cleanLabel(150),subtitle.cleanLabel(120),position,duration,
             viewingMs,remembered,forgotPack,retryCount,manualAudio,externalText,subtitleAccess,stats,
-            openedAt,preparedMs,firstFrameAt,previousChannel)
+            openedAt,preparedMs,firstFrameAt,previousChannel,episodeState)
         transferred=true
         NowPlaying.park(this,item)
         setResult(RETURN_TO_BROWSE)
@@ -788,55 +825,213 @@ class PreviewActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun offerNext(active: Player) {
-        val current = trackedTitle ?: return
-        if (nextOffered || !current.series || !rendered || viewingMs<1000 || menu!=null) return
-        nextOffered = true
-        // Return to the original AniList entry. Do not read future metadata or prepare a stream here.
-        val n = current.absolute
-        if (n!=null && current.anime!=null && intent.hasExtra("find_next_anime") &&
-            intent.getBooleanExtra("from_anime_map",false)) {
-            if (!intent.getBooleanExtra("find_next_anime",false) || !progressStore.sameViewer() || !progressStore.finished(current) ||
-                !AnimeBinding.permits(this,current)) return
-            menu = AlertDialog.Builder(this).setTitle("Finished AniList episode $n")
-                .setMessage("Look up episode ${n+1}? AniList progress stays unchanged.")
-                .setOnKeyListener(RemoteGuard()).setNegativeButton("Stay here",null)
-                .setPositiveButton("Find next episode") { _,_ ->
-                    if (player===active && active.playbackState==Player.STATE_ENDED &&
-                        accountKey==tracker.connectionKey() && AnimeBinding.permits(this,current)) {
-                        if (fromShortcut) {
-                            if (!owner.valid(applicationContext,intent)) return@setPositiveButton
-                            startActivity(Intent(this,AnimeMappingActivity::class.java)
-                                .putExtra("id",current.anime)
-                                .putExtra("name",intent.getStringExtra("anime_heading") ?: current.title)
-                                .putExtra("requested_episode",n+1))
-                        } else setResult(RESULT_OK,Intent().putExtra("next_number",n+1))
-                        finish()
-                    }
-                }.setOnDismissListener { menu=null }.show()
-            return
+    override fun onResume() {
+        super.onResume()
+        foreground=true
+        scheduleEpisode()
+    }
+
+    override fun onPause() {
+        foreground=false
+        if (::panel.isInitialized) {
+            panel.removeCallbacks(episodeTick)
+            overlay.hide()
         }
-        guideWorker.execute {
-            val next = progressStore.nextAfter(current) ?: return@execute
+        super.onPause()
+    }
+
+    private fun clearEpisodeWork() {
+        episodeGeneration++
+        episodeJob?.cancel(true)
+        episodeJob=null
+        panel.removeCallbacks(episodeTick)
+        overlay.hide()
+    }
+
+    private fun scheduleEpisode() {
+        if (!foreground || !::panel.isInitialized || isFinishing || !isEpisode || player==null) return
+        panel.removeCallbacks(episodeTick)
+        panel.post(episodeTick)
+    }
+
+    private val episodeTick=object : Runnable {
+        override fun run() {
+            val active=player ?: return
+            if (!foreground || isFinishing || !isEpisode || episodeState.advanced) return
+            val duration=active.duration
+            val ended=active.playbackState==Player.STATE_ENDED
+            if (!rendered || checkingAudio || issue!=null || active.playerError!=null || duration<=0) {
+                overlay.hide()
+                return
+            }
+            val position=if (ended) duration else active.currentPosition.coerceIn(0L,duration)
+            val remaining=duration-position
+            val options=episodeOptions
+            val data=episodeState
+            if (!options.prompt && !options.skip) return
+            if (episodeJob==null && hasWindowFocus() && (active.isPlaying || ended)) {
+                val needNext=options.prompt && !data.lookedUp && data.choice!=EndChoice.CANCEL &&
+                    (viewingMs>=10_000 || remaining<=180_000L)
+                val needSegments=options.online && !data.readOnline && !ended
+                if (needNext || needSegments) lookupEpisode(active,duration,needNext,needSegments)
+            }
+            // Keep the countdown independent of the auto-hiding transport panel.
+            if (active.isPlaying && !ended) {
+                val interval=if (data.lookedUp && remaining>600_000L && position>duration/2) 1500L else 500L
+                panel.postDelayed(this,interval)
+            }
+            if (!hasWindowFocus() || menu!=null || controlsOpen) {
+                overlay.hide()
+                return
+            }
+            val segments=data.segments(duration,options.online)
+            val atCredits=position>=segments.promptAt(duration,options.seconds)
+            if (!atCredits && data.choice==EndChoice.DEFAULT) data.offered=false
+            val next=data.following?.takeIf { atCredits && options.prompt && data.choice!=EndChoice.CANCEL && viewingMs>=1000 }
+            if (next!=null && ended && options.automatic(runNumber,data.choice,data.offered)) {
+                continueEpisode(active,next)
+                return
+            }
+            val skip=if (options.skip && !ended && active.isCurrentMediaItemSeekable) when {
+                segments.intro?.contains(position)==true && data.dismissed!=segments.intro -> EpisodeAction.INTRO
+                segments.outro?.contains(position)==true && data.dismissed!=segments.outro -> EpisodeAction.OUTRO
+                else -> null
+            } else null
+            val prompt=next?.takeIf { data.choice==EndChoice.DEFAULT || ended }
+            // A jump to the last frame must not silently launch another source.
+            if (prompt!=null && !ended && active.isPlaying && remaining>=3000L*active.playbackParameters.speed)
+                data.offered=true
+            overlay.show(prompt,skip,remaining,active.playbackParameters.speed,ended,
+                options.confirmation(runNumber),options.automatic(runNumber,data.choice,data.offered) && !ended)
+        }
+    }
+
+    private fun lookupEpisode(active: Player,duration: Long,needNext: Boolean,needSegments: Boolean) {
+        val token=++episodeGeneration
+        val app=applicationContext
+        val current=trackedTitle
+        val id=animeId
+        val n=animeNumber
+        val viewer=episodeViewer
+        val account=accountKey
+        val label=heading.text.toString()
+        val mal=sourceOptions.getInt("search_mal",0).takeIf { it>0 }
+        val nextNumber=sourceOptions.getInt("anilist_next",0).takeIf { sourceOptions.containsKey("anilist_next") }
+        val episodeName=sourceOptions.getString("next_name")
+        episodeJob=guideWorker.submit {
+            val next=if (!needNext) null else runCatching {
+                val lookup=NextEpisodeLookup(app,account)
+                if (id!=null && n!=null) lookup.anime(id,n,viewer,label,nextNumber,episodeName)
+                else current?.let { lookup.tv(it) }
+            }.getOrNull()
+            if (Thread.currentThread().isInterrupted) return@submit
+            val times=if (needSegments) runCatching { CommunitySegments.read(current,mal,n,duration) }.getOrNull() else null
             runOnUiThread {
-                if (active!==player || isFinishing || active.playbackState!=Player.STATE_ENDED || menu!=null) return@runOnUiThread
-                menu = AlertDialog.Builder(this).setTitle("Next episode · ${Edition.label(next)}")
-                    .setMessage("S${next.season} E${next.episode}  ·  ${next.title}")
-                    .setOnKeyListener(RemoteGuard())
-                    .setNegativeButton("Stay here",null)
-                    .setPositiveButton("Continue") { _,_ ->
-                        if (player===active && AnimeBinding.permits(this,next)) {
-                            if (fromShortcut) {
-                                if (next.imdbId!=current.imdbId || next.released!=true || !owner.valid(applicationContext,intent))
-                                    return@setPositiveButton
-                                startActivity(TitleSourcesActivity.intent(this,next,manual=next.anime!=null && next.absolute==null)
-                                    .carryDiscovery(intent))
-                            } else setResult(RESULT_OK,Intent().putExtra("continue_episode",next.encodeTitle().toString()))
-                            finish()
-                        }
-                    }.setOnDismissListener { menu=null }.show()
+                if (token!=episodeGeneration || active!==player || isFinishing || isDestroyed) return@runOnUiThread
+                episodeJob=null
+                if (needNext) {
+                    episodeState.lookedUp=true
+                    episodeState.following=next
+                }
+                if (needSegments) {
+                    episodeState.readOnline=true
+                    if (times!=null) episodeState.community=times
+                }
+                scheduleEpisode()
             }
         }
+    }
+
+    private fun episodeAction(action: EpisodeAction) {
+        val active=player ?: return
+        if (!foreground || !hasWindowFocus() || isFinishing || active.playerError!=null || issue!=null || checkingAudio) return
+        val data=episodeState
+        if (active.duration<=0 || data.advanced) return
+        val segments=data.segments(active.duration,episodeOptions.online)
+        if (action==EpisodeAction.NOW || action==EpisodeAction.FINISH) {
+            if (!overlay.hasNext || active.playbackState!=Player.STATE_ENDED &&
+                active.currentPosition<segments.promptAt(active.duration,episodeOptions.seconds)) return
+        }
+        val outro=segments.outro?.takeIf { it.contains(active.currentPosition) }
+        val intro=segments.intro?.takeIf { it.contains(active.currentPosition) }
+        when (action) {
+            EpisodeAction.INTRO,EpisodeAction.OUTRO -> {
+                val part=(if (action==EpisodeAction.INTRO) intro else outro) ?: return
+                if (!active.isCurrentMediaItemSeekable) return
+                previousTime=-1
+                stats.seek()
+                data.dismissed=part
+                active.seekTo(part.end)
+            }
+            EpisodeAction.CANCEL,EpisodeAction.STAY -> {
+                if (overlay.hasNext) data.choice=EndChoice.CANCEL
+                data.dismissed=outro ?: intro
+            }
+            EpisodeAction.FINISH -> {
+                data.choice=EndChoice.FINISH
+                data.offered=true
+                data.dismissed=outro
+            }
+            EpisodeAction.NOW -> {
+                val next=data.following ?: return
+                return continueEpisode(active,next)
+            }
+        }
+        overlay.hide()
+        playerView.requestFocus()
+        scheduleEpisode()
+    }
+
+    private fun continueEpisode(active: ExoPlayer,next: FollowingEpisode) {
+        val state=episodeState
+        if (state.advanced || active!==player || !foreground || isFinishing || !hasWindowFocus() ||
+            state.choice==EndChoice.CANCEL || issue!=null || active.playerError!=null ||
+            !rendered || checkingAudio || viewingMs<1000) return
+        if (!owner.valid(applicationContext,intent) || accountKey!=tracker.connectionKey()) {
+            state.choice=EndChoice.CANCEL
+            overlay.hide()
+            android.widget.Toast.makeText(this,"Playback changed. Reopen the episode list.",android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val run=episodeOptions.nextRun(runNumber)
+        val tv=next.tv
+        val handoff=if (tv!=null) {
+            val current=trackedTitle ?: return
+            if (!follows(current,tv,finale=tv.season!=current.season) ||
+                !AnimeBinding.permits(this,tv) || progressStore.finished(tv)) {
+                state.choice=EndChoice.CANCEL
+                overlay.hide()
+                return
+            }
+            TitleSourcesActivity.intent(this,tv,manual=manualSelection).carryDiscovery(intent).putExtra(RUN_NUMBER,run)
+        } else {
+            val id=next.anime ?: return
+            if (id!=animeId || next.number!=(animeNumber ?: 0)+1 || !animeProgress.current() ||
+                episodeViewer!=AniListClient(this).connectionKey()) return
+            Intent(this,AnimeMappingActivity::class.java).putExtra("id",id).putExtra("name",next.name)
+                .putExtra("next_number",next.number).putExtra("requested_episode",next.number)
+                .putExtra(ANIME_ADVANCE,true).putExtra(DIRECT_ADVANCE,nativeAnime!=null)
+                .putExtra(RUN_NUMBER,run).putExtra("manual",manualSelection)
+        }
+        // Only the end event or an explicit Play Now action reaches this point. Close the
+        // selected file before source selection for the successor can begin.
+        state.advanced=true
+        allowFallback=false
+        active.pause()
+        detach(active)
+        active.release()
+        if (tv!=null && !fromShortcut && intent.hasExtra("source_options")) {
+            // Finish the existing picker before the next one is opened, keeping the back stack bounded.
+            setResult(RESULT_OK,Intent().putExtra("continue_episode",tv.encodeTitle().toString())
+                .putExtra(RUN_NUMBER,run))
+        } else if (tv==null && !fromShortcut && sourceOptions.getBoolean("from_anime_browser",false) &&
+            !sourceOptions.containsKey("detached_picker")) {
+            setResult(RESULT_OK,handoff)
+        } else {
+            setResult(RETURN_TO_BROWSE)
+            startActivity(handoff)
+        }
+        finish()
     }
 
     private fun pauseTracking(active: Player) {
@@ -874,7 +1069,7 @@ class PreviewActivity : Activity() {
         outState.putInt("channel", channelIndex)
         if (live) lineup.getOrNull(channelIndex)?.let { outState.putString("tuned_id",it.id) }
         outState.putFloat("speed",speed)
-        outState.putBoolean("nextOffered",nextOffered)
+        outState.putString("next_choice",episodeState.choice.name)
         outState.putBoolean("forgot_pack",forgotPack)
         outState.putBoolean("corrected",correctedLive)
         outState.putBoolean("recovered",liveRecovered)
@@ -891,7 +1086,8 @@ class PreviewActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) return
+        if (!hasFocus || !::panel.isInitialized) return
+        scheduleEpisode()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.apply {
                 hide(WindowInsets.Type.systemBars())
@@ -913,6 +1109,8 @@ class PreviewActivity : Activity() {
     }
 
     private fun restart(active: Player) {
+        episodeState.dismissed=null
+        episodeState.offered=false
         previousTime=-1
         stats.seek()
         active.seekTo(0)
@@ -931,6 +1129,7 @@ class PreviewActivity : Activity() {
         playerView.requestFocus()
         controls.visibility=View.GONE
         controls.removeAllViews()
+        scheduleEpisode()
     }
 
     private fun openControls(active: Player) {
@@ -956,6 +1155,7 @@ class PreviewActivity : Activity() {
             })
             return view
         }
+        overlay.hide()
         details.visibility=View.GONE
         val seekable=!live && active.isCurrentMediaItemSeekable && active.duration>0
         val stepLabel=if (streamUrl==null) "2s" else "10s"
@@ -997,10 +1197,12 @@ class PreviewActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        if (isFinishing) return true
         if (code==KeyEvent.KEYCODE_MEDIA_STOP) {
             if (event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) stopPlayback()
             return true
         }
+        if (::overlay.isInitialized && overlay.key(event)) return true
         val channelKey = code==KeyEvent.KEYCODE_CHANNEL_UP || code==KeyEvent.KEYCODE_CHANNEL_DOWN
         if (code !in playbackKeys && !(live && channelKey)) return super.dispatchKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN) return true
@@ -1277,7 +1479,7 @@ class PreviewActivity : Activity() {
         if (fromShortcut) {
             val metadata = intent.getBundleExtra("source_options") ?: return
             startActivity(Intent(this,TitleSourcesActivity::class.java).putExtras(metadata)
-                .putExtra("switch_progress",percent).putExtra("manual",true))
+                .putExtra("switch_progress",percent).putExtra("manual",true).putExtra("detached_picker",true))
         } else setResult(RESULT_OK,Intent().putExtra("switch_progress",percent))
         finish()
     }
@@ -1348,6 +1550,15 @@ class PreviewActivity : Activity() {
                 }
             }
         }
+        if (section==null && isEpisode && episodeState.following!=null && episodeOptions.prompt) {
+            val cancelled=episodeState.choice==EndChoice.CANCEL
+            options+=(if (cancelled) "Show next episode at credits" else "Cancel autoplay for this episode") to {
+                episodeState.choice=if (cancelled) EndChoice.DEFAULT else EndChoice.CANCEL
+                episodeState.offered=false
+                overlay.hide()
+                scheduleEpisode()
+            }
+        }
         if (section==null) options += "Stop playback" to { stopPlayback() }
         val builder = AlertDialog.Builder(this).setTitle(section ?: "Playback")
         if (options.isEmpty()) builder.setMessage("No selectable tracks in this video.")
@@ -1356,7 +1567,10 @@ class PreviewActivity : Activity() {
         }
         menu = builder.setOnKeyListener(RemoteGuard()).setNegativeButton("Close", null).setOnDismissListener {
             menu = null
-            if (player === active) showPanel()
+            if (player === active) {
+                showPanel()
+                scheduleEpisode()
+            }
         }.show()
     }
 
