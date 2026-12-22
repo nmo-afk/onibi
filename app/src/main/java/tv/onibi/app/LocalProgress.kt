@@ -113,6 +113,27 @@ internal class LocalProgress(private val context: Context, private val owner: St
         if (t.updatedAt != null && (done || t.progressPercent != null)) write(t,done)
     }
 
+    /** One preference transaction, regardless of the number of Trakt pages. Larger lists are
+     * still available in the live response without evicting newer local viewing history. */
+    fun importPauses(entries: List<PlaybackTitle>) = synchronized(lock) {
+        if (entries.isEmpty() || TraktClient(context).connectionKey()!=owner) return@synchronized
+        val times=prefs.all.asSequence().filter { it.key.startsWith(prefix+"tt") }
+            .associate { it.key to (data(it.key)?.optLong("time") ?: 0L) }.toMutableMap()
+        val updates=mutableMapOf<String,String>()
+        for (title in entries) {
+            val stamp=title.updatedAt ?: continue
+            if (title.progressPercent==null || title.released==false || title.absolute!=null) continue
+            val k=key(title)
+            if (stamp<=(times[k] ?: 0L) || (times.size>=400 && k !in times)) continue
+            times[k]=stamp
+            updates[k]=title.encodeTitle().put("done",false).toString()
+        }
+        if (updates.isEmpty() || TraktClient(context).connectionKey()!=owner) return@synchronized
+        val editor=prefs.edit()
+        for ((k,value) in updates) editor.putString(k,value)
+        editor.apply()
+    }
+
     private fun write(t: PlaybackTitle,done: Boolean,position: Long?=null,duration: Long?=null) = synchronized(lock) {
         if (TraktClient(context).connectionKey() != owner) return@synchronized
         val key = key(t)
@@ -158,7 +179,7 @@ internal class LocalProgress(private val context: Context, private val owner: St
         .sortedByDescending { it.updatedAt }.toList()
 
     fun continuing(tv: Boolean): List<PlaybackTitle> = latest(tv).filter { it.progressPercent != null }
-        .distinctBy { it.imdbId }.take(30)
+        .distinctBy { it.providerId }
 
     fun nextAfter(t: PlaybackTitle): PlaybackTitle? {
         if (!t.series || t.season==0 || !finished(t) || !AnimeBinding.permits(context,t)) return null
@@ -186,7 +207,7 @@ internal class LocalProgress(private val context: Context, private val owner: St
                 data(index+season.optInt("next",-1))?.let { rows(it).firstOrNull { t -> t.episode == 1 } }
             } else null
             next?.takeIf { it.released == true && !finished(it) && AnimeBinding.permits(context,it) }
-        }.take(30)
+        }
     }
 
     companion object {

@@ -5,6 +5,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackControlsTest {
+    @Test fun onlyParkVerifiedPlaybackAfterTheFirstPicture() {
+        val ready=androidx.media3.common.Player.STATE_READY
+        assertTrue(canParkPlayback(true,false,false,ready))
+        assertTrue(canParkPlayback(true,false,false,androidx.media3.common.Player.STATE_BUFFERING))
+        assertFalse(canParkPlayback(false,false,false,ready))
+        assertFalse(canParkPlayback(true,true,false,ready))
+        assertFalse(canParkPlayback(true,false,true,ready))
+        assertFalse(canParkPlayback(true,false,false,androidx.media3.common.Player.STATE_ENDED))
+        assertFalse(canParkPlayback(true,false,false,androidx.media3.common.Player.STATE_IDLE))
+    }
+
+    @Test fun sourceSwitchRespectsResumeThreshold() {
+        assertNull(switchPosition(Double.NaN))
+        assertNull(switchPosition(0.0))
+        assertEquals(35.0,switchPosition(35.0))
+        assertNull(switchPosition(95.0))
+    }
+
     @Test fun holdIsThrottledButNewPressIsImmediate() {
         val steps = SeekSteps()
         fun press(ms: Long, held: Boolean, forward: Boolean = true, pos: Long = 3_000) =

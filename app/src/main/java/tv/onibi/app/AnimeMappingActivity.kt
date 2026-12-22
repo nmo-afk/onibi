@@ -81,7 +81,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
         guide = AnimeGuide(seed)
         val saved = savedInstanceState?.getInt("number",0)?.takeIf { it>0 }
         val reopen = savedInstanceState?.getBoolean("detail")==true
-        readGuide(saved,reopen)
+        val requested = intent.getIntExtra("requested_episode",0).takeIf { savedInstanceState==null && it in 1..10000 }
+        readGuide(saved ?: requested,reopen || requested!=null)
     }
 
     private fun readGuide(saved: Int?,reopen: Boolean=false) {
@@ -105,7 +106,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
                         action("Back") { finish() }
                     }
                 }
-                guide.film || reopen -> find(start)
+                guide.film || (reopen && start==saved) -> find(start)
                 else -> browse(start)
             }
         }
@@ -125,15 +126,17 @@ internal class AnimeMappingActivity : ServiceScreen() {
         },{ jump(browser?.selected ?: number) }).also { it.display() }
     }
 
-    private fun returnToList() {
-        val selected = number
+    private fun returnToList(keep: Int?=null) {
+        val selected = keep ?: number
+        visible=null
+        current=null
         returning=true
         screen(name,"Updating your place…") {}
         load("Reading saved progress…",{ local.read(anime) }) {
             if (!sameViewer()) return@load finish()
             val advanced = it[selected]?.done==true && progress[selected]?.done!=true
             progress=it
-            browse(if (advanced) null else selected)
+            browse(if (advanced && keep==null) null else selected)
         }
     }
 
@@ -154,6 +157,11 @@ internal class AnimeMappingActivity : ServiceScreen() {
     override fun onRestart() {
         super.onRestart()
         if (!sameViewer()) return finish()
+        if (returning) return
+        if (inList) {
+            browser?.let { returnToList(it.selected) }
+            return
+        }
         current?.let { if (AnimeBinding.permits(this,it.title)) show(it) else find(number) }
         visible?.let { (binding,rows,start) ->
             if (AnimeBinding.get(this,anime)?.token==binding.token) episodes(binding,rows,start) else home()
@@ -209,14 +217,14 @@ internal class AnimeMappingActivity : ServiceScreen() {
 
     private fun directAnime(film: Boolean,manual: Boolean=true) {
         if (!sameViewer() || number !in 1..last || (film && number!=1)) return
-        startActivity(Intent(this,TitleSourcesActivity::class.java)
+        startActivityForResult(Intent(this,TitleSourcesActivity::class.java)
             .putExtra("anime_only",anime).putExtra("anime_number",if (film) 0 else number)
             .putExtra("manual",manual).putExtra("anime_episode_label",guide.names[number])
             .putExtra("title",name).putExtra("search_alias",guide.entry.romaji)
             .putExtra("search_mal",guide.entry.malId ?: 0)
             .putExtra("release_year",guide.entry.year ?: 0)
             .putExtra("anilist_released",guide.released(number)==true && film==guide.film)
-            .putExtra("anime_scope",local.scope))
+            .putExtra("anime_scope",local.scope),FIND_NEXT)
     }
 
     private fun missing(why: String,allowDirect: Boolean=true) {
@@ -564,7 +572,12 @@ internal class AnimeMappingActivity : ServiceScreen() {
     @Deprecated("Fire TV activity result")
     override fun onActivityResult(requestCode: Int,resultCode: Int,data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if (requestCode!=FIND_NEXT || resultCode!=RESULT_OK || data==null) return
+        if (requestCode!=FIND_NEXT) return
+        if (resultCode==PreviewActivity.RETURN_TO_BROWSE && !guide.film) {
+            cancelRequest()
+            return returnToList(number)
+        }
+        if (resultCode!=RESULT_OK || data==null) return
         val t = current?.title ?: return
         if (data.getIntExtra("next_number",0)==number+1 && t.absolute==number && number<last &&
             viewer==account.connectionKey() && AnimeBinding.permits(this,t) && LocalProgress(this).finished(t))

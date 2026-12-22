@@ -3,6 +3,12 @@ package tv.onibi.app
 import androidx.media3.common.PlaybackException
 import java.util.Locale
 
+internal fun switchPosition(percent: Double) = percent.takeIf { it in 0.01..94.99 }
+
+internal fun canParkPlayback(rendered: Boolean,checkingAudio: Boolean,failed: Boolean,state: Int) =
+    rendered && !checkingAudio && !failed && (state==androidx.media3.common.Player.STATE_READY ||
+        state==androidx.media3.common.Player.STATE_BUFFERING)
+
 /** Keep the remote's repeat rate independent from the number of decoder seeks. */
 internal class SeekSteps {
     private var lastSeek: Long? = null

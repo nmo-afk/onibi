@@ -1,5 +1,12 @@
 # Onibi — Changelog
 
+## 1.0.7-step05 · 22 December 2026 · Development build
+
+- Pause on Back after the first picture and return through the source picker to the prior browsing screen. Keep one on-demand session available through Now Playing. Release live connections and return to the selected station on request.
+- Add a remote control strip with transport, track, speed, source and stop actions. Keep diagnostic and season pack controls.
+- Populate In Progress from active Trakt series as well as paused episodes. Read watched progress and next episodes across pages. Keep local progress and show more than 40 cards by moving through a row.
+- See [Step 5 packages, controls and limitations](BUILD_1.0.7-step05.md).
+
 ## 1.0.7-step04 · 21 December 2026 · Development build
 
 - Add separate anime autoplay and English dub defaults. Verify the actual audio track before starting and return to the picker on a mismatch.

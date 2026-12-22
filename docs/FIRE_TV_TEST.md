@@ -1,5 +1,15 @@
 # Fire TV test plan
 
+## 1.0.7 Step 5 · Pending approval
+
+The packages have been assembled and signed. The following checks are deferred.
+
+1. Start the offline clip and press Back after the picture appears. Move up to Now Playing and resume. Repeat from another screen. Stop from both the bar and player. Check that the bar disappears without leaving a gap or losing focus.
+2. Open an episode past the first 40 and select a source. Press Back after playback starts. Confirm that the episode is focused, including on a long AniList list. Check Select, Left, Right, Down, Menu, Up, speed, audio and subtitles. Confirm manual source changes retain the playhead and still respect edition checks.
+3. In a controlled fixture, compare player identity and the number of source resolutions before and after Back. Confirm no new TorBox link, search, automatic fallback or video preparation on resume. Simulate a late 429 while paused. Check that Stop, changing accounts, critical memory pressure and process loss invalidate the shortcut. Never provoke a live rate limit.
+4. With separate owner approval, compare the TV widgets and Browse Trakt with an account containing more than 40 series. Include a show with no pause, two paused episodes of one series, an already finished episode, a future air date and a title missing an IMDb ID. Scroll across cards 40 and 41 in both directions. Verify partial refresh and Retry-After handling using offline fixtures.
+5. Change live channels before pressing Back. Verify the provider connection closes. Return to the last selected channel at the live edge and check that the previous channel shortcut still works. Verify timeline navigation and normal Play/Pause tuning.
+
 ## 1.0.6 · Owner's Fire Stick checks
 
 These are suggested checks for the owner. No device, live service or automated results have been recorded for 1.0.6.
@@ -130,8 +140,10 @@ adb shell am start -n tv.onibi.app/.MainActivity
 | Select or Play/Pause | Pause, resume, replay, or retry a temporary failure when offered |
 | Left / Right or Rewind / Fast Forward | Seek 10 seconds on seekable video or 2 seconds on the bundled clip. Hold to repeat. Live TV ignores seek commands. |
 | Up or Info | Show time to first frame and stall count for this attempt |
-| Down on demand or Menu | Choose available audio and subtitle tracks |
-| Back | Dismiss the track menu or leave playback |
+| Down on demand | Show transport, audio, subtitle, speed and other controls. Up returns to video. |
+| Menu | Open all options on demand or show the control strip on live TV. |
+| Back | Dismiss a dialog, cancel startup or return to browsing with working on-demand playback paused. |
+| Stop | End playback and clear the current shortcut. |
 
 ## Second pass with your own sources
 
@@ -170,7 +182,7 @@ Use **Onibi-Test-0.5.1.apk** to keep an existing installation separate. The test
 | Open a live group and choose Now & next. | Up to eight listings load independently. Open My Sports to check this page for favourite teams, F1 and major fights. Repeat with Favourites. |
 | Select Sports from Live TV. Check Top 5, an individual league, international games and European competitions. | Back returns to the group picker, then the sport or league list. A Champions League game can appear in My Sports without appearing as a domestic game. |
 | Compare UFC and My Sports. | A numbered card can appear in both. An ordinary Fight Night belongs under UFC. Highlights and weigh-ins are excluded when labelled. |
-| Watch live and press Down, then move the selection without pressing Select. | Video continues. Select switches within the current 40-channel page. Menu opens tracks. Back closes the list. |
+| Watch live and press Down, then move the selection without pressing Select. | Video continues. Select switches within the current 40-channel page. Menu opens the live controls. Back closes the list. |
 | Open another group before the guide finishes. | Late responses from the prior page leave the new group unchanged. Disconnecting clears the stored guide. |
 
 The guide uses the provider’s short listings. Check separate channels for delayed broadcasts, regional names and coverage gaps. Sports matching uses programme titles and can miss or misidentify events.

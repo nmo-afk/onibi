@@ -9,19 +9,28 @@ internal class TraktActivity : ServiceScreen() {
     private val client by lazy { TraktClient(this) }
     private val tmdb by lazy { TmdbClient(this) }
     private var catalogueId: Int? = null
-    private var selection: List<TraktEntry>? = null
+    private var selection: List<MediaItem>? = null
+    private var listStart=0
+    private var listPartial=false
+    private var listKey: String?=null
+    private val shelves by lazy { ConnectedShelfLoader(applicationContext) }
     private var listTitle = "Trakt"
     private var selected: TraktEntry? = null
     private var season: Int? = null
     private var grant: DeviceGrant? = null
     private var lastCheck = 0L
     private var episodeStart = 0
+    private var returnEpisode: String? = null
     private var visibleEpisodes = emptyList<PlaybackTitle>()
     override fun onResume() {
         super.onResume()
         val entry = selected ?: return
         val current = season ?: return
-        showEpisodes(entry, current, visibleEpisodes)
+        val restore = returnEpisode ?: currentFocus?.tag as? String
+        returnEpisode = null
+        val index = visibleEpisodes.indexOfFirst { it.providerId==restore }
+        if (index>=0) episodeStart = index/40*40
+        showEpisodes(entry, current, visibleEpisodes,restore)
     }
 
     private var seasonInfo=emptyList<SeasonDetails>()
@@ -54,7 +63,9 @@ internal class TraktActivity : ServiceScreen() {
                 catalogue("Movie recommendations", "recommended", false)
                 catalogue("TV recommendations", "recommended", true)
                 catalogue("In-progress films", "progress", false)
-                catalogue("In-progress episodes", "progress", true)
+                catalogue("In-progress episodes", "In Progress Episodes", true)
+                catalogue("In-progress shows", "In Progress", true)
+                catalogue("Next episodes", "Next Episodes", true)
                 catalogue("Recently watched films", "history", false)
                 catalogue("Recently watched episodes", "history", true)
                 catalogue("Trending films", "trending", false)
@@ -108,21 +119,48 @@ internal class TraktActivity : ServiceScreen() {
 
     private fun android.widget.LinearLayout.catalogue(label: String, list: String, shows: Boolean) {
         action(label) {
-            load("Loading Trakt…", { if (shows) client.shows(list) else client.movies(list) }) {
-                selection = it
-                listTitle = label
+            val owner=client.connectionKey() ?: return@action showAccount()
+            load("Loading Trakt…", {
+                if (shows && list in listOf("In Progress Episodes","In Progress","Next Episodes"))
+                    shelves.tvCollection(list,owner)
+                else (if (shows) client.shows(list) else client.movies(list)).map(shelves::media) to false
+            }) { (items,partial) ->
+                if (client.connectionKey()!=owner) return@load showAccount()
+                selection=items
+                listPartial=partial
+                listStart=0
+                listTitle=label
                 showCatalogue()
             }
         }
     }
 
     private fun showCatalogue(restore: String? = null) {
-        selected = null
-        season = null
-        screen(listTitle, "Trakt", restore) {
-            if (selection.orEmpty().isEmpty()) note("Trakt didn’t return any titles for this list.")
-            for (entry in selection.orEmpty()) {
-                action(entry.title.title, entry.title.providerId) { showTitle(entry) }
+        selected=null
+        season=null
+        val items=selection.orEmpty()
+        val count=items.size
+        val end=minOf(count,listStart+40)
+        val page=if (count==0) "Trakt" else "Trakt   ·   ${listStart+1}–$end of $count"
+        screen(listTitle,page,restore) {
+            if (listPartial) note("Some episode details are unavailable. Try again later.")
+            if (items.isEmpty() && !listPartial) note("Trakt didn’t return any titles for this list.")
+            if (listStart>0) action("Previous titles") {
+                listStart-=40
+                showCatalogue(items[listStart+39].id)
+            }
+            for (item in items.subList(listStart,end)) {
+                val label=if (item.kind==ItemKind.EPISODE) "${item.subtitle}  ·  ${item.title}" else item.title
+                action(label,item.id) {
+                    listKey=item.id
+                    val title=item.playbackTitle()
+                    if (title==null) startActivity(TitleRecoveryActivity.request(this@TraktActivity,item))
+                    else showTitle(TraktEntry(title,item.kind==ItemKind.SHOW,item.description,item.tmdbId))
+                }
+            }
+            if (end<count) action("More titles") {
+                listStart=end
+                showCatalogue(items[end].id)
             }
             action("Back to Trakt") { showAccount() }
         }
@@ -139,7 +177,7 @@ internal class TraktActivity : ServiceScreen() {
                 }
             } else playbackButtons(entry.title)
             syncActions(entry.title,entry.isShow)
-            action("Back") { if (selection == null) finish() else showCatalogue(entry.title.providerId) }
+            action("Back") { if (selection == null) finish() else showCatalogue(listKey) }
         }
     }
 
@@ -188,6 +226,7 @@ internal class TraktActivity : ServiceScreen() {
             if (next != null) {
                 val label = if (progress.read(next) == null) "Next on this device" else "Resume on this device"
                 action("$label  ·  ${next.episode}. ${next.title}", "continue") {
+                    returnEpisode=next.providerId
                     startActivity(TitleSourcesActivity.intent(this@TraktActivity, next).carryDiscovery(this@TraktActivity.intent))
                 }
             }
@@ -204,6 +243,7 @@ internal class TraktActivity : ServiceScreen() {
                 val mark = if (progress.finished(episode)) "  ✓" else if (episode.released == false) "  ·  Upcoming"
                     else progress.read(episode)?.let { "  ·  ${it.toInt()}%" }.orEmpty()
                 episodeRow(episode,"${episode.episode}. ${episode.title}$mark") {
+                    returnEpisode=episode.providerId
                     startActivity(TitleSourcesActivity.intent(this@TraktActivity, episode).carryDiscovery(this@TraktActivity.intent))
                 }
             }
@@ -256,7 +296,7 @@ internal class TraktActivity : ServiceScreen() {
         val entry = selected
         when {
             season != null && entry != null -> showSeasons(entry, "season:$season")
-            entry != null -> if (selection == null) finish() else showCatalogue(entry.title.providerId)
+            entry != null -> if (selection == null) finish() else showCatalogue(listKey)
             selection != null || grant != null -> showAccount()
             else -> finish()
         }

@@ -118,7 +118,7 @@ internal class TraktClient(context: Context) {
             "box_office" -> "movies/boxoffice?extended=full"
             "watchlist" -> "sync/watchlist/$kind?limit=30&extended=full"
             "recommended" -> "recommendations/$kind?limit=24&extended=full"
-            "progress" -> "sync/playback/${if (show) "episodes" else "movies"}?limit=30&extended=full"
+            "progress" -> "sync/playback/${if (show) "episodes" else "movies"}?extended=full"
             "history" -> "sync/history/${if (show) "episodes" else "movies"}?limit=35&extended=full"
             else -> {
                 val number = list.takeIf { it.startsWith("list:") }?.substringAfter(':')?.toLongOrNull()?.takeIf { it>0 }
@@ -126,8 +126,17 @@ internal class TraktClient(context: Context) {
                 "users/me/lists/$number/items/$kind?limit=30&extended=full"
             }
         }
-        val records = JSONArray(get(path))
-        return (0 until minOf(records.length(), 35)).mapNotNull { index ->
+        if (list=="progress") {
+            val owner=connectionKey() ?: throw ServiceError("Reconnect Trakt.")
+            return traktPages(path,{ url -> response(url,expected=owner) }) { records ->
+                titleRows(records,list,show).filter { it.title.progressPercent!=null && it.title.released!=false }
+            }.sortedByDescending { it.title.updatedAt }.distinctBy { it.title.providerId }
+        }
+        return titleRows(JSONArray(get(path)),list,show).distinctBy { it.title.providerId }
+    }
+
+    private fun titleRows(records: JSONArray,list: String,show: Boolean): List<TraktEntry> {
+        return (0 until records.length()).mapNotNull { index ->
             val entry = records.optJSONObject(index) ?: return@mapNotNull null
             val media = entry.optJSONObject(if (show) "show" else "movie") ?: entry
             val series = if (show) entry.optJSONObject("episode") else null
@@ -160,7 +169,33 @@ internal class TraktClient(context: Context) {
                 (media.opt("language") as? String)?.takeIf { it.matches(Regex("[a-z]{2,3}")) },
                 (media.opt("certification") as? String)?.trim()?.takeIf { it.length in 1..20 },
                 media.optDouble("rating").takeIf { it>0 && it<=10 })
-        }.distinctBy { it.title.providerId }
+        }
+    }
+
+    fun pausedEpisodes(owner: String) = traktPages("sync/playback/episodes?extended=full",
+        { url -> response(url,expected=owner) }) { page ->
+        parseTvPage(page,TvFeed.PAUSED).mapNotNull { it.next }
+    }.sortedByDescending { it.progressTime }.distinctBy { it.id }
+
+    fun tvProgress(owner: String): TraktTvProgress {
+        fun read(path: String, kind: TvFeed) = traktPages(path,
+            { url -> response(url,expected=owner,optional=true) }) { parseTvPage(it,kind) }
+        val watched = try {
+            read("sync/progress/watched?hide_completed=true&extended=full",TvFeed.WATCHED)
+        } catch (_: TraktEndpointUnavailable) {
+            // Older servers can return a single unpaged watched snapshot.
+            parseTvPage(JSONArray(get("sync/watched/shows?extended=full",expected=owner)),TvFeed.LEGACY)
+        }
+        val next = try {
+            read("sync/progress/up_next?extended=full",TvFeed.UP_NEXT)
+        } catch (_: TraktEndpointUnavailable) {
+            return TraktTvProgress.from(watched,emptyList(),partial=watched.any { it.next==null })
+        } catch (e: ServiceError) {
+            // A partial refresh can update series without throwing away known episode cards.
+            if (owner!=connectionKey() || watched.isEmpty()) throw e
+            return TraktTvProgress.from(watched,emptyList(),partial=true)
+        }
+        return TraktTvProgress.from(watched,next)
     }
 
     fun seasons(show: PlaybackTitle): List<Int> = seasonDetails(show).map { it.number }
@@ -186,17 +221,6 @@ internal class TraktClient(context: Context) {
                 tmdbId=show.tmdbId,released=aired(info.optString("first_aired")),
                 overview=(info.opt("overview") as? String)?.take(360))
         }
-    }
-
-    fun nextAired(show: PlaybackTitle, binding: String): PlaybackTitle? {
-        val root = JSONObject(get("shows/${show.imdbId}/progress/watched?specials=false&hidden=false",expected=binding))
-        val data = root.optJSONObject("next_episode") ?: return null
-        val season = data.optInt("season")
-        val episode = data.optInt("number")
-        if (season<=0 || episode<=0 || aired(data.optString("first_aired")) != true) return null
-        return PlaybackTitle(data.optString("title").ifBlank { "Episode $episode" },
-            "${Edition.name(show)}  ·  S$season E$episode",show.imdbId,season,episode,releaseYear=show.releaseYear,
-            tmdbId=show.tmdbId,released=true)
     }
 
     fun change(action: String,title: PlaybackTitle,at: Long,key: String,show: Boolean=false) {
@@ -256,7 +280,12 @@ internal class TraktClient(context: Context) {
         get("scrobble/$action", payload.toString(),key)
     }
 
-    private fun get(path: String, body: String? = null, expected: String? = null): String {
+    private fun get(path: String, body: String? = null, expected: String? = null) =
+        response(path,body,expected).body
+
+    private fun response(path: String, body: String? = null, expected: String? = null,
+                         optional: Boolean=false): OnibiHttp.Response {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val client = config() ?: throw ServiceError("Configure a Trakt app in Settings.")
         val session = session() ?: throw ServiceError("Authorise Trakt in Settings first.")
         if (expected != null && session.connection != expected) throw ServiceError("Trakt account changed.")
@@ -273,8 +302,11 @@ internal class TraktClient(context: Context) {
         }
         if (result.code == 429) waitUntil = android.os.SystemClock.elapsedRealtime() +
             (result.retryAfterSeconds?.toLong() ?: 60L).coerceAtLeast(1L)*1000
+        if (optional && result.code in listOf(404,405,501) && !result.cloudflareChallenge && !result.isWebPage())
+            throw TraktEndpointUnavailable()
         checkTraktResponse(result, TraktOperation.DATA)
-        return result.body
+        if (expected!=null && expected!=connectionKey()) throw ServiceError("Trakt account changed.")
+        return result
     }
 
     private fun refresh(config: Config, prior: Session): Session = synchronized(refreshLock) {

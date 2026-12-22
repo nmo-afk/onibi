@@ -29,3 +29,11 @@ internal class TvFocus {
         return destination[column.coerceAtMost(destination.lastIndex)]
     }
 }
+
+// Left and Right cross a window boundary like any other adjacent card. Bound view count,
+// but keep the full catalogue and re-find the focused ID after a refresh reorders it.
+internal const val SHELF_WINDOW=40
+internal fun shelfWindowStart(count: Int,previous: Int,target: Int): Int {
+    val position=if (target in 0 until count) target else previous.coerceIn(0,(count-1).coerceAtLeast(0))
+    return position/SHELF_WINDOW*SHELF_WINDOW
+}

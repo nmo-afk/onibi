@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Built_%C2%B7_Untested-orange)
-![Version](https://img.shields.io/badge/Version-1.0.7--step04-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--step05-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,9 +16,9 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with 44 configurable home rows across TV Shows, Movies, Anime and Anime Lists. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.7-step04](dist/Onibi-Playback-1.0.7-step04.apk)** is the fourth development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. This build has been assembled and signed. Runtime testing is pending.
+**[Onibi Playback 1.0.7-step05](dist/Onibi-Playback-1.0.7-step05.apk)** is the fifth development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. This build has been assembled and signed. Runtime testing is pending.
 
-[Standard APK](dist/Onibi-1.0.7-step04.apk) · [Step 4 changes and signing](docs/BUILD_1.0.7-step04.md) · [Release plan](docs/ROADMAP.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-step05.apk) · [Step 5 changes and signing](docs/BUILD_1.0.7-step05.md) · [Release plan](docs/ROADMAP.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -77,6 +77,12 @@ TorBox always gets at most one automatic selection. Resolving a cached magnet ca
 
 Onibi sends one TorBox API request at a time per installation. After HTTP 429 it stops automatic selection and pauses TorBox API access for at least one minute, honouring longer Retry-After values. When the wait ends, another request requires a new action. The player also stops on a 429 from the video server. Other apps, devices and third-party providers can still use the same account.
 
+## Now Playing and Trakt progress
+
+Press **Back** after the picture starts to pause a movie or episode and browse. Use **Now Playing** above the navigation to resume the same session or **Stop** to release it. Starting a different video replaces the paused one. If Fire OS closes the app or needs the memory, reopen the title using saved progress where available. Live TV releases the connection and returns to the selected channel at the live edge.
+
+The TV widgets and **Browse Trakt** now share the same progress rules. **In Progress Episodes** contains paused episodes. **In Progress** also includes shows between episodes. **Next Episodes** combines Trakt’s next episode for each series with locally known next episodes. A paused file no longer hides every other episode of the same series. Move Left or Right to continue through a long home row. The counter shows the full row size.
+
 ## Sports on live TV
 
 **My Sports** looks for Liverpool, San Francisco 49ers, Colombia, Boston Red Sox, LA Lakers, Real Madrid, Atlético Nacional, Borussia Dortmund, Formula 1 and major combat cards. Numbered UFC cards and labelled headline fights are included. Use **Manage My Sports** to disable a default team or add your own names and spelling variants.
@@ -89,7 +95,7 @@ For a smaller lookup, choose a channel group or Favourites. Each page checks eig
 
 ## Current Development Status
 
-The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. The 1.0.6 build is complete. Automated tests and device validation remain pending.
+The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. Step 5 of the 1.0.7 plan has been built and signed. Automated tests and device validation remain pending.
 
 ## Project Documentation
 
@@ -148,13 +154,15 @@ Before distributing the signed APK, check Movies and TV Shows on a fresh install
 
 ## Try it on Fire TV
 
-Both Step 4 packages use version code 10010 and the signing certificate from 1.0.6 and Steps 1–3. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
+Both Step 5 packages use version code 10011 and the signing certificate from 1.0.6 and Steps 1–4. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
 
 ### New controls
 
 - **Jump to row** lists populated home rows and opens the row manager. Back from a home shelf returns to the current section tab.
 - **TV guide** opens the selected feed. Select a current programme to watch. Menu opens the schedule, channel lookup, logo options, reminders and replay choices.
-- **Left and right** change live channels. Down opens the paged channel list and the last channel shortcut. Menu opens audio controls. On-demand left and right still seek.
+- **Down** during a movie or episode opens the control strip. Use Left and Right to move, Select to choose and Up to return to video. Menu opens all playback options, including source changes on supported titles.
+- **Left and Right** seek during on-demand playback and change channels during live TV. Down opens the channel list on live TV. Menu opens the live controls.
+- **Play/Pause** resumes the parked video while browsing. In the TV guide it still tunes the selected station. Use the Now Playing bar there to resume instead.
 - **Search channels and programmes** searches saved TV data. Save all Xtream channels and update the programme listings from the search screen if the index is incomplete.
 
 ## Current scope and remaining work

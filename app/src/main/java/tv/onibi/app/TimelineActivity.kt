@@ -355,6 +355,7 @@ internal class TimelineActivity : ServiceScreen() {
             val shift = rules.offset(c)
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    if (keyCode==KeyEvent.KEYCODE_DPAD_UP && index==0 && focusNowPlaying()) return true
                     val old = start
                     index = (index + when(keyCode) {
                         KeyEvent.KEYCODE_DPAD_UP -> -1

@@ -65,7 +65,8 @@ internal class BackupActivity : ServiceScreen() {
                         if (matches.isEmpty()) message("No close match for this channel and region.")
                         else screen(channel.name,"Choose an alternate feed. Your favourites and guide stay on the main server.") {
                             for (c in matches) action(c.name,"alt/${c.id}") {
-                                play(c.name,"Backup live feed",alternate.playbackUrl(c.id),live=true)
+                                startActivity(playbackIntent(c.name,"Backup live feed",alternate.playbackUrl(c.id),live=true)
+                                    .putExtra("backup_scope",alternate.scope))
                             }
                             action("Back") { display() }
                         }

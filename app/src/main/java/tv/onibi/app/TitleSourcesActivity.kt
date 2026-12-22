@@ -133,6 +133,9 @@ internal class TitleSourcesActivity : ServiceScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val name = intent.getStringExtra("title").orEmpty()
+        // Only an explicit Change source from the shortcut can request a new manual search.
+        val change = savedInstanceState==null && intent.hasExtra("switch_progress")
+        val place = switchPosition(intent.getDoubleExtra("switch_progress",0.0))
         if (intent.hasExtra("anime_only")) {
             val id = intent.getIntExtra("anime_only",0)
             val n = intent.getIntExtra("anime_number",-1)
@@ -148,7 +151,10 @@ internal class TitleSourcesActivity : ServiceScreen() {
             animeViewer = AniListClient(this).connectionKey()
             aniListMal = intent.getIntExtra("search_mal",0).takeIf { it>0 }
             val auto = animeAutoplay(intent.getBooleanExtra("manual",true))
-            if (savedInstanceState==null && released) {
+            if (change && released) {
+                animeResume=place
+                search(false)
+            } else if (savedInstanceState==null && released) {
                 screen(name,title.subtitle) { note("Checking local progress…") }
                 load("Checking your place…",{ animeProgress.read(id)[n.coerceAtLeast(1)]?.percent }) { resume ->
                     if (!currentViewer()) return@load finish()
@@ -200,6 +206,10 @@ internal class TitleSourcesActivity : ServiceScreen() {
         val manual = intent.getBooleanExtra("manual",false)
         val preferAutoplay = if (title.anime!=null) animeAutoplay(manual)
             else PlayDefaults.autoplay(series,configured,manual,title.released,true)
+        if (change) {
+            title=title.copy(progressPercent=place)
+            return search(false)
+        }
         val local = LocalProgress(this).resume(title)
         title = title.copy(progressPercent = local)
         if (savedInstanceState!=null && savedInstanceState.getBoolean("has_searched",false)) {
@@ -1166,6 +1176,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
                         animeResume?.let { request.putExtra(PreviewActivity.EXTRA_RESUME,it) }
                     }
                 }
+                // Preserve title metadata only. The previous picker will close when Back is pressed.
+                request.putExtra("source_options",Bundle(intent.extras ?: Bundle()).apply { remove("switch_progress") })
                 timings.attach(request)
                 startActivityForResult(request, PLAYER)
             }
@@ -1177,6 +1189,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != PLAYER || !inPlayer) return
         inPlayer = false
+        if (resultCode==PreviewActivity.RETURN_TO_BROWSE) {
+            reset()
+            setResult(resultCode)
+            finish()
+            return
+        }
         val key = playingKey
         playingKey = null
         val rejectedAudio = data?.getStringExtra("audio_rejected")
@@ -1209,7 +1227,10 @@ internal class TitleSourcesActivity : ServiceScreen() {
             data?.getIntExtra("next_number",0)==n+1 && currentViewer() &&
             stillValid() && LocalProgress(this).finished(title)) {
             reset()
-            setResult(RESULT_OK,Intent().putExtra("next_number",n+1))
+            if (intent.hasExtra("switch_progress")) {
+                startActivity(Intent(this,AnimeMappingActivity::class.java).putExtra("id",title.anime ?: 0)
+                    .putExtra("name",heading).putExtra("requested_episode",n+1))
+            } else setResult(RESULT_OK,Intent().putExtra("next_number",n+1))
             finish()
             return
         }
@@ -1224,7 +1245,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
         fallbackOnly = resultCode==PreviewActivity.NEXT_SOURCE && issue!=null && !issue.transient &&
             !suppressed && key!=null && attempt?.canAdvance==true && settings.getBoolean("autoplay_fallback",false)
         if (!fallbackOnly) attempt = null
-        val resume = data?.getDoubleExtra("switch_progress",0.0)?.takeIf { it in 0.01..94.99 }
+        val resume = switchPosition(data?.getDoubleExtra("switch_progress",0.0) ?: 0.0)
         if (title.animeOnly) {
             if (!currentViewer() || !stillValid()) return finish()
             if (resume!=null) animeResume=resume

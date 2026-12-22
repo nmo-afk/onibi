@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.Locale
 
-class MainActivity : Activity() {
+class MainActivity : BrowsingActivity() {
     private sealed interface Page {
         data object Home : Page
         data object Live : Page
@@ -544,6 +544,10 @@ class MainActivity : Activity() {
         visibleWidgets = widgets
         val slots = widgets.map { tv.column().also { view -> content.addView(view, fullWidth(WRAP_CONTENT)) } }
         val boundRows = MutableList<MediaRow?>(slots.size) { null }
+        val offsets=IntArray(slots.size)
+        val totals=IntArray(slots.size)
+        val fullRows=MutableList<List<MediaItem>>(slots.size) { emptyList() }
+        var moveTo: String?=null
         val cards = MutableList<List<View>>(slots.size) { emptyList() }
         homeCards = cards
         val media = mutableMapOf<View, MediaItem>()
@@ -630,7 +634,7 @@ class MainActivity : Activity() {
                 else -> "TMDb  ·  Trakt"
             }
             for ((index, widget) in widgets.withIndex()) {
-                val next = when {
+                val full = when {
                     waiting -> null
                     data == null -> null
                     else -> data.homeRow(widget)?.let { row ->
@@ -640,7 +644,16 @@ class MainActivity : Activity() {
                         } else row
                     }
                 }
-                if (next == boundRows[index]) continue
+                val key = "row:${section.id}:${widget.title}"
+                val all=full?.items.orEmpty()
+                fullRows[index]=all
+                val anchor=if (saved?.row==index) moveTo ?: media[focus]?.let { "$key:${it.id}" } else null
+                val target=if (anchor==null) -1 else all.indexOfFirst { "$key:${it.id}"==anchor }
+                val start=shelfWindowStart(all.size,offsets[index],target)
+                val next=if (all.size<=SHELF_WINDOW) full else full?.copy(items=all.subList(start,minOf(all.size,start+SHELF_WINDOW)))
+                if (next==boundRows[index] && totals[index]==all.size && start==offsets[index]) continue
+                offsets[index]=start
+                totals[index]=all.size
                 val slot = slots[index]
                 cards[index].forEach {
                     media.remove(it)
@@ -649,11 +662,23 @@ class MainActivity : Activity() {
                 slot.removeAllViews()
                 boundRows[index] = next
                 cards[index] = if (next == null) emptyList() else {
-                    val key = "row:${section.id}:${widget.title}"
-                    mediaRow(slot, next.title, next.items, next.style, key).also { newCards ->
+                    mediaRow(slot, next.title, next.items, next.style, key,all.size).also { newCards ->
                         newCards.forEachIndexed { column, card ->
                             val entry = next.items[column]
                             media[card] = entry
+                            if (all.size>SHELF_WINDOW) card.setOnKeyListener { _,code,event ->
+                                if (event.action!=KeyEvent.ACTION_DOWN || homeSpotlight!==hero) return@setOnKeyListener false
+                                val destination=when {
+                                    code==KeyEvent.KEYCODE_DPAD_RIGHT && column==next.items.lastIndex -> start+column+1
+                                    code==KeyEvent.KEYCODE_DPAD_LEFT && column==0 -> start-1
+                                    else -> return@setOnKeyListener false
+                                }
+                                if (destination !in all.indices) return@setOnKeyListener false
+                                moveTo="$key:${fullRows[index][destination].id}"
+                                updateHome?.invoke()
+                                moveTo=null
+                                true
+                            }
                             var expand: Runnable? = null
                             var wide: View? = null
                             card.setOnFocusChangeListener { _, focused ->
@@ -679,7 +704,7 @@ class MainActivity : Activity() {
                                 }
                                 if (focused && homeSpotlight === hero) {
                                     val target = decorated(entry)
-                                    hero.show(target, target.reason ?: "${next.title}  ·  ${column + 1} / ${next.items.size}", true)
+                                    hero.show(target, target.reason ?: "${next.title}  ·  ${start + column + 1} / ${all.size}", true)
                                     if (!scroll.isLayoutRequested) alignRow()
                                     deferArt()
                                 }
@@ -696,7 +721,7 @@ class MainActivity : Activity() {
             if (saved == null) {
                 spotlight()
             } else {
-                val target = focus?.takeIf { it in media } ?: resolveFocus(saved) ?: hero.action
+                val target = moveTo?.let { focusViews[it] } ?: focus?.takeIf { it in media } ?: resolveFocus(saved) ?: hero.action
                 if (!target.hasFocus()) target.requestFocus()
                 scroll.requestLayout()
             }
@@ -710,7 +735,8 @@ class MainActivity : Activity() {
         val available=homeCards.indices.filter { homeCards[it].isNotEmpty() && it in visibleWidgets.indices }
         val labels=available.map { index ->
             val slot=visibleWidgets[index].title
-            "${accountShelves()?.labels?.get(slot) ?: slot}   ·   ${homeCards[index].size}"
+            val count=accountShelves()?.rows?.get(slot)?.size ?: homeCards[index].size
+            "${accountShelves()?.labels?.get(slot) ?: slot}   ·   $count"
         }+"Manage home rows"
         android.app.AlertDialog.Builder(this).setTitle(tabLabel(section)).setOnKeyListener(RemoteGuard())
             .setItems(labels.toTypedArray()) { _,i ->
@@ -884,10 +910,7 @@ class MainActivity : Activity() {
     }
 
     private fun detail(content: LinearLayout, rows: MutableList<List<View>>, item: MediaItem): View {
-        val playable = item.imdbId?.takeIf { it.matches(Regex("tt[0-9]{6,12}")) }?.let {
-            PlaybackTitle(item.title,item.subtitle,it,item.season,item.episode,item.progressPercent,item.year,item.tmdbId,
-                item.released,item.progressTime,item.lookupSeason,item.lookupEpisode,item.anime,item.mapping,item.absolute,item.tvdbSeason,item.tvdbEpisode)
-        }
+        val playable = item.playbackTitle()
         val anime = section.id.startsWith("anime-")
         val checking = item.fromAccount && playable == null && !anime && item.tmdbId != null &&
             (page as? Page.Detail)?.checked == false && shelfLoader.metadataConnection != null
@@ -1233,14 +1256,14 @@ class MainActivity : Activity() {
     }
 
     private fun mediaRow(
-        content: LinearLayout, title: String, items: List<MediaItem>, style: RowStyle, rowKey: String
+        content: LinearLayout, title: String, items: List<MediaItem>, style: RowStyle, rowKey: String, total: Int=items.size
     ): List<View> {
         val heading=tv.row()
         heading.addView(tv.label(title,21,bold=true).apply {
             maxLines=1
             ellipsize=TextUtils.TruncateAt.END
         },LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
-        if (items.size>1) heading.addView(tv.label("${items.size}",14,tv.muted,true),tv.wrap())
+        if (total>1) heading.addView(tv.label("$total",14,tv.muted,true),tv.wrap())
         content.addView(heading, fullWidth(WRAP_CONTENT).apply {
             topMargin = tv.dp(if (compactTv) 14 else 23)
             bottomMargin = tv.dp(if (compactTv) 6 else 10)

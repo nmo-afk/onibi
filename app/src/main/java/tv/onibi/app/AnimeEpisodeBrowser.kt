@@ -45,6 +45,7 @@ internal class AnimeEpisodeBrowser(
         fun button(label: String,click: ()->Unit) {
             val b = tv.control(label).apply {
                 isFocusable=true
+                tag=BrowsingActivity.TOP_EDGE
                 setPadding(tv.dp(14),tv.dp(6),tv.dp(14),tv.dp(6))
                 setOnClickListener { click() }
             }

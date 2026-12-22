@@ -33,7 +33,11 @@ internal object OnibiHttp {
         val contentType: String? = null,
         val cloudflareChallenge: Boolean = false,
         val retryAfterSeconds: Long? = null,
-        val metadata: ByteArray? = null
+        val metadata: ByteArray? = null,
+        val pageNumber: Int? = null,
+        val pageCount: Int? = null,
+        val pageLimit: Int? = null,
+        val itemCount: Int? = null
     )
 
     fun request(
@@ -101,7 +105,11 @@ internal object OnibiHttp {
                     type,
                     connection.getHeaderField("cf-mitigated")?.trim().equals("challenge", ignoreCase = true),
                     retryAfterSeconds(connection.getHeaderField("Retry-After")),
-                    if (metadataOnly) bytes.toByteArray() else null
+                    if (metadataOnly) bytes.toByteArray() else null,
+                    connection.getHeaderField("X-Pagination-Page")?.toIntOrNull(),
+                    connection.getHeaderField("X-Pagination-Page-Count")?.toIntOrNull(),
+                    connection.getHeaderField("X-Pagination-Limit")?.toIntOrNull(),
+                    connection.getHeaderField("X-Pagination-Item-Count")?.toIntOrNull()
                 )
             } catch (error: ServiceError) {
                 throw error

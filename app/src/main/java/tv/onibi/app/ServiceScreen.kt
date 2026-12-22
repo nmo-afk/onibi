@@ -17,7 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import java.util.concurrent.Executors
 
-internal abstract class ServiceScreen : Activity() {
+internal abstract class ServiceScreen : BrowsingActivity() {
     protected lateinit var tv: TvStyle
     private val worker = Executors.newSingleThreadExecutor()
     private val focusable = mutableListOf<View>()

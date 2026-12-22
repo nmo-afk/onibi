@@ -262,6 +262,7 @@ internal class VideoLibrary : ServiceScreen() {
     private fun confirm(v:ProviderVideo) {
         AlertDialog.Builder(this).setTitle(v.label).setMessage("Play this provider file without updating Trakt?")
             .setPositiveButton("Play") { _,_ -> startActivity(playbackIntent(v.name,"Provider library",v.url(account))
+                .putExtra("provider_scope",account.scope)
                 .resumeFile(this,"provider/${account.scope}/${v.series}/${v.id}")) }
             .setNegativeButton("Cancel",null).show()
     }
