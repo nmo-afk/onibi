@@ -8,27 +8,31 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.net.InetAddress
-import javax.net.ssl.HttpsURLConnection
+import java.net.HttpURLConnection
 
-/** Only standalone, static HTTPS artwork. No stream endpoints, query tokens or redirects. */
+/** Never send provider cookies, user credentials or private stream links to an artwork service. */
 internal object StationLogos {
-    private val path=Regex("""(?i)/(?:[a-z0-9._/()+~-]|%20){1,300}\.(?:png|jpe?g|webp)""")
+    private val path=Regex("""(?i)/(?:[a-z0-9._/()+~-]|%20|%2b|%26|%27){1,320}\.(?:png|jpe?g|webp|gif)""")
+    private val sizeParameter=Regex("""(?i)(?:w|h|width|height|v|ver|version|size|quality|q)=[0-9.]{1,14}|(?:format|fm)=(?:png|jpg|jpeg|webp)""")
     private val restricted=Regex("""(?i)/(?:movie|series|live|timeshift|token|auth|stream|play|download)/""")
     private val publicHost=Regex("""(?i)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}""")
     fun address(origin: String,raw: String?,vararg secrets: String): String? {
         if (raw.isNullOrBlank() || raw.length>384) return null
         val base=runCatching { OnibiHttp.parseUrl(origin) }.getOrNull() ?: return null
         val url=runCatching { OnibiHttp.parseUrl(base.resolve(raw.replace(" ","%20")).toString()) }.getOrNull() ?: return null
-        if (url.scheme!="https" || url.rawQuery!=null || url!=url.normalize() || !path.matches(url.rawPath) ||
-            restricted.containsMatchIn(url.rawPath) || secrets.any { it.isNotEmpty() && it in url.path.split('/') }) return null
         val local=base.host.equals(url.host,true)
+        val plain=url.scheme=="http" && base.scheme=="http" && local && base.port==url.port
+        if ((!plain && url.scheme!="https") || url.rawUserInfo!=null || url.rawFragment!=null ||
+            url.rawQuery?.split('&')?.any { !sizeParameter.matches(it) }==true ||
+            url!=url.normalize() || !path.matches(url.rawPath) ||
+            restricted.containsMatchIn(url.rawPath) || secrets.any { it.isNotEmpty() && it in url.path.split('/') }) return null
         if (url.port !in setOf(-1,443) && !(local && base.port==url.port)) return null
         if (!local && (!publicHost.matches(url.host) || url.host.endsWith(".local",true) ||
                 url.host.endsWith(".localhost",true) || url.host.endsWith(".internal",true))) return null
         return url.toString()
     }
 
-    private const val MAX=262144
+    private const val MAX=524288
     private const val DISK=24L*1024*1024
     private val images=object : LruCache<String,Bitmap>(2*1024*1024) {
         override fun sizeOf(key: String,value: Bitmap)=value.allocationByteCount
@@ -37,10 +41,17 @@ internal object StationLogos {
     private val paused=LruCache<String,Long>(32)
     private val active=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private fun directory(app: Context,scope: String)=File(app.noBackupFilesDir,"logos-"+opaque(scope))
+    private val known=LruCache<XtreamChannel,String>(512)
+    private fun fallback(c: XtreamChannel): String? {
+        val value=known.get(c) ?: ChannelBrand.lookup(c).orEmpty().also { known.put(c,it) }
+        return value.ifEmpty { null }
+    }
     fun cached(c: XtreamChannel)=c.logo?.let { images.get(it) }
+        ?: c.guideLogo?.let { images.get(it) } ?: fallback(c)?.let { images.get(it) }
     fun clear(app: Context,scope: String) {
         directory(app,scope).deleteRecursively()
         images.evictAll()
+        known.evictAll()
         attempted.evictAll()
     }
 
@@ -61,7 +72,7 @@ internal object StationLogos {
                     it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress ||
                     (it.address.size==16 && (it.address[0].toInt() and 254)==252) }) return null
         }
-        val connection=uri.toURL().openConnection() as HttpsURLConnection
+        val connection=uri.toURL().openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects=false
             connection.connectTimeout=3500
@@ -72,8 +83,9 @@ internal object StationLogos {
                 paused.put(uri.host,epochNow()+delay.coerceIn(120L,86400L))
                 throw ProviderPause()
             }
+            val type=connection.contentType.orEmpty().lowercase().substringBefore(';')
             if (status!=200 || connection.contentLengthLong>MAX ||
-                !connection.contentType.orEmpty().startsWith("image/",ignoreCase=true)) return null
+                !(type.startsWith("image/") || type in setOf("","application/octet-stream"))) return null
             return connection.inputStream.use { stream ->
                 val result=ByteArrayOutputStream()
                 val buffer=ByteArray(8192)
@@ -110,7 +122,23 @@ internal object StationLogos {
 
     fun load(context: Context,scope: String,c: XtreamChannel,origin: String,
              read: (String,String)->ByteArray?=::download): Boolean {
-        val url=address(origin,c.logo) ?: return false
+        if (cached(c)!=null) return true
+        for (raw in listOfNotNull(c.logo,c.guideLogo,fallback(c)).distinct()) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val url=address(origin,raw) ?: continue
+            try {
+                if (loadOne(context,scope,url,origin,read)) return true
+            } catch (pause: ProviderPause) {
+                throw pause
+            } catch (_: java.io.IOException) {
+                // The guide or the station index can still have a working icon.
+            }
+        }
+        return false
+    }
+
+    private fun loadOne(context: Context,scope: String,url: String,origin: String,
+                        read: (String,String)->ByteArray?): Boolean {
         if (images.get(url)!=null) return true
         val folder=directory(context,scope)
         val file=File(folder,opaque(url))

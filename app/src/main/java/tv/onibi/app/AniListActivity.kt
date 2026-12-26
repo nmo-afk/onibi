@@ -139,19 +139,27 @@ internal class AniListClient(context: Context) {
         }
     }
 
-    fun search(term: String): List<AnimeTitle> {
-        val results = query("""
-            query (${'$'}term: String!) {
-                Page(perPage: 15) {
-                    media(type: ANIME, isAdult: false, search: ${'$'}term) {
-                        id idMal format status title { english romaji } episodes seasonYear genres isAdult nextAiringEpisode { episode airingAt }
-                    }
-                }
-            }
-        """.trimIndent(),JSONObject().put("term",term)).optJSONObject("Page")?.optJSONArray("media") ?: return emptyList()
-        return (0 until results.length()).mapNotNull { i ->
-            results.optJSONObject(i)?.let { entry(it,it.optString("seasonYear","AniList")) }
+    fun search(term: String): List<AnimeTitle> = catalogue(term=term,limit=49)
+
+    fun browse(page: Int,term: String?,label: String,genre: Boolean,media: (AnimeTitle)->MediaItem): CatalogueBatch {
+        val today=LocalDate.now()
+        val season=when (label) {
+            "Airing This Season" -> today
+            "Airing Last Season" -> today.minusMonths(3)
+            "Airing Next Season" -> today.plusMonths(3)
+            else -> null
         }
+        val sort=when {
+            term!=null -> "SEARCH_MATCH"
+            label.startsWith("Trending") -> "TRENDING_DESC"
+            label=="Top Rated" -> "SCORE_DESC"
+            label=="Favourites" -> "FAVOURITES_DESC"
+            else -> "POPULARITY_DESC"
+        }
+        var more=false
+        val entries=catalogue(season,if (label=="Trending This Year") today.year else season?.year,sort,
+            "RELEASING".takeIf { label=="Airing This Season" },label.takeIf { genre },term,page,49) { more=it }
+        return CatalogueBatch(entries.map(media),more,"AniList")
     }
 
     private fun catalogue(
@@ -159,7 +167,8 @@ internal class AniListClient(context: Context) {
         year: Int? = date?.year,
         sort: String = "POPULARITY_DESC",
         status: String? = null,
-        genre: String? = null
+        genre: String? = null,
+        term: String? = null, page: Int = 1, limit: Int = 20, next: (Boolean)->Unit = {}
     ): List<AnimeTitle> {
         val variables = JSONObject().put("sort", JSONArray().put(sort))
         if (date != null) {
@@ -169,19 +178,23 @@ internal class AniListClient(context: Context) {
         if (year != null) variables.put("year", year)
         if (status != null) variables.put("status", status)
         if (genre != null) variables.put("genre", genre)
-        val data = query(
+        if (term!=null) variables.put("term",term)
+        val result = query(
             """
             query (${'$'}season: MediaSeason, ${'$'}year: Int, ${'$'}sort: [MediaSort],
-                   ${'$'}status: MediaStatus, ${'$'}genre: String) {
-              Page(perPage: 20) {
-                media(type: ANIME, isAdult: false, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
+                   ${'$'}status: MediaStatus, ${'$'}genre: String, ${'$'}term: String) {
+              Page(page: $page, perPage: $limit) {
+                pageInfo { hasNextPage }
+                media(type: ANIME, isAdult: false, search: ${'$'}term, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
                       sort: ${'$'}sort, genre: ${'$'}genre) {
                   id idMal format status title { english romaji } episodes nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
                 }
               }
             }
             """.trimIndent(), variables
-        ).optJSONObject("Page")?.optJSONArray("media") ?: JSONArray()
+        ).optJSONObject("Page") ?: throw ServiceError("AniList catalogue unavailable.")
+        next(result.optJSONObject("pageInfo")?.optBoolean("hasNextPage")==true)
+        val data=result.optJSONArray("media") ?: JSONArray()
         return (0 until data.length()).mapNotNull { index ->
             val item = data.optJSONObject(index) ?: return@mapNotNull null
             val label = if (status == "RELEASING") "Airing now"
@@ -204,7 +217,7 @@ internal class AniListClient(context: Context) {
             (name.opt(field) as? String)?.cleanLabel(220)?.takeIf { it.isNotBlank() }
         } ?: return null
         val description = media.optString("description").takeUnless { it == "null" }.orEmpty()
-            .replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(900)
+            .replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim().take(8000)
         return AnimeTitle(media.optInt("id"), title, description, detail,
             media.optJSONObject("coverImage")?.let {
                 (it.opt("extraLarge") as? String)?.takeIf { url -> Artwork.address(url)!=null } ?: it.opt("large") as? String

@@ -77,7 +77,7 @@ internal fun animeStill(raw: String?): URI? {
 private val imagePath=Regex("""/(?:i/spire|cdn|poster|thumbnail)/[A-Za-z0-9_./-]+\.(?:jpg|jpeg|webp|png)""",RegexOption.IGNORE_CASE)
 
 /** Draw the same status at any display density, even over an unavailable image. */
-private class EpisodeMarker(context: Context): View(context) {
+internal class EpisodeMarker(context: Context): View(context) {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeCap=Paint.Cap.ROUND
         strokeJoin=Paint.Join.ROUND

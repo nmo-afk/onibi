@@ -108,7 +108,7 @@ internal class AnimeProgress(private val app: android.content.Context) {
     }
 
     data class Recent(val id: Int,val number: Int,val title: String,val at: Long,val percent: Double?)
-    fun recent(): List<Recent> {
+    fun recent(includeFilms: Boolean=false): List<Recent> {
         val prefix="anime/$scope/"
         if (!current()) return emptyList()
         val result=prefs.all.mapNotNull { (k,v) ->
@@ -116,7 +116,7 @@ internal class AnimeProgress(private val app: android.content.Context) {
             val row=runCatching { JSONObject(v) }.getOrNull() ?: return@mapNotNull null
             val id=k.removePrefix(prefix).substringBefore('/').toIntOrNull()?.takeIf { it>0 } ?: return@mapNotNull null
             val n=k.substringAfterLast('/').toIntOrNull()?.takeIf { it in 1..10000 } ?: return@mapNotNull null
-            if (row.optBoolean("film")) return@mapNotNull null
+            if (!includeFilms && row.optBoolean("film")) return@mapNotNull null
             val percent=row.optDouble("percent").takeIf { it>0 && it<95 }
             if (percent==null && !row.optBoolean("done")) return@mapNotNull null
             Recent(id,n,row.optString("name"),row.optLong("at"),percent)

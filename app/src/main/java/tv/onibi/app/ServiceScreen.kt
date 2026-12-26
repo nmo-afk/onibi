@@ -21,6 +21,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
     protected lateinit var tv: TvStyle
     private val worker = Executors.newSingleThreadExecutor()
     private val focusable = mutableListOf<View>()
+    private val horizontalRows=mutableMapOf<View,List<View>>()
     private var channelRows: ChannelRows? = null
     private var rowFeed: Pair<String,String>? = null
     private var foregroundRows = false
@@ -42,6 +43,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         channelRows=null
         rowFeed=null
         focusable.clear()
+        horizontalRows.clear()
         val page = tv.column().apply {
             setBackgroundColor(tv.background)
             setPadding(tv.dp(42), tv.dp(25), tv.dp(42), tv.dp(30))
@@ -63,7 +65,10 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         page.addView(status, full(top = 9))
         page.content()
         TvFocus().apply {
-            focusable.forEach { addRow(listOf(it)) }
+            focusable.forEach { view ->
+                val row=horizontalRows[view]
+                if (row==null) addRow(listOf(view)) else if (row.first()===view) addRow(row)
+            }
             apply()
         }
         val scroll = ScrollView(this).apply {
@@ -111,6 +116,16 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         register(row,key)
         row.setOnClickListener { if (!busy) open() }
         addView(row,full(top=7))
+    }
+
+    protected fun LinearLayout.liveCategory(name: String,key: String,guide: ()->Unit,list: ()->Unit) {
+        action(name,key,guide)
+        getChildAt(childCount-1).setOnKeyListener { _,code,event ->
+            if (code!=android.view.KeyEvent.KEYCODE_MENU) false else {
+                if (event.action==android.view.KeyEvent.ACTION_DOWN && event.repeatCount==0 && !busy) list()
+                true
+            }
+        }
     }
 
     protected fun LinearLayout.categoryManager(scope: String) {
@@ -238,7 +253,11 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         }
     }
 
-    private fun register(view: View, key: String) {
+    protected fun registerRow(row: List<View>) {
+        for (view in row) horizontalRows[view]=row
+    }
+
+    protected fun register(view: View, key: String) {
         view.id = View.generateViewId()
         view.tag = key
         view.isFocusable = true

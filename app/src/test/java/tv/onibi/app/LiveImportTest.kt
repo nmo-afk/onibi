@@ -265,7 +265,18 @@ https://example.invalid/live/3.ts"""
         StationLogos.clear(app,"different")
         assertNull(StationLogos.cached(channel))
         assertTrue(StationLogos.load(app,"a",channel,account.base) { _,_->error("must use disk") })
+        val guide=channel.copy(logo="https://static.example.org/missing.png",guideLogo="https://static.example.org/xml.png?w=128")
+        val calls=mutableListOf<String>()
+        assertTrue(StationLogos.load(app,"a",guide,account.base) { url,_->
+            calls+=url
+            if (url==guide.logo) null else data
+        })
+        assertEquals(listOf(guide.logo,guide.guideLogo),calls)
+        assertNotNull(StationLogos.cached(guide))
         assertNull(StationLogos.address(account.base,"/live/a/b/1.png"))
+        assertNull(StationLogos.address("http://play.example.org","http://other.example.org/go.png"))
+        assertNotNull(StationLogos.address("http://play.example.org:8080","/logos/Station One.png"))
+        assertNull(StationLogos.address("http://play.example.org:8080","/logos/secret/abc.png","secret"))
         assertNull(StationLogos.address(account.base,"https://127.0.0.1/picture.png"))
         assertNull(StationLogos.address(account.base,"https://images.example.org/a.png?token=value"))
         StationLogos.clear(app,"a")

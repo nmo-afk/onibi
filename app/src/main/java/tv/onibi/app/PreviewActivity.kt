@@ -926,6 +926,10 @@ class PreviewActivity : Activity() {
                 segments.outro?.contains(position)==true && data.dismissed!=segments.outro -> EpisodeAction.OUTRO
                 else -> null
             } else null
+            if (controlsOpen && !active.playWhenReady && !ended) {
+                overlay.hide()
+                return
+            }
             val prompt=next?.takeIf { data.choice==EndChoice.DEFAULT || ended }
             // A jump to the last frame must not silently launch another source.
             if (prompt!=null && !ended && active.isPlaying && remaining>=3000L*active.playbackParameters.speed)
@@ -1181,7 +1185,22 @@ class PreviewActivity : Activity() {
         if (active.playbackState==Player.STATE_ENDED) {
             active.seekToDefaultPosition()
             active.play()
-        } else if (active.playWhenReady) active.pause() else active.play()
+        } else if (active.playWhenReady) {
+            pauseForControls(active)
+            return
+        } else active.play()
+        closeControls()
+    }
+
+    // Only explicit viewing commands expose the transport. Buffering, audio checks,
+    // moving into the background and parking Now Playing must not steal focus.
+    private fun pauseForControls(active: Player) {
+        active.pause()
+        openControls(active)
+        if (controlsOpen) {
+            details.visibility=View.GONE
+            toggle.requestFocus()
+        }
     }
 
     private fun closeControls() {
@@ -1212,7 +1231,7 @@ class PreviewActivity : Activity() {
         overlay.hide()
         details.visibility=View.GONE
         val seekable=!live && active.isCurrentMediaItemSeekable && active.duration>0
-        toggle=button(PlayerAction.PAUSE) { togglePlayback(active); closeControls() }
+        toggle=button(PlayerAction.PAUSE) { togglePlayback(active) }
         if (seekable) {
             button(PlayerAction.RESTART) { restart(active) }
             button(PlayerAction.BACKWARD) { jump(active,false,SystemClock.uptimeMillis()) }
@@ -1344,8 +1363,11 @@ class PreviewActivity : Activity() {
             code==KeyEvent.KEYCODE_DPAD_DOWN || (live && code==KeyEvent.KEYCODE_MENU && !controlsOpen) -> openControls(active)
             code==KeyEvent.KEYCODE_MENU -> chooseTracks(active)
             forward || rewind -> jump(active,forward,event.eventTime,event.repeatCount>0)
-            code==KeyEvent.KEYCODE_MEDIA_PAUSE -> active.pause()
-            code==KeyEvent.KEYCODE_MEDIA_PLAY && active.playbackState!=Player.STATE_ENDED -> active.play()
+            code==KeyEvent.KEYCODE_MEDIA_PAUSE -> pauseForControls(active)
+            code==KeyEvent.KEYCODE_MEDIA_PLAY && active.playbackState!=Player.STATE_ENDED -> {
+                active.play()
+                closeControls()
+            }
             else -> togglePlayback(active)
         }
         showPanel()

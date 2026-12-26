@@ -143,7 +143,7 @@ internal object LiveRefresh {
             runCatching {
                 val flags=app.getSharedPreferences("guide_$scope",0)
                 val page=GuideStore(app,scope).use { it.channels(limit=80) }
-                for (c in page.filter { it.logo!=null }.distinctBy { it.logo }.take(24)) {
+                for (c in page.distinctBy { it.logo ?: it.name }.take(24)) {
                     if (!flags.getBoolean("logos",true) || !active()) break
                     try { StationLogos.load(app,scope,c,origin) }
                     catch (_: ProviderPause) { break }

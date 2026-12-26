@@ -10,7 +10,7 @@ class DemoCatalogTest {
         val expected = linkedMapOf(
             "tv" to listOf(
                 "In Progress Episodes", "Next Episodes", "In Progress",
-                "TV Shows Watchlist", "Networks", "Genres",
+                "TV Shows Watchlist", "Providers", "Networks", "Genres",
                 "TV Shows Recommended", "Random Because You Watched TV Shows", "Search TV Shows"
             ),
             "movies" to listOf(

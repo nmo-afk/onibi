@@ -106,7 +106,9 @@ internal fun parseTvPage(rows: JSONArray,feed: TvFeed): List<TraktSeriesProgress
             instantMillis(progress.optString("last_watched_at")) ?: instantMillis(record.optString("last_watched_at"))
         val label=if (completed!=null && airedCount!=null) "$completed of $airedCount watched" else year?.toString().orEmpty()
         val show=MediaItem("show/$key",name,label,(series.opt("overview") as? String)?.cleanLabel(400).orEmpty(),
-            ItemKind.SHOW,imdbId=imdb,tmdbId=tmdb,fromAccount=true,year=year,progressTime=stamp)
+            ItemKind.SHOW,imdbId=imdb,tmdbId=tmdb,fromAccount=true,year=year,progressTime=stamp,
+            progressPercent=if (completed!=null && airedCount!=null && completed in 1 until airedCount)
+                (100.0*completed/airedCount).coerceIn(1.0,94.0) else null)
         val season=next?.optInt("season") ?: 0
         val number=next?.optInt("number") ?: 0
         val released=next?.let { aired(it.optString("first_aired")) }

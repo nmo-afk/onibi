@@ -89,7 +89,7 @@ internal class XtreamAccount private constructor(
 internal data class XtreamGroup(val id: String?, val name: String)
 internal data class XtreamChannel(
     val id: String, val name: String, val number: String?,
-    val guideId: String = "", val archiveDays: Int = 0, val groupId: String = "", val logo: String? = null
+    val guideId: String = "", val archiveDays: Int = 0, val groupId: String = "", val logo: String? = null, val guideLogo: String? = null
 ) {
     fun canReplay(show: XtreamProgramme, now: Long) =
         archiveDays > 0 && show.start >= now - archiveDays * 86400L &&

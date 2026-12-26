@@ -97,7 +97,7 @@ internal class ChannelRows(private val scroll: ScrollView,private val rows: List
     private val visible=Rect()
     private val loadPictures=Runnable {
         if (!active || !logos || paused) return@Runnable
-        val page=rows.filter { it.station.logo!=null && it.getLocalVisibleRect(visible) }
+        val page=rows.filter { it.getLocalVisibleRect(visible) }
         val token=generation
         pending?.cancel(true)
         pending=pool.submit {

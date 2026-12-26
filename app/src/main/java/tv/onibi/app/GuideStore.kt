@@ -158,14 +158,15 @@ internal class GuideStore(context: Context, val scope: String = "device") :
     fun channels(group: String? = null, offset: Int=0, limit: Int=-1,includeHidden: Boolean=false): List<XtreamChannel> = buildList {
         val filter = (if (includeHidden) "" else " AND s.enabled=1") + if (group == null) "" else " AND s.category=?"
         val sql="""SELECT s.id,s.name,s.num,s.guide,s.archive,s.category,
-            COALESCE(NULLIF(s.logo,''),f.logo) FROM stations s
+            COALESCE(NULLIF(s.logo,''),f.logo), f.logo FROM stations s
             LEFT JOIN feeds f ON f.owner=? AND f.id=s.guide
             WHERE s.owner=?$filter ORDER BY s.rowid LIMIT ? OFFSET ?"""
         readableDatabase.rawQuery(sql,listOfNotNull(guideOwner(),scope,group,limit.toString(),offset.toString()).toTypedArray()).use { c ->
             while (c.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 add(XtreamChannel(c.getString(0),c.getString(1),c.getString(2).ifEmpty { null },
-                    c.getString(3),c.getInt(4),c.getString(5),c.getString(6)?.ifEmpty { null }))
+                    c.getString(3),c.getInt(4),c.getString(5),c.getString(6)?.ifEmpty { null },
+                    c.getString(7)?.takeIf { it.isNotEmpty() && it!=c.getString(6) }))
             }
         }
     }

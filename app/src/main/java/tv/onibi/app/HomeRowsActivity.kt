@@ -41,9 +41,15 @@ internal class HomeLayout(context: Context) {
             val array = JSONArray(prefs.getString("${section.id}.order","[]"))
             (0 until array.length()).map { array.getString(it) }
         }.getOrDefault(emptyList())
+        val defaults=when(section.id) {
+            "tv" -> listOf("Providers","TV Shows Recommended","Random Because You Watched TV Shows","In Progress Episodes","Next Episodes","In Progress")
+            "movies" -> listOf("Providers","Movies Recommended","Random Because You Watched Movies","In Progress")
+            else -> emptyList()
+        }
+        val priority=order.ifEmpty { defaults }
         val excluded = if (all) emptySet() else hidden(section.id)
         return templates.filterNot { it.title in excluded }.sortedBy { row ->
-            order.indexOf(row.title).takeIf { it>=0 } ?: Int.MAX_VALUE
+            priority.indexOf(row.title).takeIf { it>=0 } ?: Int.MAX_VALUE
         }
     }
     private fun save(edit: android.content.SharedPreferences.Editor) {

@@ -17,7 +17,35 @@ internal data class TraktEntry(
     val rating: Double? = null
 )
 
+internal class NetworkUnavailable : ServiceError("Network catalogue unavailable.")
+
 internal class TraktClient(context: Context) {
+    @Volatile private var networkIds: Map<String,Int>?=null
+
+    fun networkPage(name: String,page: Int): Pair<List<TraktEntry>,Boolean> {
+        val owner=connectionKey() ?: throw NetworkUnavailable()
+        fun networkRequest(path: String)=try { response(path,expected=owner,optional=true) }
+            catch (_: TraktEndpointUnavailable) { throw NetworkUnavailable() }
+        fun key(value: String)=searchText(CatalogueBrands.find(value)?.name ?: value)
+        val ids=networkIds ?: run {
+            val records=JSONArray(networkRequest("networks").body)
+            buildMap {
+                for (i in 0 until records.length()) {
+                    val item=records.optJSONObject(i) ?: continue
+                    val id=item.optJSONObject("ids")?.optInt("trakt") ?: item.optInt("id",item.optInt("trakt_id"))
+                    if (id>0) put(key(item.optString("name")),id)
+                }
+            }.also { networkIds=it }
+        }
+        val id=ids[key(name)] ?: throw NetworkUnavailable()
+        val reply=networkRequest("shows/popular?network_ids=$id&extended=full&page=$page&limit=49")
+        if (reply.pageNumber!=null && reply.pageNumber!=page) throw NetworkUnavailable()
+        val records=JSONArray(reply.body)
+        val rows=titleRows(records,"network",true).filter { key(it.network.orEmpty())==key(name) }
+        if (page==1 && rows.isEmpty()) throw NetworkUnavailable()
+        return rows to (reply.pageCount?.let { page<it } ?: (records.length()>=(reply.pageLimit ?: 49)))
+    }
+
     private val app = context.applicationContext
     private val secrets = OnibiSecrets(context)
     private val userAgent = "Onibi/${BuildConfig.VERSION_NAME}"

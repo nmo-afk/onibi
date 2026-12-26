@@ -1,5 +1,14 @@
 # Fire TV test plan
 
+## 1.0.7 Step 8 · Catalogue pages and guides
+
+1. Install the matching Step 8 package over Step 7. Confirm saved accounts and category selections survive.
+2. On TV Shows, Movies and Anime, focus Spotlight. Press Left and Right and open the highlighted title. Check the default provider order, logos and progress icons. A custom row order should stay intact.
+3. Try ABC, Action, a streaming provider, an anime genre and a common title in Search. Check the source label, posters and seven columns. For long lists, go past 49 titles. Open a poster partway down page two, read Full information, press Back and check the same poster stays focused. Try Previous page and the final partial page.
+4. Pause during an ordinary episode and during Up Next. Confirm Play receives focus, the prompt stays hidden while paused and the controls disappear on resume. Check an English track and the next episode with your own source.
+5. Refresh the channel list and XMLTV once. Select UK, US, LA Colombia and an unprefixed group, then Favourites. Check local time, logos and current programmes. Try Menu on a category for the list. Search by number, spaced or joined name and programme. Visit a future programme in the guide and return to the result.
+6. Repeat a group offline to check cached listings and previously fetched logos. Record the channel, group and missing artwork or listing where the provider data is incomplete. Omit account details and playlist URLs.
+
 ## 1.0.7 Step 7 · Live TV and Now Playing
 
 1. Upgrade the same variant from Step 10.2. Start a channel, press Back, scroll several pages and press Rewind. Confirm the Now Playing button receives focus without retuning. Press Down to return to the same channel, then Rewind and Select to watch. Repeat from a guide row, a season list, Movies and Anime. Verify Rewind still seeks in the player.

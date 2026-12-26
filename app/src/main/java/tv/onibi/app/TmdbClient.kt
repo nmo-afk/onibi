@@ -13,6 +13,15 @@ internal data class SeasonDetails(val number: Int,val year: String?=null,val cou
         count?.let { if (it==1) "1 episode" else "$it episodes" }).joinToString("  ·  ")
 }
 
+internal val catalogueGenres = mapOf(
+            28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy", 80 to "Crime",
+            99 to "Documentary", 18 to "Drama", 10751 to "Family", 14 to "Fantasy", 36 to "History",
+            27 to "Horror", 10402 to "Music", 9648 to "Mystery", 10749 to "Romance", 878 to "Science Fiction",
+            53 to "Thriller", 10759 to "Action & Adventure", 10762 to "Kids", 10764 to "Reality",
+            10765 to "Sci-Fi & Fantasy", 37 to "Western", 10763 to "News", 10766 to "Soap",
+            10767 to "Talk", 10768 to "War & Politics", 10752 to "War", 10770 to "TV Movie"
+        )
+
 internal data class TmdbTitle(
     val id: Int,
     val title: String,
@@ -205,6 +214,82 @@ internal class TmdbClient(
         }.orEmpty()
     }
 
+    /** The shared backend accepts multi-search and provider/genre filters. It
+     * does not forward with_networks. Never issue an unfiltered network query. */
+    // With the shared metadata backend a single page contains both movies and shows.
+    // Split it in memory, sharing only the current search between the two result tabs.
+    private val mixedPages=linkedMapOf<Int,JSONObject>()
+    private var lastQuery=""
+    private var expires=0L
+    private fun mixedPage(query: String,page: Int,params: String): JSONObject? = synchronized(mixedPages) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val now=System.nanoTime()
+        if (query!=lastQuery || now>=expires) {
+            mixedPages.clear()
+            lastQuery=query
+            expires=now+TimeUnit.MINUTES.toNanos(2)
+        }
+        mixedPages[page] ?: get(null,"/search/multi",params)?.also { data ->
+            if (data.optInt("page",page)==page && data.optJSONArray("results")!=null) {
+                if (mixedPages.size>=12) mixedPages.remove(mixedPages.keys.first())
+                mixedPages[page]=data
+            }
+        }
+    }
+
+    fun browse(tv: Boolean,page: Int,query: String?=null,category: MediaItem?=null,
+               provider: Brand?=null,genre: Int?=null,useProvider: Boolean=false): CatalogueBatch {
+        require(page in 1..500)
+        val token=currentToken()
+        val connection=token?.let(::keyFor) ?: backendKey ?: throw ServiceError("Connect TMDb first.")
+        val type=if (tv) "tv" else "movie"
+        val params=mutableListOf("page=$page")
+        var source="TMDb"
+        val path=if (query!=null) {
+            require(query.isNotBlank() && query.length<=200)
+            params+="query="+OnibiHttp.encode(query.trim())
+            if (token==null) "/search/multi" else "/search/$type"
+        } else {
+            val item=requireNotNull(category)
+            val field=item.id.substringBefore("/")
+            var sort="popularity.desc"
+            when {
+                genre!=null -> params+="with_genres=$genre"
+                field=="network" && !useProvider && token!=null && provider?.network!=null ->
+                    params+="with_networks=${provider.network}"
+                (field=="provider" || field=="network") && provider!=null -> {
+                    params+="with_watch_providers=${provider.provider}"
+                    params+="watch_region=${provider.region}"
+                    source="JustWatch via TMDb · ${provider.name} · ${provider.region}"
+                }
+                field=="sort" -> sort=when(item.id) {
+                    "sort/year" -> if (tv) "first_air_date.desc" else "primary_release_date.desc"
+                    "sort/rating" -> "vote_average.desc"
+                    else -> if (tv) "name.asc" else "title.asc"
+                }
+                field=="language" && token!=null -> {
+                    val iso=java.util.Locale.getISOLanguages().first { java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH)==item.title }
+                    params+="with_original_language=$iso"
+                }
+                field=="certificate" && token!=null -> {
+                    params+="certification_country=US"
+                    params+="certification="+OnibiHttp.encode(item.title)
+                }
+                else -> throw ServiceError("This collection uses your saved shelves.")
+            }
+            params+="sort_by=$sort"
+            "/discover/$type"
+        }
+        val encoded=params.joinToString("&")
+        val body=(if (token==null && query!=null) mixedPage(query,page,encoded) else get(token,path,encoded))
+            ?: throw ServiceError("Catalogue unavailable.")
+        if (body.optInt("page",page)!=page) throw ServiceError("The catalogue returned the wrong page.")
+        val data=body.optJSONArray("results") ?: throw ServiceError("Incomplete results.")
+        val list=parseDiscovery(data,images(token,connection),tv).map { discoveryItem(it,tv) }
+        if (token!=currentToken()) throw InterruptedException()
+        return CatalogueBatch(list,page<minOf(500,body.optInt("total_pages",page)),source)
+    }
+
     fun search(query: String, isTv: Boolean): List<TmdbTitle> {
         val text = query.trim()
         if (text.isEmpty()) return emptyList()
@@ -342,15 +427,6 @@ internal class TmdbClient(
             }
         }
 
-        val genres = mapOf(
-            28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy", 80 to "Crime",
-            99 to "Documentary", 18 to "Drama", 10751 to "Family", 14 to "Fantasy", 36 to "History",
-            27 to "Horror", 10402 to "Music", 9648 to "Mystery", 10749 to "Romance", 878 to "Science Fiction",
-            53 to "Thriller", 10759 to "Action & Adventure", 10762 to "Kids", 10764 to "Reality",
-            10765 to "Sci-Fi & Fantasy", 37 to "Western", 10763 to "News", 10766 to "Soap",
-            10767 to "Talk", 10768 to "War & Politics", 10752 to "War", 10770 to "TV Movie"
-        )
-
         fun parseTitle(item: JSONObject, images: Images, isTv: Boolean): TmdbTitle? {
             val id = item.optInt("id").takeIf { it > 0 } ?: return null
             val title = if (isTv) text(item, "name") ?: text(item, "original_name")
@@ -367,7 +443,7 @@ internal class TmdbClient(
                 imageUrl(images.backdropSize, text(item, "backdrop_path")),
                 item.optJSONArray("genres")?.let { objects(it).mapNotNull { genre -> text(genre, "name") }.distinct() }
                     ?: item.optJSONArray("genre_ids")?.let { ids ->
-                        (0 until ids.length()).mapNotNull { genres[ids.optInt(it)] }.distinct()
+                        (0 until ids.length()).mapNotNull { catalogueGenres[ids.optInt(it)] }.distinct()
                     }.orEmpty(),
                 logoUrl(item),if (isTv) null else date?.let(::aired),
                 text(item,"original_language")?.takeIf { it.matches(Regex("[a-z]{2,3}")) },

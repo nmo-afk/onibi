@@ -30,6 +30,7 @@ internal fun stationMatches(stations: List<XtreamChannel>,query: String): List<X
     val term=searchText(query)
     if (term.isEmpty()) return emptyList()
     val tokens=term.split(' ')
+    val joined=tokens.joinToString("")
     val buckets=List(6) { ArrayList<XtreamChannel>() }
     for (c in stations) {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -39,7 +40,7 @@ internal fun stationMatches(stations: List<XtreamChannel>,query: String): List<X
             text==term -> 1
             text.startsWith("$term ") -> 2
             " $term " in " $text " -> 3
-            text.contains(term) -> 4
+            text.contains(term) || (joined.length>=3 && text.replace(" ","").contains(joined)) -> 4
             tokens.size>1 && tokens.all { " $it " in " $text " } -> 5
             else -> continue
         }
@@ -57,7 +58,13 @@ internal class SearchActivity : ServiceScreen() {
     private val workerPool = Executors.newFixedThreadPool(3)
     private val jobs = mutableListOf<Future<*>>()
     private var version = 0
-    private val tmdb by lazy { TmdbClient(this) }
+    private val loader by lazy { ConnectedShelfLoader(applicationContext) }
+    private val tmdb get()=loader.tmdb
+    private val catalogues=linkedMapOf<String,CataloguePager>()
+    private val posters=mutableMapOf<String,PosterPage>()
+    private val loading=mutableSetOf<String>()
+    private var selected=""
+    private var marks: CardMarks?=null
     private val results = linkedMapOf<String,List<Hit>?>()
     private val errors = mutableSetOf<String>()
     private var term = ""
@@ -159,6 +166,11 @@ internal class SearchActivity : ServiceScreen() {
         choosing = false
         val query = term
         results.clear()
+        catalogues.clear()
+        posters.clear()
+        loading.clear()
+        selected=""
+        marks=if (online) CardMarks(this) else null
         pages.clear()
         errors.clear()
         val generation = version
@@ -167,7 +179,7 @@ internal class SearchActivity : ServiceScreen() {
             jobs += workerPool.submit {
                 val found = runCatching {
                     val hits=lookup().distinctBy { it.key }
-                    (if (ranked) hits else hits.sortedBy { searchRank(query,it.title) }).take(if (liveOnly) 300 else 12)
+                    (if (ranked) hits else hits.sortedBy { searchRank(query,it.title) }).take(300)
                 }
                 runOnUiThread {
                     if (generation!=version || isFinishing) return@runOnUiThread
@@ -177,17 +189,16 @@ internal class SearchActivity : ServiceScreen() {
                 }
             }
         }
-        if (animeOnly) {
-            group("Anime") {
-                AniListClient(applicationContext).search(query).map { t ->
-                    Hit("anime/${t.id}",t.title,"${t.title}  ·  ${t.subtitle}") {
-                        startActivity(AnimeMappingActivity.request(this,t))
-                    }
-                }
+        if (!liveOnly && online) {
+            if (!animeOnly && tmdb.connected) {
+                catalogues["TV series"]=loader.collection("tv",null,term)
+                catalogues["Movies"]=loader.collection("movies",null,term)
             }
-            display()
-            return
+            catalogues["Anime"]=loader.collection("anime-otaku",null,term)
+            selected=catalogues.keys.first()
+            for (name in catalogues.keys) requestPage(name,0,false)
         }
+        if (animeOnly) { display(); return }
         val account = xtream()
         val owner = TraktClient(this).connectionKey()
         if (!liveOnly) group("Watch later and recent titles") {
@@ -296,28 +307,50 @@ internal class SearchActivity : ServiceScreen() {
                 }
             }
         }
-        if (!liveOnly && online) {
-            if (tmdb.connected) for (tv in listOf(true,false)) group(if (tv) "TV series" else "Movies") {
-                tmdb.search(query,tv).map { m ->
-                    Hit("tmdb/$tv/${m.id}",m.title,"${m.title}  ·  ${m.year}") { openTitle(m,tv) }
-                }
-            }
-            group("Anime") {
-                AniListClient(applicationContext).search(query).map { t ->
-                    Hit("anime/${t.id}",t.title,"${t.title}  ·  ${t.subtitle}") { startActivity(AnimeMappingActivity.request(this,t)) }
-                }
-            }
-        }
         display()
     }
 
-    private fun openTitle(m: TmdbTitle,tv: Boolean) {
+    private val failedPage=mutableMapOf<String,Int>()
+    private fun requestPage(name: String,index: Int,move: Boolean=true) {
+        val pager=catalogues[name] ?: return
+        if (!loading.add(name)) return
+        errors.remove(name)
+        failedPage[name]=index
+        val generation=version
+        jobs+=workerPool.submit {
+            val page=runCatching { pager.page(index) }.getOrNull()
+            runOnUiThread {
+                if (generation!=version || isFinishing) return@runOnUiThread
+                loading.remove(name)
+                if (page!=null) posters[name]=page else errors.add(name)
+                if (!choosing) display(if (move && selected==name && page!=null) name else null)
+            }
+        }
+        if (move) display()
+    }
+
+    private fun information(m: MediaItem) {
+        val anime=m.id.substringAfter("anilist:","").toIntOrNull()
+        val series=m.kind==ItemKind.SHOW && m.animeFormat!="MOVIE"
+        val details=listOf(m.subtitle,m.tags.joinToString(" · "),m.description).filter { it.isNotBlank() }
+        AlertDialog.Builder(this).setTitle(m.title).setMessage(details.joinToString("\n\n"))
+            .setOnKeyListener(RemoteGuard()).setNegativeButton("Back",null)
+            .setPositiveButton(if (series) "Browse episodes" else "Open film") { _,_ ->
+                if (anime!=null) startActivity(AnimeMappingActivity.request(this,AnimeTitle(anime,m.title,m.description,
+                    m.subtitle,m.posterUrl,m.backdropUrl,m.tags,m.total,m.next,m.unaired,m.romaji,m.malId,
+                    m.year,m.airingAt,m.animeFormat,m.animeStatus)))
+                else openTitle(m,series)
+            }.show()
+    }
+
+    private fun openTitle(m: MediaItem,tv: Boolean) {
+        val tmdbId=m.tmdbId ?: return
         choosing = true
-        load("Looking up the edition…",{ runCatching { tmdb.title(m.id,null,tv) }.getOrNull() }) { detail ->
+        load("Looking up the edition…",{ runCatching { tmdb.title(tmdbId,null,tv) }.getOrNull() }) { detail ->
             choosing = false
             display()
             val id = detail?.imdbId
-            if (detail==null || id==null) startActivity(TitleRecoveryActivity.request(this,discoveryItem(m,tv)))
+            if (detail==null || id==null) startActivity(TitleRecoveryActivity.request(this,m))
             else {
                 val t = PlaybackTitle(detail.title,detail.year,id,releaseYear=detail.year.toIntOrNull(),tmdbId=detail.id,released=detail.released)
                 val target = if (tv) TraktActivity.showIntent(this,t,detail.id) else TitleSourcesActivity.intent(this,t)
@@ -327,11 +360,48 @@ internal class SearchActivity : ServiceScreen() {
     }
 
     private fun display(changed: String?=null) {
-        val waiting = results.values.count { it==null }
+        val waiting = results.values.count { it==null } + loading.size
+        val page=posters[selected]
+        fun tag(m: MediaItem)="poster/$selected/${m.id}"
+        val restore=if (changed==selected) page?.items?.firstOrNull()?.let(::tag)
+            else changed?.let { results[it]?.getOrNull(pages[it] ?: 0)?.key }
         screen("Results for “$term”",if (waiting>0) "Still searching $waiting sections…" else "Choose a result or change the search.",
-            changed?.let { results[it]?.getOrNull(pages[it] ?: 0)?.key } ?: currentFocus?.tag as? String) {
+            restore ?: currentFocus?.tag as? String) {
             action("Change search") { edit() }
-            if (waiting==0 && results.values.all { it.isNullOrEmpty() }) note(if (liveOnly)
+            if (catalogues.isNotEmpty()) {
+                val tabs=tv.row()
+                val buttons=catalogues.keys.map { name ->
+                    val count=posters[name]
+                    val badge=when {
+                        name in loading -> "…"
+                        name in errors -> "Retry"
+                        count==null -> ""
+                        else -> "${count.items.size}"+if (count.more) "+" else ""
+                    }
+                    val button=tv.control("$name   $badge",name==selected)
+                    register(button,"tab/$name")
+                    button.setOnClickListener {
+                        selected=name
+                        if (name in errors) requestPage(name,failedPage[name] ?: 0) else display()
+                    }
+                    tabs.addView(button,tv.wrap().apply { marginEnd=tv.dp(8) })
+                    button
+                }
+                registerRow(buttons)
+                addView(tabs,tv.wrap().apply { topMargin=tv.dp(10) })
+                if (selected in errors) note("$selected · Unavailable. Select the tab to retry.")
+                if (page!=null) {
+                    note("${page.source}   ·   Page ${page.index+1}"+if (page.items.isEmpty()) "   ·   No matches" else "")
+                    posterWall(this,tv,requireNotNull(marks),page.items) { card,m ->
+                        register(card,tag(m))
+                        card.setOnClickListener { if (!choosing) information(m) }
+                    }.forEach(::registerRow)
+                    if (page.index>0) action("Previous page","posters:previous") { requestPage(selected,page.index-1) }
+                    if (page.retry) action("Retry loading page","posters:retry") { requestPage(selected,page.index) }
+                    else if (page.more) action("Next page","posters:next") { requestPage(selected,page.index+1) }
+                }
+            }
+            if (waiting==0 && catalogues.isEmpty() && results.values.all { it.isNullOrEmpty() }) note(if (liveOnly)
                 "No matches in $groupLabel. Choose Change search to save channels or update programme listings." else "No matches. Try a shorter title or check your saved catalogues.")
             for ((name,list) in results) {
                 if (name in errors) note("$name · Unavailable")
@@ -354,6 +424,8 @@ internal class SearchActivity : ServiceScreen() {
         cancelRequest()
         choosing = false
         if (browsing && !isFinishing) {
+            errors.addAll(loading)
+            loading.clear()
             results.filterValues { it==null }.keys.toList().forEach { errors.add(it); results[it]=emptyList() }
             display()
         }

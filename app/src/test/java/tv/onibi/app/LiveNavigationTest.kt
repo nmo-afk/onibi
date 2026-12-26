@@ -58,7 +58,11 @@ internal class LiveNavigationTest {
             val text=labels(host.window.decorView)
             assertTrue(text.none { it.contains("My Sports") })
             assertEquals(1,text.count { it=="Sports" })
-            assertNotNull(host.item("group:42"))
+            assertTrue(requireNotNull(host.item("group:42")).performClick())
+            val timeline=shadowOf(host).nextStartedActivity
+            assertEquals(TimelineActivity::class.java.name,timeline.component?.className)
+            assertEquals("42",timeline.getStringExtra("group"))
+            assertEquals("Sports",timeline.getStringExtra("group_name"))
             assertTrue(requireNotNull(host.item("Search channels and programmes")).performClick())
             val search=shadowOf(host).nextStartedActivity
             assertEquals(SearchActivity::class.java.name,search.component?.className)

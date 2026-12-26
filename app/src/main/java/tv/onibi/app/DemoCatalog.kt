@@ -155,6 +155,7 @@ object DemoCatalog {
                 landscape("Next Episodes", waterNext, signalNext),
                 poster("In Progress", signal, valley, water),
                 poster("TV Shows Watchlist", town, water, valley),
+                tile("Providers", category("tv","Coastline"), category("tv","Meridian")),
                 tile("Networks", category("tv", "Coastline"), category("tv", "Meridian"), category("tv", "Fieldwork")),
                 tile("Genres", category("tv", "Mystery"), category("tv", "Drama"),
                     category("tv", "Science Fiction"), category("tv", "Documentary")),

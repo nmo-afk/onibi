@@ -100,7 +100,7 @@ internal class XtreamActivity : ServiceScreen() {
         guideStart = null
         group = null
         channel = null
-        screen("Live TV", "Xtream channel groups", restore) {
+        screen("Live TV", "Select a group for the guide   ·   Menu for the channel list", restore) {
             action("Search channels and programmes") { startActivity(liveSearch("Xtream")) }
             action("TV guide   ·   All channels") { timeline(null) }
             action("Download guide and channel list") { importAll() }
@@ -113,7 +113,10 @@ internal class XtreamActivity : ServiceScreen() {
             }
             action("Backup live TV server") { startActivity(Intent(this@XtreamActivity,BackupActivity::class.java)) }
             for (item in groups) {
-                action(item.name, groupKey(item)) { loadChannels(item) }
+                liveCategory(item.name,groupKey(item),{
+                    if (item.id==FAVOURITE_GROUP && favourites.isEmpty()) loadChannels(item)
+                    else timeline(item)
+                }) { loadChannels(item) }
             }
             disconnect()
         }

@@ -143,7 +143,8 @@ internal class TimelineActivity : ServiceScreen() {
             logoPage=-1
             stations = list
             if (list.isEmpty()) {
-                status = "No saved channels. Choose another group."
+                status = if (starred || ids!=null) "Use Menu in any guide to add a favourite."
+                    else "No saved channels. Choose another group or refresh your playlist."
                 grid.invalidate()
             } else {
                 if (selected != null) list.indexOfFirst { it.id == selected }.takeIf { it>=0 }?.let { index=it }

@@ -34,10 +34,18 @@ class MainActivity : BrowsingActivity() {
         data object Home : Page
         data object Live : Page
         data class Detail(val item: MediaItem, val checked: Boolean = false) : Page
-        data class Category(val item: MediaItem,var titles: List<MediaItem>?=null,var failed: Boolean=false,
-            var loading: Boolean=false) : Page
-        data class Search(var query: String = "", var catalogueResults: List<MediaItem>? = null) : Page
+        class Category(val item: MediaItem,val wall: Wall=Wall()) : Page
+        class Search(var query: String = "",var wall: Wall?=null) : Page
     }
+
+    private class Wall {
+        var pager: CataloguePager?=null
+        var result: PosterPage?=null
+        var requested=0
+        var loading=false
+        var failed=false
+    }
+    private lateinit var marks: CardMarks
 
     private data class BackEntry(val page: Page, val focusKey: String?, val shelf: ShelfFocus? = null)
 
@@ -106,6 +114,7 @@ class MainActivity : BrowsingActivity() {
         super.onCreate(savedInstanceState)
         BrowsePerformance.configure(this)
         tv = TvStyle(this)
+        marks=CardMarks(this)
         val start = getSharedPreferences("onibi_settings",MODE_PRIVATE).getString("start_tab","tv")
         section = DemoCatalog.sections.firstOrNull { it.id == DemoCatalog.homeId(start) } ?: section
         savedInstanceState?.let { saved ->
@@ -124,6 +133,7 @@ class MainActivity : BrowsingActivity() {
     override fun onResume() {
         super.onResume()
         BrowsePerformance.observe(window)
+        marks=CardMarks(this).also { it.update(accountShelves()) }
         reminderHandler.post(due)
         val revision = HomeLayout(this).revision
         if (revision!=layoutRevision) {
@@ -200,10 +210,11 @@ class MainActivity : BrowsingActivity() {
         }
     }
 
-    private fun open(destination: Page) {
+    private fun open(destination: Page,origin: View?=null) {
         pageRequest?.cancel(true)
-        (page as? Page.Category)?.loading=false
-        backStack.addLast(BackEntry(page, currentFocus?.tag as? String, shelfFocus()))
+        (page as? Page.Category)?.wall?.loading=false
+        (page as? Page.Search)?.wall?.loading=false
+        backStack.addLast(BackEntry(page, (origin ?: screen.findFocus() ?: currentFocus)?.tag as? String, shelfFocus()))
         val spotlight = homeSpotlight
         val update = updateHome
         if (page == Page.Home && spotlight != null && update != null) {
@@ -477,11 +488,25 @@ class MainActivity : BrowsingActivity() {
 
         val generation = remoteGeneration
         val view = focusViews[restoreFocus] ?: resolveFocus(restoreShelf) ?: default
-        screen.post {
-            if (this.screen !== screen || generation != remoteGeneration || !view.isAttachedToWindow) return@post
+        fun focusAfterLayout() {
+            if (this.screen !== screen || generation!=remoteGeneration || !view.isAttachedToWindow || nowPlayingFocused()) return
+            val bounds=Rect(0,0,view.width,view.height)
+            if (current is Page.Category || current is Page.Search) {
+                // An off-screen poster must be visible before ScrollView restores focus.
+                val target=Rect(bounds)
+                scroll.offsetDescendantRectToMyCoords(view,target)
+                scroll.scrollTo(0,(target.bottom-scroll.height+tv.dp(12)).coerceAtLeast(0))
+            }
             view.requestFocus()
-            view.requestRectangleOnScreen(Rect(0, 0, view.width, view.height), true)
+            view.requestRectangleOnScreen(bounds,true)
         }
+        if (view.isLaidOut) screen.post { focusAfterLayout() }
+        else screen.addOnLayoutChangeListener(object: View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View,l: Int,t: Int,r: Int,b: Int,ol: Int,ot: Int,or: Int,ob: Int) {
+                v.removeOnLayoutChangeListener(this)
+                v.post { focusAfterLayout() }
+            }
+        })
     }
 
     private fun navigation(parent: LinearLayout): List<View> {
@@ -559,8 +584,7 @@ class MainActivity : BrowsingActivity() {
         controls += refresh
         if (!anime) controls += bind(tv.control("Watch later"),"home:later") { library("later") }
         controls += bind(tv.control(if (anime) "Search Anime" else "Search"),"search:quick") {
-            if (anime) startActivity(Intent(this,SearchActivity::class.java).putExtra("anime_only",true))
-            else open(Page.Search())
+            open(Page.Search())
         }
         val shortcutsRow=shortcutRow()
         controls += bind(tv.control("TorBox"),"home:torbox") { startActivity(Intent(this,TorBoxActivity::class.java)) }
@@ -585,21 +609,49 @@ class MainActivity : BrowsingActivity() {
         val cards = MutableList<List<View>>(slots.size) { emptyList() }
         homeCards = cards
         val media = mutableMapOf<View, MediaItem>()
+        var featuredId: String?=null
+        fun picks()=accountShelves()?.let {
+            (listOfNotNull(it.spotlight)+it.featured).distinctBy { entry -> entry.id }
+        }.orEmpty()
         fun spotlight() {
             val data = accountShelves()
             if (loading()) {
                 val placeholder = MediaItem("loading", tabLabel(section), "", "Loading titles and artwork…", ItemKind.CATEGORY)
                 hero.show(placeholder, "Spotlight", false)
             } else {
-                val item = data?.spotlight
+                val choices=picks()
+                val index=choices.indexOfFirst { it.id==featuredId }.coerceAtLeast(0)
+                val item=choices.getOrNull(index)
                 if (item == null) {
                     val offline = section.id in loadFailures
                     hero.show(MediaItem("setup", if (offline) "Catalogue unavailable" else "Welcome to Onibi", "",
                         if (offline) "Try Refresh or press Menu to open your saved titles, files and TV channels."
                         else "Connect your catalogue and playback services. Press Menu for your library, files and TV apps.",
                         ItemKind.CATEGORY),tabLabel(section),false)
-                } else hero.show(decorated(item),"Spotlight  ·  ${data.source}",false)
+                } else {
+                    featuredId=item.id
+                    hero.action.text=if (choices.size>1) "‹   Details    ${index+1} / ${choices.size}   ›" else "Details"
+                    val target=decorated(item)
+                    hero.show(target,"Spotlight  ·  ${data?.source.orEmpty()}",false)
+                    marks.draw(tv,hero.shell,target)
+                }
             }
+        }
+        hero.action.setOnKeyListener { _,code,event ->
+            val step=when (code) {
+                KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                else -> return@setOnKeyListener false
+            }
+            val choices=picks()
+            if (choices.size<2) return@setOnKeyListener false
+            if (event.action==KeyEvent.ACTION_DOWN) {
+                val index=choices.indexOfFirst { it.id==featuredId }.coerceAtLeast(0)
+                featuredId=choices[(index+choices.size+step)%choices.size].id
+                spotlight()
+                checkArtwork?.let { screen.removeCallbacks(it); screen.postDelayed(it,140) }
+            }
+            true
         }
         val artCheck = Runnable {
             if (homeSpotlight === hero && !isDestroyed) requestVisibleArtwork(media, hero)
@@ -653,6 +705,7 @@ class MainActivity : BrowsingActivity() {
 
         updateHome = {
             val data = accountShelves()
+            marks.update(data)
             val saved = shelfFocus()
             val focus = currentFocus
             val waiting = loading()
@@ -739,6 +792,7 @@ class MainActivity : BrowsingActivity() {
                                 }
                                 if (focused && homeSpotlight === hero) {
                                     val target = decorated(entry)
+                                    marks.draw(tv,hero.shell,target)
                                     hero.show(target, target.reason ?: "${next.title}  ·  ${start + column + 1} / ${all.size}", true)
                                     if (!scroll.isLayoutRequested) alignRow()
                                     deferArt()
@@ -748,6 +802,7 @@ class MainActivity : BrowsingActivity() {
                     }
                 }
             }
+            media.forEach { (v,item) -> if (v is FrameLayout) marks.draw(tv,v,item) }
             rows.clear()
             rows += listOf(hero.action)
             rows += controls
@@ -802,15 +857,15 @@ class MainActivity : BrowsingActivity() {
             tmdbId=item.tmdbId ?: details.tmdbId,tags=details.tags,year=item.year ?: details.year)
     }
 
-    private fun requestVisibleArtwork(media: Map<View, MediaItem>, hero: HomeSpotlight) {
+    private fun requestVisibleArtwork(media: Map<View, MediaItem>, hero: HomeSpotlight?) {
         if (section.id.startsWith("anime-") || currentConnection?.substringAfter('/')?.isBlank() != false) return
         val visible = Rect()
         val targets = buildList {
-            hero.displayed?.let { add(it) }
+            hero?.displayed?.let { add(it) }
             media[currentFocus]?.let { add(it) }
             media.forEach { (view, item) -> if (view.getGlobalVisibleRect(visible)) add(item) }
         }.filter { it.fromAccount && it.posterUrl == null && it.backdropUrl == null &&
-            (it.tmdbId != null || it.imdbId != null) }.distinctBy { it.id }.take(12)
+            (it.tmdbId != null || it.imdbId != null) }.distinctBy { it.id }.take(if (hero==null) 35 else 12)
         val ids = targets.map { it.id }.toSet()
         pendingArt.keys.filterNot(ids::contains).forEach { pendingArt.remove(it)?.cancel(true) }
         for (item in targets) {
@@ -832,13 +887,16 @@ class MainActivity : BrowsingActivity() {
                             pendingArt[item.id] !== this || section.id != sectionId) return@runOnUiThread
                         pendingArt.remove(item.id)
                         val updated = get()
-                        resolvedArt[item.id] = updated
+                        if (updated.posterUrl!=null || updated.backdropUrl!=null) {
+                            if (resolvedArt.size>=250) resolvedArt.remove(resolvedArt.keys.first())
+                            resolvedArt[item.id] = updated
+                        }
                         if (homeSpotlight !== hero) {
                             checkArtwork?.let { screen.post(it) }
                             return@runOnUiThread
                         }
                         bindMissingArtwork(media, updated)
-                        if (hero.displayed?.id == updated.id && (media[currentFocus]?.id ?: accountShelves()?.spotlight?.id) == updated.id) {
+                        if (hero!=null && hero.displayed?.id == updated.id) {
                             val focus = shelfFocus()
                             val label = if (focus == null) "Spotlight  ·  ${accountShelves()?.source.orEmpty()}"
                                 else {
@@ -898,7 +956,7 @@ class MainActivity : BrowsingActivity() {
             ellipsize = TextUtils.TruncateAt.END
         }
         description.addView(sectionName)
-        val name = tv.label(item.title, 41, bold = true).apply {
+        val name = tv.label(item.title, 34, bold = true).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -917,7 +975,10 @@ class MainActivity : BrowsingActivity() {
         }
         val rating = item.rating?.takeIf { it > 0.0 }?.let { String.format(Locale.ROOT, "★ %.1f", it) }
         val subtitle = listOfNotNull(item.subtitle.takeIf(String::isNotBlank), rating).joinToString("  ·  ")
-        description.addView(tv.label(subtitle, 15, tv.muted, true),
+        description.addView(tv.label(subtitle, 15, tv.muted, true).apply {
+            maxLines=1
+            ellipsize=TextUtils.TruncateAt.END
+        },
             tv.wrap().apply { topMargin = tv.dp(5) })
         description.addView(tv.label(item.description, 15).apply {
             maxLines = 3
@@ -977,7 +1038,20 @@ class MainActivity : BrowsingActivity() {
             }
         }
         content.addView(feature.shell, fullWidth(tv.dp(306)))
+        marks.draw(tv,feature.shell,item)
         rows += listOf(feature.action)
+        if (item.description.isNotBlank()) {
+            val info=bind(tv.control("Full information"),"detail:info") {
+                val details=listOfNotNull(item.subtitle,item.year?.toString(),item.network,item.certificate,
+                    item.language,item.tags.joinToString(" · "),item.rating?.let { String.format(Locale.ROOT,"★ %.1f",it) })
+                    .filter { it.isNotBlank() }.distinct().joinToString("  ·  ")
+                android.app.AlertDialog.Builder(this).setTitle(item.title)
+                    .setMessage(listOf(details,item.description).filter { it.isNotBlank() }.joinToString("\n\n"))
+                    .setPositiveButton("Close",null).setOnKeyListener(RemoteGuard()).show()
+            }
+            content.addView(info,tv.wrap().apply { topMargin=tv.dp(10) })
+            rows += listOf(info)
+        }
         if (playable != null && item.kind != ItemKind.SHOW) {
             val manual = bind(tv.control("Choose a source"), "detail:manual") {
                 startActivity(TitleSourcesActivity.intent(this, playable, manual = true).withDiscovery(item))
@@ -1034,164 +1108,128 @@ class MainActivity : BrowsingActivity() {
 
     private fun category(content: LinearLayout,rows: MutableList<List<View>>,current: Page.Category): View {
         val item=current.item
-        val chart=item.id.startsWith("chart/")
-        val genre=section.id.startsWith("anime-") && item.id.startsWith("genre:")
-        val local=if (chart) emptyList() else HomeCollections.matching(item,sectionMedia())
         heading(content,item.title,item.description)
-        fun fetchAnime() {
-            if (current.loading) return
-            current.loading=true
-            current.failed=false
-            pageRequest?.cancel(true)
-            val connection=shelfLoader.connectionKey(section.id)
-            pageRequest=metadataThread.submit {
-                val result=runCatching { shelfLoader.animeCollection(item.title,genre) }
-                runOnUiThread {
-                    if (isDestroyed || isFinishing || page!==current) return@runOnUiThread
-                    current.loading=false
-                    current.titles=result.getOrNull()?.takeIf { connection==shelfLoader.connectionKey(section.id) }
-                    current.failed=current.titles==null
-                    render(currentFocus?.tag as? String)
-                }
-            }
+        return wall(content,rows,current,current.wall) {
+            shelfLoader.collection(section.id,item,null,HomeCollections.matching(item,sectionMedia()))
         }
-        if (chart && current.titles==null && !current.failed) {
-            fetchAnime()
-            return emptyPage(content,rows,"Loading AniList…")
-        }
-        if ((genre && current.titles==null) || current.failed) {
-            val button=bind(tv.control(if (current.failed) "Retry AniList" else "Browse more on AniList"),"category:online") {
-                if (current.loading) return@bind
-                if (current.failed && chart) {
-                    current.failed=false
-                    render()
-                } else {
-                    (focusViews["category:online"] as? TextView)?.text="Loading AniList…"
-                    fetchAnime()
-                }
-            }
-            content.addView(button,tv.wrap().apply { topMargin=tv.dp(10) })
-            rows+=listOf(button)
-        }
-        if (local.isNotEmpty()) rows+=mediaRow(content,"On your shelves",local,RowStyle.POSTER,"category")
-        current.titles?.let { results ->
-            val shown=local.map { it.id }.toSet()
-            val new=results.filterNot { it.id in shown }
-            if (new.isNotEmpty()) rows+=mediaRow(content,"AniList",new,RowStyle.POSTER,"category:anilist")
-            else if (local.isNotEmpty()) content.addView(tv.label("All matching titles are already on your shelves.",15,tv.muted))
-        }
-        if (rows.isEmpty()) return emptyPage(content,rows,"No matching titles in this category.")
-        return rows.first().first()
     }
 
-    private fun search(content: LinearLayout, navigation: List<View>, page: Page.Search): View {
-        val metadata = shelfLoader.metadataConnection.takeIf { section.id in listOf("tv", "movies") }
-        val isTv = section.id == "tv"
-        val description = if (metadata != null) "Search the TMDb catalogue" else "Search titles in this section"
-        heading(content, "Search ${tabLabel(section)}", description)
-        val field = EditText(this).apply {
+    @Suppress("DEPRECATION")
+    private fun wall(content: LinearLayout,rows: MutableList<List<View>>,owner: Page,model: Wall,
+                     create: ()->CataloguePager): View {
+        val result=model.result
+        val host=screen
+        val token=currentConnection
+        fun load(index: Int) {
+            if (model.loading || page!==owner) return
+            model.loading=true
+            model.failed=false
+            model.requested=index
+            val pager=model.pager ?: create().also { model.pager=it }
+            pageRequest?.cancel(true)
+            val status=tv.label("Loading page ${index+1}…",15,tv.accent)
+            content.addView(status,tv.wrap())
+            pageRequest=metadataThread.submit {
+                val answer=try { pager.page(index) } catch (_: InterruptedException) { return@submit }
+                    catch (_: Exception) { null }
+                if (!Thread.currentThread().isInterrupted) runOnUiThread {
+                    if (isDestroyed || isFinishing || page!==owner || screen!==host || !model.loading) return@runOnUiThread
+                    model.loading=false
+                    model.failed=answer==null || token!=shelfLoader.connectionKey(section.id)
+                    if (!model.failed) model.result=answer
+                    render(if (model.failed) "wall:retry" else null)
+                }
+            }
+        }
+        fun button(label: String,key: String,page: Int)=bind(tv.control(label),"wall:$key") { load(page) }
+        if (result==null && !model.failed) {
+            val back=bind(tv.control("Back"),"wall:back") { onBackPressed() }
+            content.addView(back,tv.wrap().apply { topMargin=tv.dp(9) })
+            rows+=listOf(back)
+            load(0)
+            return back
+        }
+        if (result!=null) {
+            val sub="Page ${result.index+1}    ·    ${result.source}    ·    ${result.items.size} titles"
+            content.addView(tv.label(sub,15,tv.muted),tv.wrap().apply { topMargin=tv.dp(8) })
+        }
+        val media=linkedMapOf<View,MediaItem>()
+        val grid=posterWall(content,tv,marks,result?.items.orEmpty().map(::decorated)) { card,item ->
+            media[card]=item
+            bind(card,"wall:${result?.index}:${item.id}") {
+                // Window focus can move to the IME or a dialog before Back is dispatched.
+                if (!model.loading) open(Page.Detail(decorated(item)),card)
+            }
+        }
+        rows.addAll(grid)
+        if (media.isNotEmpty()) {
+            val check=Runnable { if (screen===host && page===owner && !isDestroyed) requestVisibleArtwork(media,null) }
+            checkArtwork=check
+            (content.parent as ScrollView).setOnScrollChangeListener { _,_,_,_,_ ->
+                host.removeCallbacks(check)
+                host.postDelayed(check,140)
+            }
+            host.post(check)
+        }
+        val actions=mutableListOf<View>()
+        if (result!=null && result.index>0) actions+=button("Previous page","prev",result.index-1)
+        if (model.failed || result?.retry==true) {
+            content.addView(tv.label("Couldn’t finish loading this page.",15,tv.accent))
+            actions+=button("Retry","retry",model.requested)
+        } else if (result?.more==true) actions+=button("Next page","next",result.index+1)
+        if (actions.isNotEmpty()) {
+            val bar=tv.row()
+            for (v in actions) bar.addView(v,tv.wrap().apply { marginEnd=tv.dp(12) })
+            content.addView(bar,fullWidth(WRAP_CONTENT).apply { topMargin=tv.dp(14) })
+            rows+=actions
+            if (grid.isEmpty()) return actions.first()
+        }
+        return grid.firstOrNull()?.firstOrNull() ?: emptyPage(content,rows,"No matching titles")
+    }
+
+    private fun search(content: LinearLayout,navigation: List<View>,current: Page.Search): View {
+        heading(content,"Search ${tabLabel(section)}",if (section.id.startsWith("anime-")) "AniList" else
+            if (shelfLoader.metadataConnection!=null) "TMDb catalogue" else "Your saved titles")
+        val field=EditText(this).apply {
             setSingleLine()
             setTextColor(tv.text)
             setHintTextColor(tv.muted)
-            background = tv.shape(tv.panel, 12, tv.accent)
-            setPadding(tv.dp(15), 0, tv.dp(15), 0)
+            background=tv.shape(tv.panel,12,tv.accent)
+            setPadding(tv.dp(15),0,tv.dp(15),0)
             setTextSize(18f)
-            hint = if (metadata != null) "Title" else "Title, genre or episode"
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setText(page.query)
+            hint="Title"
+            imeOptions=EditorInfo.IME_ACTION_SEARCH
+            setText(current.query)
             setSelection(length())
         }
-        bind(field, "search:field")
-        content.addView(field, LinearLayout.LayoutParams(tv.dp(430), tv.dp(48)).apply { topMargin = tv.dp(16) })
-        val searchButton = if (metadata == null) null else bind(tv.control("Search TMDb"), "search:submit")
-        if (searchButton != null) content.addView(searchButton, tv.wrap().apply { topMargin = tv.dp(9) })
-        val status = tv.label("", 15, tv.muted).apply { visibility = View.GONE }
-        content.addView(status, fullWidth(WRAP_CONTENT).apply { topMargin = tv.dp(9) })
-        val results = tv.column()
-        content.addView(results, fullWidth(WRAP_CONTENT))
-        val prefix = "search:result"
-        fun updateResults() {
-            focusViews.keys.removeAll { it.startsWith(prefix) }
-            results.removeAllViews()
-            val query = page.query.trim()
-            val matches = if (metadata != null) page.catalogueResults else sectionMedia().filter { media ->
-                media.title.contains(query, ignoreCase = true) ||
-                    media.subtitle.contains(query, ignoreCase = true) ||
-                    media.tags.any { it.contains(query, ignoreCase = true) }
-            }
-            val items = if (matches == null) {
-                emptyList()
-            } else if (matches.isEmpty()) {
-                results.addView(tv.label("No titles match your search.", 16, tv.muted),
-                    tv.wrap().apply { topMargin = tv.dp(18) })
-                emptyList()
-            } else {
-                mediaRow(results, "Results", matches, RowStyle.POSTER, prefix)
-            }
-            linkFocus(navigation, listOf(listOf(field), listOfNotNull(searchButton), items))
-        }
-        var searchGeneration = 0
-        fun showStatus(value: String) {
-            status.text = value
-            status.visibility = if (value.isBlank()) View.GONE else View.VISIBLE
-        }
-        fun find() {
-            val query = page.query.trim()
-            if (query.isBlank()) {
-                showStatus("Enter a title to search.")
-                return
-            }
-            val input = remoteGeneration
-            val generation = ++searchGeneration
+        bind(field,"search:field")
+        fun submit() {
+            val term=field.text.toString().trim().take(120)
+            if (term.isEmpty()) { field.requestFocus(); return }
+            (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(field.windowToken,0)
             pageRequest?.cancel(true)
-            page.catalogueResults = null
-            updateResults()
-            showStatus("Searching TMDb…")
-            pageRequest = metadataThread.submit {
-                val result = runCatching { shelfLoader.searchMetadata(query, isTv) }
-                runOnUiThread {
-                    if (isDestroyed || isFinishing || this.page !== page || generation != searchGeneration ||
-                        !content.isAttachedToWindow
-                    ) return@runOnUiThread
-                    if (shelfLoader.metadataConnection != metadata) {
-                        showStatus("Reopen search with the current TMDb connection.")
-                        return@runOnUiThread
-                    }
-                    result.onSuccess {
-                        showStatus("")
-                        page.catalogueResults = it
-                        updateResults()
-                        if (input == remoteGeneration && (currentFocus === field || currentFocus === searchButton)) {
-                            focusViews.values.firstOrNull { (it.tag as? String)?.startsWith(prefix) == true }?.requestFocus()
-                        }
-                    }.onFailure {
-                        showStatus((it as? ServiceError)?.message ?: "TMDb search couldn’t finish. Try again.")
-                    }
-                }
+            current.query=term
+            current.wall=Wall()
+            render()
+        }
+        field.setOnEditorActionListener { _,action,_ ->
+            if (action==EditorInfo.IME_ACTION_SEARCH || action==EditorInfo.IME_ACTION_DONE) { submit(); true } else false
+        }
+        val bar=tv.row()
+        bar.addView(field,LinearLayout.LayoutParams(tv.dp(420),tv.dp(48)))
+        val button=bind(tv.control("Search"),"search:submit",::submit)
+        bar.addView(button,tv.wrap().apply { marginStart=tv.dp(14) })
+        content.addView(bar,fullWidth(WRAP_CONTENT).apply { topMargin=tv.dp(12) })
+        val rows=mutableListOf<List<View>>(listOf(field,button))
+        val focus=current.wall?.let {
+            wall(content,rows,current,it) {
+                shelfLoader.collection(section.id,null,current.query,sectionMedia().filter { m ->
+                    searchText(m.title).contains(searchText(current.query))
+                })
             }
         }
-        searchButton?.setOnClickListener { find() }
-        updateResults()
-        field.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                page.query = s?.toString().orEmpty()
-                searchGeneration++
-                pageRequest?.cancel(true)
-                page.catalogueResults = null
-                showStatus("")
-                updateResults()
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-        field.setOnEditorActionListener { _, action, _ ->
-            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
-            getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(field.windowToken, 0)
-            if (metadata != null) find()
-            else focusViews.values.firstOrNull { (it.tag as? String)?.startsWith(prefix) == true }?.requestFocus()
-            true
-        }
-        return field
+        linkFocus(navigation,rows)
+        return focus ?: field
     }
 
     private fun live(content: LinearLayout, rows: MutableList<List<View>>): View {
@@ -1338,7 +1376,14 @@ class MainActivity : BrowsingActivity() {
             clipToOutline = true
             tv.focusOutline(this, 12)
             if (style==RowStyle.TILE && (item.kind==ItemKind.CATEGORY || item.kind==ItemKind.SEARCH)) {
-                addView(CollectionArt(this@MainActivity,item),FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+                val logo=CatalogueBrands.logo(item)
+                if (logo.choices.isEmpty()) addView(CollectionArt(this@MainActivity,item),FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
+                else addView(TmdbArtworkView(this@MainActivity,logo,ArtRole.LOGO).apply {
+                    scaleType=ImageView.ScaleType.FIT_CENTER
+                },
+                    FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT,Gravity.TOP).apply {
+                        topMargin=tv.dp(6); bottomMargin=tv.dp(36)
+                    })
             } else if (images.choices.isNotEmpty()) {
                 addView(TmdbArtworkView(this@MainActivity, images), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
@@ -1347,17 +1392,13 @@ class MainActivity : BrowsingActivity() {
                     GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.TRANSPARENT, 0x09100d16, 0x3a100d16, 0xfb100d16.toInt())
                 )
             }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            if (style!=RowStyle.TILE && (item.progressPercent!=null || item.released==false || item.rating?.let { it>=7.0 }==true)) {
-                val badge=when {
-                    item.progressPercent!=null -> "${item.progressPercent.toInt()}%"
-                    item.released==false -> "Upcoming"
-                    else -> String.format(Locale.ROOT,"★ %.1f",item.rating)
-                }
+            if (style!=RowStyle.TILE && item.rating?.let { it>=7.0 }==true) {
+                val badge=String.format(Locale.ROOT,"★ %.1f",item.rating)
                 addView(tv.label(badge,11,tv.text,true).apply {
                     background=tv.shape(0xdf161321.toInt(),6)
                     setPadding(tv.dp(6),tv.dp(3),tv.dp(6),tv.dp(3))
-                }, FrameLayout.LayoutParams(WRAP_CONTENT,WRAP_CONTENT,Gravity.TOP or Gravity.END).apply {
-                    topMargin=tv.dp(8); marginEnd=tv.dp(8)
+                }, FrameLayout.LayoutParams(WRAP_CONTENT,WRAP_CONTENT,Gravity.TOP or Gravity.START).apply {
+                    topMargin=tv.dp(8); marginStart=tv.dp(8)
                 })
             }
             val labels = tv.column().apply { setPadding(tv.dp(12), tv.dp(9), tv.dp(12), tv.dp(11)) }
@@ -1372,16 +1413,8 @@ class MainActivity : BrowsingActivity() {
                 }, tv.wrap().apply { topMargin = tv.dp(4) })
             }
             addView(labels, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-            item.progressPercent?.takeIf { it > 0 }?.let { percent ->
-                addView(android.widget.ProgressBar(this@MainActivity,null,android.R.attr.progressBarStyleHorizontal).apply {
-                    max = 1000
-                    progress = (percent.coerceIn(0.0,100.0)*10).toInt()
-                    progressTintList = android.content.res.ColorStateList.valueOf(tv.accent)
-                }, FrameLayout.LayoutParams(MATCH_PARENT,tv.dp(5),Gravity.BOTTOM).apply {
-                    bottomMargin=tv.dp(5); marginStart=tv.dp(10); marginEnd=tv.dp(10)
-                })
-            }
-            contentDescription = listOf(item.title, item.subtitle).filter { it.isNotBlank() }.joinToString(", ")
+            marks.draw(tv,this,item)
+            contentDescription = listOf(item.title,item.subtitle,marks.state(item)?.state.orEmpty()).filter { it.isNotBlank() }.joinToString(", ")
             bind(this, key) { select(decorated(item)) }
         }
     }
@@ -1393,10 +1426,6 @@ class MainActivity : BrowsingActivity() {
                 "torbox" -> startActivity(Intent(this,TorBoxActivity::class.java))
                 else -> library(name)
             }
-            return
-        }
-        if (item.kind==ItemKind.SEARCH && section.id.startsWith("anime-")) {
-            startActivity(Intent(this,SearchActivity::class.java).putExtra("anime_only",true))
             return
         }
         open(when (item.kind) {

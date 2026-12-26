@@ -1,5 +1,14 @@
 # Onibi — Changelog
 
+## 1.0.7-step08 · 26 December 2026 · Poster pages, pause controls and guide navigation
+
+- Browse TV series, movies and anime in seven columns. Turn pages after 49 results and return to the selected title after reading its full description.
+- Move through Spotlight with Left and Right. Show viewing progress, provider and network artwork and prioritize discovery rows in the default layouts.
+- Open the player controls on pause and keep Up Next out of the way while paused.
+- Open the timeline directly from a channel group. Use Menu for its channel list. Try guide and broadcaster images if a channel logo is missing.
+
+[Step 8 changes, testing and packages](BUILD_1.0.7-step08.md)
+
 ## 1.0.7-step07 · 26 December 2026 · Saved Live TV data and remote navigation
 
 - Update Step 10.2 in place. Press Rewind from any browsing list to focus Now Playing. Down returns to the previous row.

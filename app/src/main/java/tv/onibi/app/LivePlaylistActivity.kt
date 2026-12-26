@@ -223,7 +223,7 @@ internal class LivePlaylistActivity : ServiceScreen() {
                 note(LiveRefresh.status(this@LivePlaylistActivity,p.scope))
                 action("Channel guide") { guide() }
                 action("All channels") { browse("all") }
-                action("Favourites") { browse("favourites") }
+                liveCategory("Favourites","favourites",{ guide(favourites=true) }) { browse("favourites") }
                 action("Groups") { groups() }
                 categoryManager(p.scope)
                 action("Search this playlist and guide") { startActivity(liveSearch("M3U")) }
@@ -268,10 +268,13 @@ internal class LivePlaylistActivity : ServiceScreen() {
     private fun groups(start: Int = 0) {
         page = "groups"
         val names = stations.map { it.groupId }.distinct()
-        screen("Channel groups") {
-            if (start==0) action("Favourites") { browse("favourites") }
+        screen("Channel groups","Select a group for the guide   ·   Menu for the channel list") {
+            if (start==0) liveCategory("Favourites","favourites",{ guide(favourites=true) }) { browse("favourites") }
             if (start>0) action("Previous groups") { groups(start-40) }
-            for (name in names.drop(start).take(40)) action(name) { group = name; browse("group") }
+            for (name in names.drop(start).take(40)) liveCategory(name,"group/$name",{ guide(name) }) {
+                group=name
+                browse("group")
+            }
             if (names.size > start+40) action("More groups") { groups(start+40) }
             action("Live TV") { home() }
         }
