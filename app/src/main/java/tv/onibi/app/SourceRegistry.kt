@@ -7,7 +7,7 @@ import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-internal enum class SourceKind { MANIFEST, INDEX, SITE, SAVED, EASYNEWS, CLOUD, CATALOGUE, JELLYFIN, DEVICE, FOLDERS, PLAYLIST }
+internal enum class SourceKind { MANIFEST, INDEX, SITE, SAVED, EASYNEWS, CLOUD, JELLYFIN, DEVICE, FOLDERS }
 internal enum class DiscoveryState(val label: String) {
     READY("Ready"), SETUP("Set up"), DISABLED("Disabled"), CHECK("Check library"),
     EMPTY("No matches"), LISTED("Pages to inspect"), FOUND("Matches"), FAILED("Unavailable"), PAUSED("Rate limited"),
@@ -25,7 +25,7 @@ internal data class Origin(val key: String,val name: String,val kind: SourceKind
     val saved: SavedService?=null,val site: AnimeSite?=null)
 
 internal data class SourceResult(val state: DiscoveryState, val offers: List<StreamChoice> = emptyList(),
-    val browse: List<ProviderVideo> = emptyList(),val excluded: Int=0)
+    val excluded: Int=0)
 
 internal class Adapter(val key: String,val discover: (RequestGroup) -> SourceResult)
 
@@ -121,27 +121,6 @@ internal object PlayDefaults {
         !manual && verified && released!=false && (!series || released==true) && (configured ?: series)
 }
 
-internal fun providerMatch(t: PlaybackTitle, parent: ProviderVideo, v: ProviderVideo): Match {
-    val wrong = v.imdb?.let { it!=t.imdbId }==true ||
-        (v.tmdb!=null && t.tmdbId!=null && v.tmdb!=t.tmdbId) ||
-        (v.year!=null && t.releaseYear!=null && v.year!=t.releaseYear) ||
-        parent.imdb?.let { it!=t.imdbId }==true ||
-        (parent.tmdb!=null && t.tmdbId!=null && parent.tmdb!=t.tmdbId) ||
-        (parent.year!=null && t.releaseYear!=null && parent.year!=t.releaseYear)
-    if (wrong || parent.series!=t.series || v.series!=t.series) return Match.CONFLICT
-    if (t.series && (v.season!=t.season || v.episode!=t.episode)) return Match.WRONG_EPISODE
-    val evidence = Edition.evaluate(t.copy(lookupSeason=null,lookupEpisode=null),
-        parent.name+" "+v.name,strict=true)
-    if (evidence.blocked) return evidence
-    if (Edition.evaluate(t.copy(lookupSeason=null,lookupEpisode=null),v.name,true).blocked) return Match.CONFLICT
-    val canonical = t.copy(lookupSeason=null,lookupEpisode=null)
-    if (v.seriesName?.let { Edition.evaluate(canonical,it,true).blocked }==true) return Match.CONFLICT
-    val exact = parent.imdb==t.imdbId || (parent.tmdb!=null && parent.tmdb==t.tmdbId) ||
-        (v.seriesName!=null && (v.imdb==t.imdbId || (v.tmdb!=null && v.tmdb==t.tmdbId)))
-    if (!exact || FileEvidence.multiple(v.name)) return Match.UNKNOWN
-    return Match.CHECKED
-}
-
 /** Project only the provider request. The player and tracking always retain the original coordinates. */
 internal fun libraryOrder(t: PlaybackTitle, tvdb: Boolean): PlaybackTitle? {
     if (!tvdb || !t.series || t.anime==null) return t
@@ -174,7 +153,6 @@ internal class SourceRegistry(private val app: Context) {
         fun builtIn(key: String,name: String,kind: SourceKind,state: DiscoveryState) =
             Origin(key,name,kind,enabled(key),state)
         val builtIns = listOf(
-            builtIn(XTREAM,"Xtream movies and series",SourceKind.CATALOGUE,if (app.xtream()!=null) DiscoveryState.READY else DiscoveryState.SETUP),
             builtIn(CLOUD,"TorBox library",SourceKind.CLOUD,when {
                 !cloud.connected -> DiscoveryState.SETUP
                 TorBoxRequests(app).blocked() -> DiscoveryState.PAUSED
@@ -183,8 +161,6 @@ internal class SourceRegistry(private val app: Context) {
             }),
             builtIn(Easynews.KEY,"Easynews",SourceKind.EASYNEWS,if (Easynews.connected(app)) DiscoveryState.READY else DiscoveryState.SETUP),
             builtIn(JELLY,"Jellyfin",SourceKind.JELLYFIN,if (JellySession.read(app)!=null) DiscoveryState.READY else DiscoveryState.SETUP),
-            builtIn(PLAYLIST,"M3U on demand",SourceKind.PLAYLIST,if (PlaylistVideos.current(app)?.ready==true)
-                DiscoveryState.READY else DiscoveryState.SETUP),
             builtIn(FOLDERS,"Selected folders",SourceKind.FOLDERS,if (FolderVideos.ready(app)) DiscoveryState.READY else DiscoveryState.SETUP),
             builtIn(DEVICE,"Device videos",SourceKind.DEVICE,if (DeviceVideos.allowed(app)) DiscoveryState.READY else DiscoveryState.SETUP)
         )
@@ -266,7 +242,7 @@ internal class SourceRegistry(private val app: Context) {
             val audio = if (source.kind==SourceKind.CLOUD && t.anime!=null) PlaybackPreferences.requiredAudio(app) else null
             val cloudOwner = if (source.kind==SourceKind.CLOUD) TorBoxClient(app).owner else null
             Adapter(source.key) discovery@{ requests ->
-                val target = if (source.kind==SourceKind.CATALOGUE || source.kind==SourceKind.JELLYFIN) {
+                val target = if (source.kind==SourceKind.JELLYFIN) {
                     libraryOrder(t,useTvdb(source.key)) ?: return@discovery SourceResult(DiscoveryState.ORDER)
                 } else t
                 val result = when(source.kind) {
@@ -314,9 +290,7 @@ internal class SourceRegistry(private val app: Context) {
                         }
                         SourceResult(if (limited) DiscoveryState.FILTERED else DiscoveryState.EMPTY,files)
                     }
-                    SourceKind.CATALOGUE -> catalogue(target,pack?.key)
                     SourceKind.JELLYFIN -> JellySearch(requireNotNull(JellySession.read(app))).lookup(target,requests)
-                    SourceKind.PLAYLIST -> PlaylistVideos.current(app)?.lookup(t) ?: SourceResult(DiscoveryState.SETUP)
                     SourceKind.FOLDERS -> FolderVideos.lookup(app,t)
                     SourceKind.DEVICE -> DeviceVideos.lookup(app,t)
                 }
@@ -327,7 +301,7 @@ internal class SourceRegistry(private val app: Context) {
                 val excluded = result.offers.size-safe.size
                 val state = when {
                     offers.isNotEmpty() && offers.all { it.releasePage!=null || it.animePage!=null } -> DiscoveryState.LISTED
-                    offers.isNotEmpty() || result.browse.isNotEmpty() -> DiscoveryState.FOUND
+                    offers.isNotEmpty() -> DiscoveryState.FOUND
                     safe.isNotEmpty() -> DiscoveryState.FILTERED
                     excluded>0 -> DiscoveryState.CONFLICT
                     else -> result.state
@@ -337,34 +311,9 @@ internal class SourceRegistry(private val app: Context) {
         }
     }
 
-    private fun catalogue(t: PlaybackTitle,pack: String?): SourceResult {
-        val account = app.xtream() ?: return SourceResult(DiscoveryState.SETUP)
-        val kind = if (t.series) "series" else "movie"
-        val saved = GuideStore(app,account.scope).use { it.stamp("catalog:$kind") }
-        if (saved==0L) return SourceResult(DiscoveryState.STALE)
-        val catalog = ProviderCatalog(app,account)
-        val possible = catalog.query(t.series,target=t)
-        val rows = possible.take(30)
-        if (possible.size>=201) return SourceResult(DiscoveryState.EMPTY,browse=rows)
-        val preferred = if (!t.series || pack==null) null else possible.singleOrNull {
-            XtreamEdition.fingerprint(account.scope,it)==pack
-        }
-        val verified = preferred ?: possible.filter { it.imdb==t.imdbId || (it.tmdb!=null && it.tmdb==t.tmdbId) }.singleOrNull()
-            ?: return SourceResult(DiscoveryState.EMPTY,browse=rows)
-        val file = if (!t.series) verified else catalog.episodes(verified)
-            .singleOrNull { it.season==t.season && it.episode==t.episode }
-            ?: return SourceResult(DiscoveryState.EMPTY,browse=rows)
-        val offer = XtreamEdition.offer(t,account.scope,verified,file)
-        val choice = if (preferred!=null && offer.match==Match.CHECKED && offer.catalogPack==pack)
-            offer.copy(match=Match.PACK) else offer
-        return SourceResult(DiscoveryState.EMPTY,listOf(choice),rows-verified)
-    }
-
     companion object {
-        const val XTREAM = "builtin/xtream"
         const val CLOUD = "builtin/cloud"
         const val JELLY = "builtin/jelly"
-        const val PLAYLIST = "builtin/m3u"
         const val FOLDERS = "builtin/folders"
         const val DEVICE = "builtin/device"
     }

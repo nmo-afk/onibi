@@ -131,10 +131,10 @@ internal class SearchActivity : ServiceScreen() {
                 val account=xtream()?.takeIf { feedFilter!="M3U" }
                 if (account!=null && stationIds==null) {
                     val group=XtreamGroup(groupFilter,groupLabel)
-                    action(if (groupFilter==null) "Save all Xtream channels for search" else "Refresh channels in this group") {
+                    action(if (groupFilter==null) "Refresh Xtream channels for search" else "Refresh channels in this group") {
                         term=query.text.toString().trim()
                         load("Updating the channel index…",{
-                            GuideStore(applicationContext,account.scope).use { it.loadChannels(account,group,force=true).size }
+                            GuideStore(applicationContext,account.scope).use { it.refreshChannels(account,group) { applicationContext.xtream()?.scope==account.scope } }
                         }) { count -> message("Saved $count channels. Search by name or channel number.") }
                     }
                 }
@@ -212,12 +212,9 @@ internal class SearchActivity : ServiceScreen() {
         for ((service,scope) in feeds) {
             if (feedFilter!=null && service!=feedFilter) continue
             if (range==ListingRange.REPLAY && service!="Xtream") continue
-            val allowed=if (starred) M3uProfile.current(this)?.takeIf { it.scope==scope }
-                ?.favourites(this)?.all?.keys.orEmpty() else stationIds
             val matches by lazy {
                 GuideStore(applicationContext,scope).use { db ->
-                    val all=db.channels(groupFilter)
-                    if (allowed==null) all else all.filter { it.id in allowed }
+                    if (starred || stationIds!=null) db.favouriteChannels(groupFilter) else db.channels(groupFilter)
                 }
             }
             fun stillConnected(): Boolean {
@@ -239,10 +236,23 @@ internal class SearchActivity : ServiceScreen() {
                 found.map { c ->
                     val label=listOfNotNull(c.number,c.name,c.groupId.takeIf { service=="M3U" && it.isNotBlank() }).joinToString("  ·  ")
                     Hit("$service/live/${c.id}",c.name,label) {
-                        if (stillConnected()) AlertDialog.Builder(this).setTitle(c.name).setOnKeyListener(RemoteGuard())
-                            .setItems(arrayOf("Watch live","Open channel in guide")) { _,i ->
-                                if (i==0 && stillConnected()) startActivity(liveIntent(matches,c)) else if (i==1) guide(c)
-                            }.show()
+                        if (stillConnected()) {
+                            val saved=c.id in LiveFavourites.ids(this,scope)
+                            AlertDialog.Builder(this).setTitle(c.name).setOnKeyListener(RemoteGuard())
+                                .setItems(arrayOf("Watch live","Open channel in guide",LiveFavourites.label(saved))) { _,i ->
+                                    if (!stillConnected()) return@setItems
+                                    when (i) {
+                                        0 -> startActivity(liveIntent(matches,c))
+                                        1 -> guide(c)
+                                        else -> load("Saving favourites…",{
+                                            LiveFavourites.set(applicationContext,scope,c,!saved)
+                                        }) {
+                                            if (starred || stationIds!=null) search(false)
+                                            else message(if (saved) "Removed from Favourites" else "Added to Favourites")
+                                        }
+                                    }
+                                }.show()
+                        }
                     }
                 }
             }
@@ -282,16 +292,6 @@ internal class SearchActivity : ServiceScreen() {
                                     .setItems(options.map { it.first }.toTypedArray()) { _,i -> options[i].second() }.show()
                             }
                         }
-                    }
-                }
-            }
-        }
-        if (!liveOnly && account != null) {
-            for (tv in listOf(true,false)) group(if (tv) "Saved series" else "Saved movies") {
-                ProviderCatalog(applicationContext,account).query(tv,search=query).map { v ->
-                    Hit("library/$tv/${v.id}",v.name,v.label) {
-                        startActivity(Intent(this,VideoLibrary::class.java).putExtra("query",query)
-                            .putExtra("series",tv).putExtra("select",v.id))
                     }
                 }
             }

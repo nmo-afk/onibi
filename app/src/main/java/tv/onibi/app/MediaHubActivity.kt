@@ -86,7 +86,6 @@ internal class MediaHubActivity : ServiceScreen() {
             action("Files and folders") { open(LocalFilesActivity::class.java) }
             action("TorBox library") { open(TorBoxActivity::class.java) }
             if (xtream() != null) {
-                action("Saved provider movies and series") { open(VideoLibrary::class.java) }
                 action("TV guide") { open(TimelineActivity::class.java) }
             }
             if (playlist != null) {

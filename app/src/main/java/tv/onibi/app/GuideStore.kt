@@ -3,8 +3,6 @@ package tv.onibi.app
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import android.util.Xml
-import org.xmlpull.v1.XmlPullParser
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -47,26 +45,42 @@ internal enum class ListingRange(val label: String) {
 }
 
 internal class GuideStore(context: Context, val scope: String = "device") :
-    SQLiteOpenHelper(context.applicationContext, "guide.db", null, 3) {
+    SQLiteOpenHelper(context.applicationContext, "guide.db", null, 4) {
+    init { setWriteAheadLoggingEnabled(true) }
+    val app=context.applicationContext
     val rules = GuideRules(context, scope)
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE programmes(owner TEXT, feed TEXT, start INTEGER, end_time INTEGER, title TEXT, PRIMARY KEY(owner,feed,start))")
         db.execSQL("CREATE INDEX by_time ON programmes(owner,end_time)")
-        db.execSQL("CREATE TABLE feeds(owner TEXT,id TEXT,name TEXT,PRIMARY KEY(owner,id))")
+        db.execSQL("CREATE TABLE feeds(owner TEXT,id TEXT,name TEXT,logo TEXT,PRIMARY KEY(owner,id))")
         db.execSQL("CREATE TABLE freshness(owner TEXT,id TEXT,at_time INTEGER, PRIMARY KEY(owner,id))")
-        db.execSQL("CREATE TABLE stations(owner TEXT,id TEXT,name TEXT,num TEXT,guide TEXT,archive INTEGER,category TEXT,logo TEXT, PRIMARY KEY(owner,id))")
-        db.execSQL("CREATE TABLE catalog(owner TEXT,kind TEXT,id TEXT,name TEXT,year INTEGER,ext TEXT,imdb TEXT,tmdb TEXT,category TEXT, PRIMARY KEY(owner,kind,id))")
+        db.execSQL("CREATE TABLE stations(owner TEXT,id TEXT,name TEXT,num TEXT,guide TEXT,archive INTEGER,category TEXT,logo TEXT,part TEXT,enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(owner,id))")
+        createGuideIndices(db)
+    }
+    private fun createGuideIndices(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX station_group ON stations(owner,category)")
+        db.execSQL("CREATE TABLE channel_groups(owner TEXT,id TEXT,name TEXT,PRIMARY KEY(owner,id))")
     }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         if (old < 2) {
             db.execSQL("DROP TABLE IF EXISTS listings")
             onCreate(db)
-        } else if (old<3) db.execSQL("ALTER TABLE stations ADD COLUMN logo TEXT")
+        } else {
+            if (old<3) db.execSQL("ALTER TABLE stations ADD COLUMN logo TEXT")
+            if (old<4) {
+                db.execSQL("DROP TABLE IF EXISTS catalog")
+                db.execSQL("DELETE FROM freshness WHERE id LIKE 'catalog:%'")
+                db.execSQL("ALTER TABLE stations ADD COLUMN part TEXT")
+                db.execSQL("ALTER TABLE stations ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE feeds ADD COLUMN logo TEXT")
+                createGuideIndices(db)
+            }
+        }
     }
 
     fun <T> transaction(block: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
-        db.beginTransaction()
+        db.beginTransactionNonExclusive()
         try {
             val result = block(db)
             db.setTransactionSuccessful()
@@ -78,10 +92,11 @@ internal class GuideStore(context: Context, val scope: String = "device") :
 
     fun clear() {
         transaction { db ->
-            for (table in listOf("programmes","feeds","freshness","stations","catalog"))
-                db.delete(table,"owner=?",arrayOf(scope))
+            for (table in listOf("programmes","feeds","freshness","stations","channel_groups"))
+                db.delete(table,"owner IN (?,?,?)",arrayOf(scope,otherGuide,pendingStations))
         }
         rules.clear()
+        StationLogos.clear(app,scope)
     }
 
     fun stamp(id: String): Long = readableDatabase.rawQuery(
@@ -92,47 +107,112 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         db.execSQL("INSERT OR REPLACE INTO freshness VALUES(?,?,?)",arrayOf<Any>(scope,id,now))
     }
 
-    fun saveChannels(items: List<XtreamChannel>, group: String?) {
-        transaction { db ->
-            if (group == null) db.delete("stations","owner=?",arrayOf(scope))
-            else db.delete("stations","owner=? AND category=?",arrayOf(scope,group))
-            for (c in items) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                db.execSQL("INSERT OR REPLACE INTO stations VALUES(?,?,?,?,?,?,?,?)",
-                    arrayOf<Any>(scope,c.id,c.name,c.number.orEmpty(),c.guideId,c.archiveDays,group ?: c.groupId,c.logo.orEmpty()))
+    val otherGuide get() = "$scope:xml"
+    val pendingStations get() = "$scope:pending"
+    fun guideOwner() = if (stamp("xml_slot")==1L) otherGuide else scope
+
+    fun clearXml(db: SQLiteDatabase) {
+        for (owner in listOf(scope,otherGuide)) {
+            db.delete("feeds","owner=?",arrayOf(owner))
+            db.delete("programmes","owner=? AND feed LIKE 'x%'",arrayOf(owner))
+        }
+        db.delete("freshness","owner=? AND id IN ('xml','xml_slot','xml_rows')",arrayOf(scope))
+    }
+
+    fun saveGroups(groups: List<XtreamGroup>) = transaction { saveGroups(it,groups) }
+
+    fun saveGroups(db: SQLiteDatabase,groups: List<XtreamGroup>) {
+        if (groups.none { it.id!=null }) return
+        db.delete("channel_groups","owner=?",arrayOf(scope))
+        for (g in groups) if (g.id!=null) db.execSQL("INSERT OR REPLACE INTO channel_groups VALUES(?,?,?)",
+            arrayOf(scope,g.id,g.name.take(180)))
+        mark(db,"groups")
+    }
+
+    fun savedGroups(enabledOnly: Boolean=false): List<XtreamGroup> = buildList {
+        val filter=if (enabledOnly) " AND EXISTS (SELECT 1 FROM stations s WHERE s.owner=g.owner AND s.category=g.id AND s.enabled=1)" else ""
+        readableDatabase.rawQuery("SELECT g.id,g.name FROM channel_groups g WHERE g.owner=?$filter ORDER BY g.rowid",arrayOf(scope)).use { c ->
+            while (c.moveToNext()) add(XtreamGroup(c.getString(0),c.getString(1)))
+        }
+        // Playlists installed before the separate category index used the category name as ID.
+        if (isEmpty() && scope.startsWith("m3u_") && !enabledOnly) {
+            readableDatabase.rawQuery("SELECT DISTINCT category FROM stations WHERE owner=?",arrayOf(scope)).use { c ->
+                while (c.moveToNext()) add(XtreamGroup(c.getString(0),c.getString(0)))
             }
-            if (group == null) db.delete("freshness","owner=? AND id LIKE 'channels:%'",arrayOf(scope))
-            mark(db,"channels:${group.orEmpty()}")
+        }
+        if (isNotEmpty() || stamp("channels:")>0) add(0,XtreamGroup(null,"All channels"))
+    }
+
+    fun channelCount(group: String?=null): Int {
+        val filter=if (group==null) "" else " AND category=?"
+        return android.database.DatabaseUtils.longForQuery(readableDatabase,
+            "SELECT count(*) FROM stations WHERE owner=? AND enabled=1$filter",listOfNotNull(scope,group).toTypedArray()).toInt()
+    }
+
+    fun favouriteChannels(group: String?=null): List<XtreamChannel> {
+        if (!scope.startsWith("m3u_")) return LiveFavourites.read(app).filter { group==null || it.groupId==group }
+        val ids=LiveFavourites.ids(app,scope)
+        return if (ids.isEmpty()) emptyList() else channels(group,includeHidden=true).filter { it.id in ids }
+    }
+
+    fun channels(group: String? = null, offset: Int=0, limit: Int=-1,includeHidden: Boolean=false): List<XtreamChannel> = buildList {
+        val filter = (if (includeHidden) "" else " AND s.enabled=1") + if (group == null) "" else " AND s.category=?"
+        val sql="""SELECT s.id,s.name,s.num,s.guide,s.archive,s.category,
+            COALESCE(NULLIF(s.logo,''),f.logo) FROM stations s
+            LEFT JOIN feeds f ON f.owner=? AND f.id=s.guide
+            WHERE s.owner=?$filter ORDER BY s.rowid LIMIT ? OFFSET ?"""
+        readableDatabase.rawQuery(sql,listOfNotNull(guideOwner(),scope,group,limit.toString(),offset.toString()).toTypedArray()).use { c ->
+            while (c.moveToNext()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                add(XtreamChannel(c.getString(0),c.getString(1),c.getString(2).ifEmpty { null },
+                    c.getString(3),c.getInt(4),c.getString(5),c.getString(6)?.ifEmpty { null }))
+            }
         }
     }
 
-    fun channels(group: String? = null): List<XtreamChannel> = buildList {
-        val filter = if (group == null) "" else " AND category=?"
-        readableDatabase.rawQuery("SELECT id,name,num,guide,archive,category,logo FROM stations WHERE owner=?$filter ORDER BY rowid",
-            listOfNotNull(scope, group).toTypedArray()).use { cursor ->
-            while (cursor.moveToNext()) add(XtreamChannel(cursor.getString(0),cursor.getString(1),
-                cursor.getString(2).ifEmpty { null },cursor.getString(3),cursor.getInt(4),cursor.getString(5),cursor.getString(6)?.ifEmpty { null }))
+    fun refreshChannels(a: XtreamAccount,g: XtreamGroup,valid: ()->Boolean = { true }): Int {
+        val selection=LiveSelection.current(app,scope)
+        val known=savedGroups().filter { it.id!=null }
+        val groups=if (known.isEmpty() && g.id==null) XtreamClient().groups(a).also {
+            if (!valid()) throw InterruptedException()
+            saveGroups(it)
+        } else known
+        val labels=groups.associate { it.id.orEmpty() to it.name }
+        return replaceChannels(g.id,valid={ valid() && selection==LiveSelection.current(app,scope) },
+            publish={ db -> if (g.id==null) mark(db,"selection",selection.code) }) { batch ->
+            XtreamClient().channels(a,g,labels,selection) { batch.add(it) }
         }
+    }
+
+    fun guideIds(): Set<String>? {
+        val ids=hashSetOf<String>()
+        // The only hidden rows retained on disk are individual M3U favourites.
+        if (!scope.startsWith("m3u_") && app.xtream()?.scope==scope) {
+            for (station in LiveFavourites.read(app)) {
+                station.guideId.takeIf { it.isNotBlank() }?.let(ids::add)
+                rules.source(station).takeIf { it.isNotBlank() }?.let(ids::add)
+            }
+        }
+        readableDatabase.rawQuery("SELECT id,guide FROM stations WHERE owner=?",arrayOf(scope)).use { c ->
+            while (c.moveToNext()) {
+                val station=XtreamChannel(c.getString(0),"",null,c.getString(1))
+                if (station.guideId.isNotBlank()) ids.add(station.guideId)
+                rules.source(station).takeIf { it.isNotBlank() }?.let { ids.add(it) }
+            }
+        }
+        return ids
     }
 
     fun loadChannels(a: XtreamAccount, g: XtreamGroup, force: Boolean = false): List<XtreamChannel> {
-        val whenSaved = maxOf(stamp("channels:${g.id.orEmpty()}"), stamp("channels:"))
-        if (!force && epochNow()-whenSaved in 0L..1799L) {
-            val saved = channels(g.id)
-            if (saved.isNotEmpty()) return saved
-        }
-        val result = try { XtreamClient().channels(a,g) } catch (e: Exception) {
-            if (e is InterruptedException || force) throw e
-            return channels(g.id).ifEmpty { throw e }
-        }
-        if (result.isEmpty() && channels(g.id).isNotEmpty()) throw XtreamError("Empty channel update. Saved channels kept.")
-        saveChannels(result,g.id)
-        return result
+        // Return saved groups immediately. Startup refresh is independent of browsing.
+        if (!force && channelCount(g.id)>0) return channels(g.id)
+        refreshChannels(a,g)
+        return channels(g.id)
     }
 
     private fun fromFeed(feed: String, from: Long, to: Long): List<XtreamProgramme> = buildList {
         readableDatabase.rawQuery("SELECT title,start,end_time FROM programmes WHERE owner=? AND feed=? AND start<? AND end_time>? ORDER BY start LIMIT 300",
-            arrayOf(scope,feed,to.toString(),from.toString())).use { c ->
+            arrayOf(if (feed.startsWith("x")) guideOwner() else scope,feed,to.toString(),from.toString())).use { c ->
             while (c.moveToNext()) add(XtreamProgramme(c.getString(0),c.getLong(1),c.getLong(2)))
         }
     }
@@ -188,8 +268,8 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         val search = searchText(term)
         if (search.isBlank()) return emptyList()
         val order=if (replay) "DESC" else "ASC"
-        readableDatabase.rawQuery("SELECT feed,title,start,end_time FROM programmes WHERE owner=? AND end_time>? AND start<? ORDER BY start $order",
-            arrayOf(scope,(from-43200L).toString(),(to+43200L).toString())).use { cursor ->
+        readableDatabase.rawQuery("SELECT feed,title,start,end_time FROM programmes WHERE ((owner=? AND feed LIKE 'x%') OR (owner=? AND feed LIKE 's%')) AND end_time>? AND start<? ORDER BY start $order",
+            arrayOf(guideOwner(),scope,(from-43200L).toString(),(to+43200L).toString())).use { cursor ->
             while (result.size<400 && cursor.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val channels = feeds[cursor.getString(0)] ?: continue
@@ -215,7 +295,7 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         val words = searchText(name).split(" ").filter { it.isNotEmpty() }
         val numbers = words.filter { it.all(Char::isDigit) }
         val hits = mutableListOf<Triple<Int,String,String>>()
-        readableDatabase.rawQuery("SELECT id,name FROM feeds WHERE owner=?",arrayOf(scope)).use { cursor ->
+        readableDatabase.rawQuery("SELECT id,name FROM feeds WHERE owner=?",arrayOf(guideOwner())).use { cursor ->
             while (cursor.moveToNext()) {
                 val label = cursor.getString(1)
                 val parts = searchText(label).split(" ")
@@ -227,73 +307,16 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         return hits.sortedByDescending { it.first }.take(24).map { it.second to it.third }
     }
 
-    /** Write the new generation atomically. A truncated document or cancellation rolls back the whole import. */
-    fun importGuide(account: XtreamAccount) = importGuide(account.xmlUrl(),account.zone)
+    fun importGuide(account: XtreamAccount,valid: ()->Boolean = { true }) =
+        importGuide(account.xmlUrl(),account.zone,valid,account.username,account.password)
 
-    fun importGuide(url: String, zoneName: String): Int {
-        val now = epochNow()
-        if (now-stamp("xml") in 0L..599L) throw XtreamError("Guide refreshed recently. Use the saved guide.")
-        return ProviderData.read(url,true) { input ->
-            val parser = Xml.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false)
-            parser.setInput(input,null)
-            transaction { db ->
-                db.delete("programmes","owner=? AND feed LIKE 'x%'",arrayOf(scope))
-                db.delete("feeds","owner=?",arrayOf(scope))
-                var count = 0
-                var station = ""
-                var start = 0L
-                var end = 0L
-                var entry = ""
-                var title = ""
-                var root = false
-                var ended = false
-                val zone = ZoneId.of(zoneName)
-                db.compileStatement("INSERT OR REPLACE INTO programmes VALUES(?,?,?,?,?)").use { write ->
-                    while (parser.eventType != XmlPullParser.END_DOCUMENT) {
-                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                        when (parser.eventType) {
-                            XmlPullParser.START_TAG -> when (parser.name) {
-                                "tv" -> root = parser.depth == 1
-                                "channel" -> station = parser.getAttributeValue(null,"id").orEmpty().take(200)
-                                "display-name" -> if (station.isNotEmpty()) {
-                                    db.execSQL("INSERT OR IGNORE INTO feeds VALUES(?,?,?)",
-                                        arrayOf(scope,station,parser.nextText().take(180)))
-                                    station = ""
-                                }
-                                "programme" -> {
-                                    entry = parser.getAttributeValue(null,"channel").orEmpty().take(200)
-                                    start = xmlTime(parser.getAttributeValue(null,"start"),zone)
-                                    end = xmlTime(parser.getAttributeValue(null,"stop"),zone)
-                                    title = ""
-                                }
-                                "title" -> if (entry.isNotEmpty() && title.isBlank()) title = parser.nextText().trim().take(320)
-                            }
-                            XmlPullParser.END_TAG -> when (parser.name) {
-                                "tv" -> ended = true
-                                "channel" -> station = ""
-                                "programme" -> {
-                                    if (entry.isNotBlank() && title.isNotBlank() && end > now-7*86400 &&
-                                        start < now+3*86400 && end-start in 1L..86400L) {
-                                        if (++count > 300000) throw XtreamError("Guide too large. Saved guide kept.")
-                                        write.bindString(1,scope)
-                                        write.bindString(2,"x$entry")
-                                        write.bindLong(3,start)
-                                        write.bindLong(4,end)
-                                        write.bindString(5,title)
-                                        write.executeInsert()
-                                    }
-                                    entry = ""
-                                }
-                            }
-                        }
-                        parser.next()
-                    }
-                }
-                if (!root || !ended || count == 0) throw XtreamError("No usable guide available. Saved guide kept.")
-                mark(db,"xml",now)
-                count
-            }
+    fun importGuide(url: String,zoneName: String,valid: ()->Boolean = { true },vararg secrets: String): Int {
+        val selection=LiveSelection.current(app,scope)
+        if (stamp("xml_selection")==selection.code && epochNow()-stamp("xml") in 0L..599L) return stamp("xml_rows").toInt()
+        val ids=guideIds()
+        if (ids!=null && ids.isEmpty()) throw XtreamError("No saved guide IDs. Update channels or check your provider guide settings.")
+        return replaceGuide({ valid() && selection==LiveSelection.current(app,scope) }) { batch ->
+            ProviderData.read(url,true) { input -> batch.parse(input,ZoneId.of(zoneName),url,ids,*secrets) }
         }
     }
 

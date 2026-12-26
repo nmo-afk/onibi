@@ -24,6 +24,9 @@ internal class SettingsActivity : ServiceScreen() {
             destination("Saved titles and TV app shortcuts", "hub", MediaHubActivity::class.java)
             destination("Video files and folders", "files", LocalFilesActivity::class.java)
             destination("Live playlists and guide", "m3u", LivePlaylistActivity::class.java)
+            action(LiveRefresh.label(this@SettingsActivity),"live_selection") {
+                LiveRefresh.options(this@SettingsActivity) { showSettings() }
+            }
             destination("TorBox  ·  ${connection(TorBoxClient(this@SettingsActivity).connected)}", "torbox", TorBoxActivity::class.java)
             destination("Trakt  ·  ${connection(TraktClient(this@SettingsActivity).connected)}", "trakt", TraktActivity::class.java)
             val metadata = TmdbClient(this@SettingsActivity)
@@ -97,9 +100,6 @@ internal class SettingsActivity : ServiceScreen() {
             destination("Audio and subtitle defaults","audio",PlaybackPreferences::class.java)
             destination("Pending Trakt changes","sync",SyncActivity::class.java)
             destination("Search all","search",SearchActivity::class.java)
-            if (xtream()!=null) {
-                destination("Saved provider library","library",VideoLibrary::class.java)
-            }
         }
     }
 

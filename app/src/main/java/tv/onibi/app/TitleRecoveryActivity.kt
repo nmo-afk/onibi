@@ -40,7 +40,6 @@ internal class TitleRecoveryActivity : ServiceScreen() {
             }
             action("TMDb connection") { startActivity(Intent(this@TitleRecoveryActivity,TmdbActivity::class.java)) }
             action("Open my TorBox library") { startActivity(Intent(this@TitleRecoveryActivity,TorBoxActivity::class.java)) }
-            action("Browse provider library") { startActivity(Intent(this@TitleRecoveryActivity,VideoLibrary::class.java)) }
             action("Browse files and folders") { startActivity(Intent(this@TitleRecoveryActivity,LocalFilesActivity::class.java)) }
             action("Back") { finish() }
         }

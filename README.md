@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Offline_tests_passed-blue)
-![Version](https://img.shields.io/badge/Version-1.0.7--step10.2-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--step07-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,9 +16,9 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with configurable horizontal shelves across TV Shows, Movies and Anime. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.7-step10.2](dist/Onibi-Playback-1.0.7-step10.2.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. Both packages are signed. Offline tests passed. Fire TV and live service checks are still pending.
+**[Onibi Playback 1.0.7-step07](dist/Onibi-Playback-1.0.7-step07.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. Both packages are signed. Offline tests passed. Fire TV and live service checks are still pending.
 
-[Standard APK](dist/Onibi-1.0.7-step10.2.apk) · [Step 10.2 changes and signing](docs/BUILD_1.0.7-step10.2.md) · [Release plan](docs/ROADMAP.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-step07.apk) · [Step 7 changes and signing](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -32,7 +32,7 @@ Onibi integrates with external media services for discovery, metadata, watchlist
 | Anime | AniList episodes, verified dub autoplay, saved progress, season mapping, films, specials and corrections |
 | Metadata | TMDb artwork, poster fallback, title logos, summaries, ratings, genres and search |
 | Shortcuts | Watch later, history, upcoming and unfinished episodes, TV app shortcuts and user-selected files |
-| Live TV | Xtream, M3U, saved XMLTV guide, channel corrections, catch-up, channel and programme search, reminders, channel switching and an optional backup login |
+| Live TV | Xtream, M3U, daily saved XMLTV guide, selectable categories, favourites, channel corrections, catch-up, channel and programme search, reminders, channel switching and an optional backup login |
 | Playback | Media3, progressive source selection, startup fallback, local resume, audio and subtitle controls, and playback stats |
 | TV navigation | Search all, personal lists, editable home rows, focus restoration and browsing diagnostics |
 | Account configuration | Device-based connections with Android Keystore encryption |
@@ -43,7 +43,7 @@ Onibi integrates with external media services for discovery, metadata, watchlist
 
 Onibi checks available IMDb IDs, release years, version labels and episode numbers. *Ghosts* (US and UK) and *Avatar: The Last Airbender* (animated and live action) have extra rules. Their uncertain matches remain manual. **Provider match** means Onibi is relying on the provider’s response to the title query. Autoplay requires a checked edition or a saved matching season pack. Review other offers manually.
 
-**Remember working season packs** is on by default. After ten seconds of actual viewing, a verified TorBox season pack or a matching Xtream series can become the preferred source for that season. Use **Menu** while playing to pin a specific pack or forget it. A manual pin takes priority. Each new episode still needs its own verified match. Onibi keeps opaque fingerprints and does not preload the next episode. Metadata cannot guarantee the contents of a mislabeled file.
+**Remember working season packs** is on by default. After ten seconds of actual viewing, a verified TorBox season pack can become the preferred source for that season. Use **Menu** while playing to pin a specific pack or forget it. A manual pin takes priority. Each new episode still needs its own verified match. Onibi keeps opaque fingerprints and does not preload the next episode. Metadata cannot guarantee the contents of a mislabeled file.
 
 ## Finding a playable file
 
@@ -83,7 +83,7 @@ Onibi sends one TorBox API request at a time per installation. After HTTP 429 it
 
 ## Now Playing and Trakt progress
 
-Press **Back** after the picture starts to pause a movie or episode and browse. Use **Now Playing** above the navigation to resume the same session or **Stop** to release it. Starting a different video replaces the paused one. If Fire OS closes the app or needs the memory, reopen the title using saved progress where available. Live TV releases the connection and returns to the selected channel at the live edge.
+Press **Back** after the picture starts to pause a movie or episode and browse. Use **Now Playing** above the navigation to resume the same session or **Stop** to release it. Starting a different video replaces the paused one. If Fire OS closes the app or needs the memory, reopen the title using saved progress where available. Press **Rewind** anywhere in a browsing list to focus Now Playing. Use **Select** to return to the player or **Down** to get back to your previous row. Live TV releases the connection and returns to the selected channel at the live edge.
 
 The TV widgets and **Browse Trakt** now share the same progress rules. **In Progress Episodes** contains paused episodes. **In Progress** also includes shows between episodes. **Next Episodes** combines Trakt’s next episode for each series with locally known next episodes. A paused file no longer hides every other episode of the same series. Move Left or Right to continue through a long home row. The counter shows the full row size.
 
@@ -95,7 +95,7 @@ The **Shortcuts** tiles open files, apps, TorBox and saved titles. Menu still op
 
 ## Episode browser
 
-For TV and Xtream series, move **Left** to the season column. Highlight a season to preview it, then press **Right** or **Select** to move into the episode list. **Back** from the list returns to seasons. Use **My episode** or **Jump to episode** to skip through long lists. On Trakt and TMDb shows, **Menu** on an episode includes manual source selection.
+For TV series, move **Left** to the season column. Highlight a season to preview it, then press **Right** or **Select** to move into the episode list. **Back** from the list returns to seasons. Use **My episode** or **Jump to episode** to skip through long lists. On Trakt and TMDb shows, **Menu** on an episode includes manual source selection.
 
 Cards show progress, watched and upcoming markers, a synopsis and a thumbnail when available. AniList keeps its own numbering. Open **Settings → Episode browser** to choose the column width, row size, spoiler protection, previews, current episode focus, specials, pictures, synopses and markers.
 
@@ -107,13 +107,18 @@ Use **Settings → Next episode and skipping** to change the countdown, default 
 
 ## Live TV search and guide
 
-Open **Live TV** to pick a connection or use the one already set up. Search the saved channels and programme listings for a channel number, name, team or programme title. Provider groups keep their original names and contents. Search is limited to data available on the device.
+Open **Live TV** to pick a connection or use the one already set up. Search the saved channels and programme listings for a channel number, name, team or programme title. Search uses the guide and channels saved on the device. Xtream and M3U supply live channels and listings only. Provider movies and box sets are excluded. Scheduled channels such as 24/7 movie feeds can still appear.
+
+- **Manage categories** is available in each connected playlist. Filter the list by typing part of a name. Toggle rows with Select, then press Right to reach **Save and refresh**. **Reset defaults** changes the draft. Save to apply it or cancel to keep the old choices.
+- **Defaults** keep US, UK, LA Colombia and nonregional categories such as 4K, 8K Sports and CS Christmas. Other recognized regions start off. Unrecognized categories start on. Asia-labelled and on-demand categories stay excluded. Mixed sports and UHD feeds use channel tags where available.
+- **Favourites** is a separate group per connection. Choose a channel from the list or search, or press Menu in the guide. Select **Add to favourites** or **Remove from favourites**. A saved favourite can stay accessible even if you turn off its group.
+- **Daily Live TV refresh** updates the selected channels and available guide in the background. Fire OS controls the schedule. Opening Onibi checks for an overdue refresh. For M3U, supply an XMLTV address to get listings. Servers may still send a complete file. Filtering happens during import, before saving channels and programmes. Supported static HTTPS logos are cached on the device.
 
 Open the **TV guide** to browse the schedule, watch a current programme or set a reminder for an upcoming listing. The Xtream **Now & next** view checks eight channels per page. Catch-up availability depends on the channel and provider.
 
 ## Current Development Status
 
-The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. Step 10.2 includes automated playback, remote navigation, live search and guide checks. See the [build notes](docs/BUILD_1.0.7-step10.2.md) for the limits of the offline tests.
+The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. Step 7 includes automated playback, remote navigation, live search, large playlist and guide checks. See the [build notes](docs/BUILD_1.0.7-step07.md) for the limits of the offline tests.
 
 ## Project Documentation
 
@@ -137,10 +142,10 @@ Open **Settings** from Onibi’s top bar. Connections are encrypted on the Fire 
 1. **TMDb metadata.** If your build has a configured backend, choose **Verify read access** in TMDb settings. For a direct connection, enter your **API Read Access Token** from [TMDb API settings](https://www.themoviedb.org/settings/api). Onibi adds available posters, backdrops, summaries, ratings, and genres to titles from Trakt. Public rows supply poster and backdrop paths for the full page. Trakt cards can load missing art as they come into view. Episode cards retain their own episode details. **Search Movies** and **Search TV Shows** also look up titles in TMDb once connected.
 2. **Trakt.** Use the configured client ID if available. For your own configuration, register a Development app at [Trakt’s developer settings](https://app.trakt.tv/settings/apps/api/new). Use `urn:ietf:wg:oauth:2.0:oob` as the redirect URI. Enter the public client ID and the exact registered URI in Onibi, then authorise the device code on your phone. Watchlist, recommendations, trending and in-progress lists are available from **Browse Trakt**. Play tracks progress in Trakt once the stream starts. In-progress entries can resume their saved position.
 3. **TorBox.** For a paid plan, choose **Get a device code**, enter the code on your phone, then select **Check authorisation** on the TV. You can also enter your existing API key for features included in your plan. Keep using **Browse TorBox library** for direct torrents. **Search saved downloads** also looks for Usenet and web files already in your account. Choose a file to request a playback link.
-4. **Sources and libraries.** Choose the services that hold your videos. Connect your own HTTPS Jellyfin server, save an Xtream catalogue, grant access for device videos, or add an authorised HTTPS stream manifest. Select a source to enable, disable or reorder it and choose movie, TV and anime coverage. Use **Refresh provider details** to read updated stream types and ID rules. **Anime provider IDs** offers an optional download for Kitsu and missing MyAnimeList IDs. The existing episode map stays in place. Automatic TorBox reads default to on. An explicit Off choice is retained. Disable **Read library on Play or Choose source** in the TorBox source settings to rely on the saved list or a manual check. A magnet result requires a cached file through TorBox.
+4. **Sources and libraries.** Choose the services that hold your videos. Connect your own HTTPS Jellyfin server, grant access for device videos, or add an authorised HTTPS stream manifest. Select a source to enable, disable or reorder it and choose movie, TV and anime coverage. Use **Refresh provider details** to read updated stream types and ID rules. **Anime provider IDs** offers an optional download for Kitsu and missing MyAnimeList IDs. The existing episode map stays in place. Automatic TorBox reads default to on. An explicit Off choice is retained. Disable **Read library on Play or Choose source** in the TorBox source settings to rely on the saved list or a manual check. A magnet result requires a cached file through TorBox.
 5. **Xtream Codes.** Enter your provider’s server URL, username, and password in Onibi. The **Live TV** tab opens channel groups, favourites and listings. Down opens the channel list during live playback. Menu opens audio and subtitle controls. Choose an HTTPS server URL when the provider offers one.
-6. **AniList.** Use the public client ID of your registered application to display a sign-in QR on the TV. Finish by pasting the OAuth token. Open **Next Up** and select an episode. Public anime browsing works without signing in. If needed, download the full public AniBridge list once or correct an episode or a range. Jellyfin and Xtream have separate TVDB order switches for anime. Progress writes to AniList require confirmation. The original season and part editor remains available.
-7. **M3U.** Open **Live playlists and guide** and import a direct M3U URL. Supply an optional XMLTV URL and then choose **Update XMLTV guide**. The playlist can coexist with Xtream. Under **Sources and libraries → M3U on demand**, choose the groups containing videos. These results require confirmation.
+6. **AniList.** Use the public client ID of your registered application to display a sign-in QR on the TV. Finish by pasting the OAuth token. Open **Next Up** and select an episode. Public anime browsing works without signing in. If needed, download the full public AniBridge list once or correct an episode or a range. Jellyfin has a TVDB order switch for anime. Progress writes to AniList require confirmation. The original season and part editor remains available.
+7. **M3U.** Open **Live playlists and guide** and import a direct M3U URL. Supply an optional XMLTV URL and then choose **Update XMLTV guide**. The playlist can coexist with Xtream. Use **Manage categories** to change the selection for this playlist.
 8. **Local or network video.** Open **Shortcuts → Files and folders**. Choose a video, grant folder access with a compatible document picker, browse indexed videos with optional read permission, or enter a direct network video URL. Select **Scan for title searches** beside a saved folder to include its videos for this session.
 
 For Trakt and TorBox, scan the activation QR code when shown or open the displayed address on your phone. Enter the user code and choose **Check authorisation** on the TV. Onibi generates the QR locally using [ZXing Core](https://github.com/zxing/zxing).
@@ -172,7 +177,7 @@ Before distributing the signed APK, check Movies and TV Shows on a fresh install
 
 ## Try it on Fire TV
 
-Both Step 10.2 packages use version code 10016 and the same signing certificate as Step 10.1. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
+Both Step 7 packages use version code 10017 and the same signing certificate as Step 10.2. Step 7 follows Step 10.2 in build order. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
 
 ### New controls
 
@@ -182,12 +187,13 @@ Both Step 10.2 packages use version code 10016 and the same signing certificate 
 - **Next Episode** or the remote Next key asks Onibi to find the next episode of a verified series, even while paused. If no eligible episode is available, the current file stays open.
 - **Play When Finished** keeps the next episode queued while you use the controls. Back during the countdown cancels autoplay.
 - **Left and Right** seek during on-demand playback and change channels during live TV. Down opens the channel list on live TV. Menu opens the live controls.
+- **Rewind** jumps to Now Playing from a browsing list, including the guide. Inside the player it keeps its usual function.
 - **Play/Pause** resumes the parked video while browsing. In the TV guide it still tunes the selected station. Use the Now Playing bar there to resume instead.
-- **Search channels and programmes** searches saved TV data. Save all Xtream channels and update the programme listings from the search screen if the index is incomplete.
+- **Search channels and programmes** searches saved TV data. Refresh the selected Xtream channels and update the programme listings from the search screen if the index is incomplete.
 
 ## Current scope and remaining work
 
-New installations enable all available sources and supported categories. The provider migration introduced in 1.0.3 preserves later manual choices. **Settings → Sources and libraries** lists the search providers, lets you enable all again, and can pause the public indexes and anime sites together. Use **Jump to a source** to find a provider by name. Public searches send the title or an identifier and sometimes episode numbers to external sites. Review the list before opening a title. Previously configured manifests, permissions, accounts and library settings stay on this device.
+New installations enable the supported movie, TV and anime source providers. Live TV uses its own category defaults. The provider migration introduced in 1.0.3 preserves later manual choices. **Settings → Sources and libraries** lists the search providers, lets you enable all again, and can pause the public indexes and anime sites together. Use **Jump to a source** to find a provider by name. Public searches send the title or an identifier and sometimes episode numbers to external sites. Review the list before opening a title. Previously configured manifests, permissions, accounts and library settings stay on this device.
 
 The source includes 45 built-in public index presets and five separate anime site searches. No live provider has been checked in this development pass. Results from the public indexes still need the correct file in TorBox. Servers, personal manifests, local permissions and accounts require setup. Easynews can use a separate membership for direct video. Anime sites may need a browser. Browser viewing cannot update Onibi progress. See [coverage by Kodi module](docs/PROVIDER_COVERAGE.csv) for the remaining gaps.
 

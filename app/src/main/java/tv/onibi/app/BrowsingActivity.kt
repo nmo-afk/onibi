@@ -77,6 +77,8 @@ abstract class BrowsingActivity : Activity() {
             row.addView(button,LinearLayout.LayoutParams(-2,style.dp(38)))
         }
         action("Now Playing",true) { openSession(item.id) }
+        row.addView(style.label("Rewind to focus",12,style.accent).apply { setSingleLine() },
+            LinearLayout.LayoutParams(-2,-2).apply { marginStart=style.dp(12) })
         row.addView(style.label(item.title,15,style.text,true).apply {
             setSingleLine()
             ellipsize=TextUtils.TruncateAt.END
@@ -88,9 +90,11 @@ abstract class BrowsingActivity : Activity() {
         addContentView(row,FrameLayout.LayoutParams(-1,height,Gravity.TOP))
     }
 
+    protected fun nowPlayingFocused() = bar?.hasFocus()==true
+
     protected fun focusNowPlaying(): Boolean {
         val row=bar ?: return false
-        if (!row.hasFocus()) returnFocus=currentFocus
+        if (!row.hasFocus()) returnFocus=pageView?.findFocus()
         return row.getChildAt(0).requestFocus()
     }
 
@@ -110,6 +114,12 @@ abstract class BrowsingActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val row=bar ?: return super.dispatchKeyEvent(event)
         val key=event.keyCode
+        // Rewind seeks inside PreviewActivity. While browsing it jumps to the pinned
+        // shortcut without walking the list or starting another stream.
+        if (key==KeyEvent.KEYCODE_MEDIA_REWIND) {
+            if (event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) focusNowPlaying()
+            return true
+        }
         if (event.action==KeyEvent.ACTION_DOWN) {
             if (key==KeyEvent.KEYCODE_MEDIA_STOP) {
                 if (event.repeatCount==0) NowPlaying.stop()

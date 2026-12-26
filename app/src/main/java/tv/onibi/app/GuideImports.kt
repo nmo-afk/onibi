@@ -1,0 +1,246 @@
+package tv.onibi.app
+
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteFullException
+import android.util.Xml
+import org.json.JSONObject
+import org.xmlpull.v1.XmlPullParser
+import java.io.InputStream
+import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
+
+/** Each writer owns an invisible set of rows. Network reads never hold a write transaction. */
+private val importing=ConcurrentHashMap.newKeySet<String>()
+private fun <T> importing(key: String,work: ()->T): T {
+    if (!importing.add(key)) throw XtreamError("An update is already running. You can keep using the saved guide.")
+    try {
+        return work()
+    } catch (_: SQLiteFullException) {
+        throw XtreamError("Storage is full. The previous list and guide are still available.")
+    } finally {
+        importing.remove(key)
+    }
+}
+
+private fun checkImport(valid: ()->Boolean) {
+    if (Thread.currentThread().isInterrupted || !valid()) throw InterruptedException()
+}
+
+internal class ChannelBatch(private val store: GuideStore, private val group: String?,
+                            private val writeLinks: ((String,String)->Unit)?) {
+    private data class Row(val station: XtreamChannel,val link: String?,val alternate: String?,val enabled: Boolean)
+    private val rows=ArrayList<Row>(256)
+    private var part=0
+    fun add(station: XtreamChannel,link: String?=null,alternate: String?=null,enabled: Boolean=true) {
+        require((writeLinks==null)==(link==null))
+        rows.add(Row(station,link,alternate,enabled))
+        if (rows.size==256) flush()
+    }
+    fun flush() {
+        if (rows.isEmpty()) return
+        val key=if (writeLinks==null) "" else "p${part++}"
+        val links=JSONObject()
+        store.transaction { db ->
+            db.compileStatement("INSERT OR IGNORE INTO stations VALUES(?,?,?,?,?,?,?,?,?,?)").use { stmt ->
+                for ((c,link,alternate,enabled) in rows) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    stmt.bindString(1,store.pendingStations)
+                    stmt.bindString(2,c.id)
+                    stmt.bindString(3,c.name)
+                    stmt.bindString(4,c.number.orEmpty())
+                    stmt.bindString(5,c.guideId)
+                    stmt.bindLong(6,c.archiveDays.toLong())
+                    stmt.bindString(7,group ?: c.groupId)
+                    stmt.bindString(8,c.logo.orEmpty())
+                    stmt.bindString(9,key)
+                    stmt.bindLong(10,if (enabled) 1L else 0L)
+                    var id=c.id
+                    if (stmt.executeInsert()==-1L) {
+                        // M3U can use one name for several URLs. Keep the original stable ID rule.
+                        id=alternate ?: continue
+                        stmt.bindString(2,id)
+                        if (stmt.executeInsert()==-1L) continue
+                    }
+                    if (link!=null) links.put(id,link)
+                }
+            }
+        }
+        if (links.length()>0) writeLinks?.invoke(key,links.toString())
+        rows.clear()
+    }
+}
+
+internal fun GuideStore.replaceChannels(group: String?=null,valid: ()->Boolean={true},
+        writeLinks: ((String,String)->Unit)?=null, publish: (SQLiteDatabase)->Unit={},
+        read: (ChannelBatch)->Unit): Int = importing("$scope:stations") {
+    val pending=arrayOf(pendingStations)
+    checkImport(valid)
+    writableDatabase.delete("stations","owner=?",pending)
+    try {
+        val batch=ChannelBatch(this,group,writeLinks)
+        read(batch)
+        batch.flush()
+        checkImport(valid)
+        transaction { db ->
+            val count=android.database.DatabaseUtils.longForQuery(db,"SELECT count(*) FROM stations WHERE owner=?",pending).toInt()
+            if (count==0) throw XtreamError("No matching channels. Previous channels kept. Check Manage categories.")
+            if (group==null) {
+                db.delete("stations","owner=?",arrayOf(scope))
+                db.delete("freshness","owner=? AND id LIKE 'channels:%'",arrayOf(scope))
+            } else db.delete("stations","owner=? AND category=?",arrayOf(scope,group))
+            // Preserve provider order (rowid), including across batch boundaries.
+            db.execSQL("UPDATE OR REPLACE stations SET owner=? WHERE owner=?",arrayOf(scope,pendingStations))
+            mark(db,"channels:${group.orEmpty()}")
+            checkImport(valid)
+            publish(db)
+            count
+        }
+    } catch (failure: Exception) {
+        runCatching { writableDatabase.delete("stations","owner=?",pending) }
+        throw failure
+    }
+}
+
+internal class XmlBatch(private val store: GuideStore,private val owner: String,val now: Long) {
+    private data class Entry(val id: String,val text: String,val start: Long,val end: Long,val logo: String?)
+    private val rows=ArrayList<Entry>(512)
+    var count=0
+        private set
+
+    private fun add(entry: Entry) {
+        rows.add(entry)
+        if (rows.size==512) flush()
+    }
+    fun flush() {
+        if (rows.isEmpty()) return
+        store.transaction { db ->
+            db.compileStatement("INSERT OR REPLACE INTO programmes VALUES(?,?,?,?,?)").use { programme ->
+                db.compileStatement("INSERT OR REPLACE INTO feeds VALUES(?,?,?,?)").use { channel ->
+                    for (row in rows) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                        if (row.start==0L) {
+                            channel.bindString(1,owner)
+                            channel.bindString(2,row.id)
+                            channel.bindString(3,row.text)
+                            channel.bindString(4,row.logo.orEmpty())
+                            channel.executeInsert()
+                        } else {
+                            programme.bindString(1,owner)
+                            programme.bindString(2,"x"+row.id)
+                            programme.bindLong(3,row.start)
+                            programme.bindLong(4,row.end)
+                            programme.bindString(5,row.text)
+                            programme.executeInsert()
+                            count++
+                        }
+                    }
+                }
+            }
+        }
+        rows.clear()
+    }
+
+    fun parse(input: InputStream,zone: ZoneId,origin: String,allowed: Set<String>?=null,vararg secrets: String) {
+        val parser=Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false)
+        parser.setInput(input,null)
+        val times=android.util.LruCache<String,Long>(2048)
+        fun attr(key: String) = parser.getAttributeValue(null,key).orEmpty().trim()
+        fun time(key: String): Long {
+            val value=attr(key).take(48)
+            return times.get(value) ?: GuideStore.xmlTime(value,zone).also { times.put(value,it) }
+        }
+        var root=false
+        var ended=false
+        var id=""
+        var name=""
+        var inChannel=false
+        var icon: String?=null
+        var start=0L
+        var end=0L
+        var title=""
+        while (parser.eventType!=XmlPullParser.END_DOCUMENT) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            when (parser.eventType) {
+                XmlPullParser.START_TAG -> when (parser.depth) {
+                    1 -> {
+                        if (root || parser.name!="tv") throw XtreamError("Invalid XMLTV guide. Saved guide kept.")
+                        root=true
+                    }
+                    2 -> {
+                        id=""
+                        inChannel=parser.name=="channel"
+                        when (parser.name) {
+                            "channel" -> {
+                                id=attr("id").take(200).takeIf { allowed==null || it in allowed }.orEmpty()
+                                name=""
+                                icon=null
+                            }
+                            "programme" -> {
+                                val feed=attr("channel").take(200)
+                                if (allowed!=null && feed !in allowed) {
+                                    parser.next()
+                                    continue
+                                }
+                                start=time("start")
+                                end=time("stop")
+                                // Keep the entire replay and forward browsing window, regardless of row count.
+                                if (end>now-604800 && start<now+259200 && end-start in 1L..86400L)
+                                    id=feed
+                                title=""
+                            }
+                        }
+                    }
+                    3 -> if (id.isNotEmpty()) when (parser.name) {
+                        "display-name" -> if (name.isEmpty()) name=parser.nextText().trim().take(180)
+                        "icon" -> if (inChannel && icon==null) icon=StationLogos.address(origin,attr("src"),*secrets)
+                        "title" -> if (title.isBlank()) title=parser.nextText().trim().take(320)
+                    }
+                }
+                XmlPullParser.END_TAG -> when (parser.depth) {
+                    1 -> ended=parser.name=="tv"
+                    2 -> if (id.isNotEmpty()) when (parser.name) {
+                        "channel" -> add(Entry(id,name.ifBlank { id },0,0,icon))
+                        "programme" -> if (title.isNotEmpty()) add(Entry(id,title,start,end,null))
+                    }
+                }
+            }
+            parser.next()
+        }
+        if (!root || !ended) throw XtreamError("Incomplete XMLTV guide. Saved guide kept.")
+    }
+}
+
+/** Flip a marker after the parser and HTTP reader both finish. A killed import stays invisible.
+ * The inactive slot is reused on the next refresh. Short per-channel responses always use scope. */
+internal fun GuideStore.replaceGuide(valid: ()->Boolean={true},now: Long=epochNow(),read: (XmlBatch)->Unit): Int =
+    importing("$scope:guide") {
+        checkImport(valid)
+        val selection=LiveSelection.current(app,scope)
+        val next=if (guideOwner()==scope) otherGuide else scope
+        fun clearInactive() {
+            transaction { db ->
+                db.delete("programmes","owner=? AND feed LIKE 'x%'",arrayOf(next))
+                db.delete("feeds","owner=?",arrayOf(next))
+            }
+        }
+        clearInactive()
+        try {
+            val batch=XmlBatch(this,next,now)
+            read(batch)
+            batch.flush()
+            if (batch.count==0) throw XtreamError("No usable guide available. Saved guide kept.")
+            checkImport(valid)
+            transaction { db ->
+                checkImport(valid)
+                mark(db,"xml_slot",if (next==scope) 0L else 1L)
+                mark(db,"xml_rows",batch.count.toLong())
+                mark(db,"xml_selection",selection.code)
+                mark(db,"xml",now)
+            }
+            batch.count
+        } catch (failure: Exception) {
+            runCatching { clearInactive() }
+            throw failure
+        }
+    }

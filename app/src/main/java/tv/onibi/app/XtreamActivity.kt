@@ -4,8 +4,6 @@ import android.os.Bundle
 import android.content.Intent
 import java.text.DateFormat
 import java.util.Date
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal class XtreamActivity : ServiceScreen() {
     private val secrets by lazy { OnibiSecrets(this) }
@@ -22,7 +20,7 @@ internal class XtreamActivity : ServiceScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         account = secrets.read(KEY)?.let { runCatching { XtreamAccount.fromPreference(it) }.getOrNull() }
-        favourites = readFavourites()
+        favourites = LiveFavourites.read(this)
         if (account == null) signIn() else loadGroups()
     }
 
@@ -44,6 +42,7 @@ internal class XtreamActivity : ServiceScreen() {
                     }
                 }) {
                     account = it
+                    LiveRefresh.check(applicationContext,true)
                     loadGroups()
                 }
             }
@@ -59,14 +58,41 @@ internal class XtreamActivity : ServiceScreen() {
                 startActivity(Intent(this@XtreamActivity,TimelineActivity::class.java).putExtra("saved_only",true))
             }
             action("Load channel groups") { loadGroups() }
-            action("Saved provider library") { startActivity(Intent(this@XtreamActivity,VideoLibrary::class.java)) }
             action("Backup live TV server") { startActivity(Intent(this@XtreamActivity,BackupActivity::class.java)) }
             disconnect()
         }
-        load("Loading groups…", { client.groups(connected) }) {
-            groups = listOf(XtreamGroup(FAVOURITE_GROUP, "Favourites")) + it
-            showGroups()
+        load("Loading groups…", {
+            GuideStore(applicationContext,connected.scope).use { db ->
+                val saved=db.savedGroups(enabledOnly=db.stamp("selection")>0)
+                // A pre-upgrade database may have stations without any saved category names.
+                if (saved.any { it.id!=null } || db.stamp("groups")>0) saved
+                else client.groups(connected).also {
+                    if (applicationContext.xtream()?.scope==connected.scope) db.saveGroups(it)
+                }
+            }
+        }) { displayGroups(it) }
+    }
+
+    private fun displayGroups(items: List<XtreamGroup>) {
+        val choice=LiveSelection.current(this,account?.scope ?: return)
+        groups = listOf(XtreamGroup(FAVOURITE_GROUP,"Favourites")) + items.filter {
+            it.id==null || choice.groupEnabled(it.name,it.id)
         }
+        showGroups(currentFocus?.tag as? String)
+    }
+
+    private val refreshed: (String)->Unit = { owner ->
+        if (owner==account?.scope && !configuring && group==null && !isFinishing) {
+            load("Reading saved groups…",{
+                GuideStore(applicationContext,owner).use { it.savedGroups(enabledOnly=true) }
+            }) { if (group==null && it.isNotEmpty()) displayGroups(it) }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        LiveRefresh.observe(refreshed)
+        LiveRefresh.check(this)
     }
 
     private fun showGroups(restore: String? = null) {
@@ -77,9 +103,13 @@ internal class XtreamActivity : ServiceScreen() {
         screen("Live TV", "Xtream channel groups", restore) {
             action("Search channels and programmes") { startActivity(liveSearch("Xtream")) }
             action("TV guide   ·   All channels") { timeline(null) }
-            action("Download full guide and channel list") { importAll() }
-            action("Movies and series   ·   Provider catalogue") {
-                startActivity(Intent(this@XtreamActivity,VideoLibrary::class.java))
+            action("Download guide and channel list") { importAll() }
+            action(LiveRefresh.label(this@XtreamActivity),"live_selection") {
+                LiveRefresh.options(this@XtreamActivity) { showGroups("live_selection") }
+            }
+            account?.let {
+                categoryManager(it.scope)
+                note(LiveRefresh.status(this@XtreamActivity,it.scope))
             }
             action("Backup live TV server") { startActivity(Intent(this@XtreamActivity,BackupActivity::class.java)) }
             for (item in groups) {
@@ -99,12 +129,24 @@ internal class XtreamActivity : ServiceScreen() {
 
     private fun importAll() {
         val a = account ?: return
-        load("Updating all channels and provider listings…", {
+        load("Saving channels and listings…", {
             GuideStore(applicationContext,a.scope).use { store ->
-                store.loadChannels(a,XtreamGroup(null,"All channels"),force=true)
-                store.importGuide(a)
+                val valid={ applicationContext.xtream()?.scope==a.scope }
+                val remote=client.groups(a)
+                if (!valid()) throw InterruptedException()
+                store.saveGroups(remote)
+                val count=store.refreshChannels(a,XtreamGroup(null,"All channels"),valid)
+                val status=try {
+                    val programmes=store.importGuide(a,valid)
+                    "$count channels  ·  $programmes listings"
+                } catch (failure: Exception) {
+                    if (failure is InterruptedException) throw failure
+                    "$count channels saved. "+((failure as? XtreamError)?.message ?: "Guide update failed. Previous guide kept.")
+                }
+                getSharedPreferences("guide_${a.scope}",MODE_PRIVATE).edit().putString("refresh_status",status).apply()
+                store.savedGroups(enabledOnly=true)
             }
-        }) { count -> message("$count listings saved. Open the TV guide.") }
+        }) { displayGroups(it) }
     }
 
     private fun loadChannels(selected: XtreamGroup) {
@@ -138,11 +180,26 @@ internal class XtreamActivity : ServiceScreen() {
 
     override fun onRestart() {
         super.onRestart()
-        val start = guideStart
-        if (start!=null && channel==null && group!=null) guide(start)
+        val updated=LiveFavourites.read(this)
+        if (updated!=favourites) {
+            favourites=updated
+            if (group?.id==FAVOURITE_GROUP) {
+                channels=updated
+                paged=minOf(paged,(channels.size-1).coerceAtLeast(0)/PAGE_SIZE)
+                if (channel?.let { c -> updated.none { it.id==c.id } }==true) channel=null
+            }
+            if (group!=null && guideStart==null) {
+                channel?.let { showChannel(it) } ?: showChannels(currentFocus?.tag as? String)
+            }
+        }
+        val start=guideStart
+        if (start!=null && channel==null && group!=null) {
+            if (start>=channels.size) showChannels() else guide(start)
+        }
     }
 
     override fun onStop() {
+        LiveRefresh.remove(refreshed)
         stopGuide()
         if (!configuring && cancelRequest()) message("Request stopped. Select again to continue.")
         super.onStop()
@@ -249,9 +306,9 @@ internal class XtreamActivity : ServiceScreen() {
         screen(selected.name, group?.name.orEmpty(), "play") {
             action("Watch live", "play") { watch(selected) }
             val starred = favourites.any { it.id == selected.id }
-            action(if (starred) "Remove from favourites" else "Add to favourites") {
+            action(LiveFavourites.label(starred)) {
                 val changed = if (starred) favourites.filterNot { it.id == selected.id } else favourites + selected
-                load("Saving favourites…", { saveFavourites(changed) }) {
+                load("Saving favourites…", { LiveFavourites.save(applicationContext,changed) }) {
                     favourites = changed
                     if (group?.id == FAVOURITE_GROUP && starred) {
                         channels = favourites
@@ -302,8 +359,9 @@ internal class XtreamActivity : ServiceScreen() {
                             GuideStore(applicationContext,a.scope).use { it.clear() }
                         }
                         getSharedPreferences("event_reminders",MODE_PRIVATE).edit().clear().apply()
-                        secrets.write(FAVOURITES, null)
+                        LiveFavourites.clear(applicationContext)
                         secrets.write(KEY, null)
+                        LiveRefresh.check(applicationContext,true)
                     }) {
                         account = null
                         favourites = emptyList()
@@ -327,28 +385,8 @@ internal class XtreamActivity : ServiceScreen() {
 
     private fun groupKey(group: XtreamGroup) = "group:${group.id ?: "all"}"
 
-    private fun readFavourites(): List<XtreamChannel> = runCatching {
-        val saved = JSONArray(secrets.read(FAVOURITES) ?: "[]")
-        (0 until saved.length()).map { index ->
-            val item = saved.getJSONObject(index)
-            XtreamChannel(item.getString("id"), item.getString("name"), item.optString("number").ifBlank { null },
-                item.optString("guide"),item.optInt("days"),item.optString("group"),
-                item.optString("logo").takeIf { it.isNotEmpty() })
-        }
-    }.getOrDefault(emptyList())
-
-    private fun saveFavourites(channels: List<XtreamChannel>) {
-        val saved = JSONArray()
-        for (item in channels) {
-            saved.put(JSONObject().put("id", item.id).put("name", item.name).put("number", item.number.orEmpty()).put("guide",item.guideId).put("days",item.archiveDays)
-                .put("group",item.groupId).put("logo",item.logo.orEmpty()))
-        }
-        secrets.write(FAVOURITES, saved.toString())
-    }
-
     companion object {
         const val KEY = "xtream_connection"
-        private const val FAVOURITES = "xtream_favourites"
         private const val FAVOURITE_GROUP = "onibi-favourites"
         private const val PAGE_SIZE = 40
     }

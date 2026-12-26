@@ -79,7 +79,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         }
         val target = focusable.firstOrNull { it.tag == restore } ?: focusable.firstOrNull()
         scroll.post {
-            if (target?.isAttachedToWindow == true) {
+            if (target?.isAttachedToWindow == true && !nowPlayingFocused()) {
                 target.requestFocus()
                 target.requestRectangleOnScreen(Rect(0, 0, target.width, target.height), true)
             }
@@ -113,10 +113,23 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         addView(row,full(top=7))
     }
 
+    protected fun LinearLayout.categoryManager(scope: String) {
+        action("Manage categories","live_categories") {
+            load("Reading categories…",{
+                GuideStore(applicationContext,scope).use { it.savedGroups() }
+            }) { groups ->
+                categoryDialog(scope,groups) {
+                    LiveRefresh.refreshCategories(applicationContext,scope)
+                    message("Updating selected categories…")
+                }
+            }
+        }
+    }
+
     protected fun LinearLayout.logoSwitch(scope: String,refresh: ()->Unit) {
         val pref=getSharedPreferences("guide_$scope",MODE_PRIVATE)
-        val on=pref.getBoolean("logos",false)
-        action(if (on) "Hide channel logos" else "Show visible channel logos from this TV server","logos") {
+        val on=pref.getBoolean("logos",true)
+        action(if (on) "Hide channel logos" else "Show channel logos","logos") {
             pref.edit().putBoolean("logos",!on).apply()
             refresh()
         }

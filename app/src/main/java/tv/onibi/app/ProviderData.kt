@@ -67,7 +67,7 @@ internal object ProviderData {
     }
 
     /** Consume a bounded document without retaining the raw playlist or forwarding a login on a redirect. */
-    fun <T> read(url: String, xml: Boolean, consume: (InputStream) -> T): T = runAt(url) { gate ->
+    fun <T> read(url: String, xml: Boolean, live: Boolean = false, consume: (InputStream) -> T): T = runAt(url) { gate ->
         val c = OnibiHttp.parseUrl(url).toURL().openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 8000
@@ -77,32 +77,54 @@ internal object ProviderData {
             when (c.responseCode) {
                 429 -> limit(gate, OnibiHttp.retryAfterSeconds(c.getHeaderField("Retry-After")))
                 401, 403 -> throw XtreamError("This subscription does not allow that request.")
+                206 -> throw XtreamError("Partial download. Previous data was kept.")
                 !in 200..299 -> throw XtreamError("Provider data is unavailable. Previous data was kept.")
             }
-            val raw = c.inputStream.buffered()
+            val length = c.contentLengthLong
+            val counted = object : FilterInputStream(c.inputStream) {
+                var total = 0L
+                override fun read() = super.read().also { if (it>=0) total++ }
+                override fun read(b: ByteArray, off: Int, len: Int) =
+                    super.read(b,off,len).also { if (it>0) total+=it }
+            }
+            val raw = counted.buffered(32768)
             raw.mark(2)
             val gzip = raw.read() == 31 && raw.read() == 139
             raw.reset()
             val input = if (gzip) GZIPInputStream(raw) else raw
-            val max = (if (xml) 160L else 64L) * 1024 * 1024
+            // Limit decompressed bytes, independently of how many channels or programmes fit.
+            val max = when {
+                xml -> 2048L
+                live -> 512L
+                else -> 64L
+            } * 1024 * 1024
             object : FilterInputStream(input) {
                 var count = 0L
                 fun account(n: Int): Int {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     if (n > 0) count += n
-                    if (count > max) throw XtreamError("This provider file is too large. Try a smaller category.")
+                    if (count > max) throw XtreamError("Download exceeded ${max / 1048576} MiB. Previous data was kept.")
                     return n
                 }
                 override fun read(): Int = super.read().also { if (it >= 0) account(1) }
                 override fun read(b: ByteArray, off: Int, len: Int) = account(super.read(b, off, len))
-            }.use(consume)
+            }.use { stream ->
+                val result=consume(stream)
+                // Require the end of the document and the gzip trailer before publication.
+                if (stream.read()!=-1 || (length>=0 && counted.total!=length))
+                    throw XtreamError("Incomplete download. Previous data was kept.")
+                result
+            }
         } finally {
             c.disconnect()
         }
     }
 
-    fun rows(url: String, consume: (Map<String,String>) -> Unit) = read(url, false) { input ->
-        JsonReader(input.reader()).use { reader ->
+    fun rows(url: String, consume: (Map<String,String>) -> Unit) = read(url, false) { rows(it,consume) }
+
+    fun rows(input: InputStream, consume: (Map<String,String>) -> Unit) {
+        // The network owner closes the stream after checking the byte count.
+        JsonReader(input.reader()).let { reader ->
             reader.beginArray()
             while (reader.hasNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()

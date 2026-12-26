@@ -41,12 +41,6 @@ internal class XtreamAccount private constructor(
 
     val scope by lazy { opaque("$base|$username") }
 
-    fun videoUrl(media: String, id: String, extension: String): String {
-        require(media == "movie" || media == "series")
-        require(id.matches(Regex("[0-9]{1,20}")) && extension.matches(Regex("[a-zA-Z0-9]{1,8}")))
-        return "$base/$media/${path(username)}/${path(password)}/$id.$extension"
-    }
-
     fun replayUrl(item: XtreamChannel, p: XtreamProgramme, now: Long): String {
         require(item.canReplay(p, now) && item.id.matches(Regex("[0-9]+")))
         val stamp = java.time.Instant.ofEpochSecond(p.start).atZone(java.time.ZoneId.of(zone))
@@ -134,22 +128,32 @@ internal class XtreamClient {
         }.distinctBy(XtreamGroup::id)
     }
 
-    fun channels(account: XtreamAccount, group: XtreamGroup): List<XtreamChannel> {
+    fun channels(account: XtreamAccount, group: XtreamGroup, labels: Map<String,String>, selection: LiveSelection, consume: (XtreamChannel)->Unit) {
         val filter = group.id?.let { arrayOf("category_id" to it) } ?: emptyArray()
-        val result = linkedMapOf<String, XtreamChannel>()
-        ProviderData.rows(account.apiUrl("get_live_streams", *filter)) { item ->
-            val id = item["stream_id"]?.takeIf { it.matches(Regex("[0-9]{1,20}")) } ?: return@rows
+        ProviderData.read(account.apiUrl("get_live_streams", *filter),xml=false,live=true) {
+            readChannels(it,account,group,labels,selection,consume)
+        }
+    }
+
+    fun readChannels(input: java.io.InputStream, account: XtreamAccount, group: XtreamGroup,
+                     labels: Map<String,String>,selection: LiveSelection,consume: (XtreamChannel)->Unit) {
+        val validId=Regex("[0-9]{1,20}")
+        ProviderData.rows(input) { item ->
+            if (item["stream_type"]?.lowercase() in setOf("movie","series","vod","episode")) return@rows
+            val id = item["stream_id"]?.takeIf { it.matches(validId) } ?: return@rows
             val name = item["name"]?.take(180)?.takeIf { it.isNotBlank() } ?: return@rows
             if (group.id != null && item["category_id"]?.let { it != group.id } == true) return@rows
-            if (result.size >= 50_000) throw XtreamError("This playlist is too large. Choose a smaller group.")
             val days = if (item["tv_archive"] in setOf("1","true"))
                 item["tv_archive_duration"]?.toIntOrNull()?.coerceIn(0, 31) ?: 0 else 0
             val guide = item["epg_channel_id"].orEmpty().take(200)
                 .takeUnless { it.lowercase() in setOf("0","null","none","n/a","-") }.orEmpty()
-            result[id] = XtreamChannel(id, name, item["num"], guide, days, item["category_id"].orEmpty(),
-                StationLogos.address(account.base,item["stream_icon"],account.username,account.password))
+            val category=group.id ?: item["category_id"].orEmpty()
+            val label=labels[category] ?: item["category_name"] ?: group.name
+            if (!selection.accepts(label,name,item["country_code"] ?: item["country"].orEmpty(),
+                    item["language"] ?: item["tvg_language"].orEmpty(),guide,category)) return@rows
+            consume(XtreamChannel(id, name, item["num"], guide, days, category,
+                StationLogos.address(account.base,item["stream_icon"],account.username,account.password)))
         }
-        return result.values.toList()
     }
 
     fun guide(account: XtreamAccount, channel: XtreamChannel): List<XtreamProgramme> {

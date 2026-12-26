@@ -15,21 +15,26 @@ internal class M3uProfile(val url: String, val xml: String, val revision: String
     fun favourites(c: Context) = c.getSharedPreferences("favourites_$scope",Context.MODE_PRIVATE)
     fun resolve(c: Context,id: String): String? = runCatching {
         if (!id.matches(Regex("m3u_[a-f0-9]{32}"))) return null
-        val block = id.substring(4,5)
+        // Older installations used the first hash digit instead of bounded pages.
+        val block = GuideStore(c,scope).use { store ->
+            store.readableDatabase.rawQuery("SELECT part FROM stations WHERE owner=? AND id=?",arrayOf(scope,id)).use {
+                if (!it.moveToFirst()) return null
+                it.getString(0)?.takeIf { key -> key.matches(Regex("p[0-9]+")) } ?: id.substring(4,5)
+            }
+        }
         val raw = File(dir(c),block).readText()
         val links = OnibiSecrets(c).decode("$revision/$block",raw) ?: return null
-        JSONObject(links).getString(id).also { OnibiHttp.parseUrl(it) }
+        JSONObject(links).getString(id).takeIf { LiveSelection.liveItem("","",it) }
     }.getOrNull()
 
-    fun download(db: GuideStore): Int {
+    fun download(db: GuideStore,active: ()->Boolean={true}): Int {
         if (xml.isBlank()) throw XtreamError("Add an XMLTV address under Live playlists first.")
-        return db.importGuide(xml,java.time.ZoneId.systemDefault().id)
+        return db.importGuide(xml,java.time.ZoneId.systemDefault().id,{ active() && current(db.app)?.revision==revision })
     }
     private fun remove(c: Context, erase: Boolean) {
         dir(c).deleteRecursively()
         if (erase) {
             favourites(c).edit().clear().apply()
-            PlaylistVideos.forget(c,scope)
             GuideStore(c,scope).use { it.clear() }
         }
     }
@@ -40,101 +45,108 @@ internal class M3uProfile(val url: String, val xml: String, val revision: String
         }
     }
 
-    fun install(c: Context) = synchronized(lock) {
+    fun install(c: Context, expected: String?=null,active: ()->Boolean={true}) = synchronized(lock) {
         OnibiHttp.parseUrl(url)
         if (xml.isNotBlank()) OnibiHttp.parseUrl(xml)
         val old = current(c)
-        val channels = linkedMapOf<String,XtreamChannel>()
-        val blocks = mutableMapOf<String,JSONObject>()
-        var budget = 6_000_000
-        val attribute = Regex("""(?i)\b(tvg-id|group-title|tvg-name|tvg-chno|tvg-logo)\s*=\s*"([^"]*)"""")
-        ProviderData.read(url,false) { stream ->
-            val reader = stream.bufferedReader()
-            var info = ""
-            var group = ""
-            val buf = CharArray(8192)
-            val line = StringBuilder()
-            var tooLong = false
-            var count = 0
-            fun accept(raw: String) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                if (++count > 220000) throw XtreamError("Use a smaller live TV playlist.")
-                val value = raw.trim().removePrefix("\uFEFF")
-                if (value.isBlank()) return
-                if (value.startsWith("#EXTINF:",true)) {
-                    info = value
-                    group = ""
-                    return
-                }
-                if (value.startsWith("#EXTGRP:",true)) group = value.substringAfter(':').trim()
-                if (value.startsWith("#") || info.isEmpty()) return
-                val meta = info
-                info = ""
-                if (runCatching { OnibiHttp.parseUrl(value) }.isFailure) return
-                if (value.length > 4096) return
-                var quoted = false
-                val split = meta.indexOfFirst { ch ->
-                    if (ch == '"') quoted = !quoted
-                    ch == ',' && !quoted
-                }
-                if (split < 0) return
-                val fields = attribute.findAll(meta.substring(0,split)).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }
-                fun clean(t: String) = t.take(130).trim().takeUnless { it.contains("://") }.orEmpty()
-                val name = clean(meta.substring(split+1))
-                    .ifBlank { clean(fields["tvg-name"].orEmpty()) }
-                if (name.isBlank()) return
-                val guide = clean(fields["tvg-id"].orEmpty())
-                val category = clean(fields["group-title"].orEmpty().ifBlank { group }).ifBlank { "Other" }
-                val number = fields["tvg-chno"]?.take(10)?.takeIf { it.all(Char::isDigit) }
-                val key = listOf(category,name,guide,number).joinToString("\u0000")
-                var id = "m3u_" + opaque(key).take(32)
-                if (id in channels) id = "m3u_" + opaque("$key|$value").take(32)
-                budget -= value.length + key.length
-                if (budget < 0 || channels.size >= 20000) throw XtreamError("Use a live playlist with fewer channels or shorter addresses.")
-                channels[id] = XtreamChannel(id,name,number,guide,groupId=category,logo=StationLogos.address(url,fields["tvg-logo"]))
-                blocks.getOrPut(id.substring(4,5)) { JSONObject() }.put(id,value)
-            }
-            while (true) {
-                val read = reader.read(buf)
-                if (read == -1) break
-                for (i in 0 until read) {
-                    val ch = buf[i]
-                    if (ch == '\n' || ch == '\r') {
-                        if (tooLong) info = "" else if (line.isNotEmpty()) accept(line.toString())
-                        line.clear()
-                        tooLong = false
-                    } else if (line.length < 8192) line.append(ch) else tooLong = true
-                }
-            }
-            if (!tooLong && line.isNotEmpty()) accept(line.toString())
-        }
-        if (channels.isEmpty()) throw XtreamError("No named HTTP or HTTPS channels found. Check the M3U address.")
+        if (expected!=null && old?.revision!=expected) throw InterruptedException()
+        val selection=LiveSelection.current(c,scope)
+        val groups=linkedSetOf<String>()
+        val favourites=LiveFavourites.ids(c,scope)
         val secrets = OnibiSecrets(c)
         val folder = dir(c)
         check(folder.mkdirs())
-        try {
-            for ((key,links) in blocks) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                File(folder,key).writeText(secrets.encode("$revision/$key",links.toString()))
-            }
-            val data = JSONObject().put("url",url).put("xml",xml).put("revision",revision).toString()
+        val data = JSONObject().put("url",url).put("xml",xml).put("revision",revision).toString()
+        val size=try {
             GuideStore(c,scope).use { db ->
-                db.transaction { database ->
-                    if (old?.scope==scope && old.xml!=xml) {
-                        database.delete("feeds","owner=?",arrayOf(scope))
-                        database.delete("programmes","owner=?",arrayOf(scope))
-                        database.delete("freshness","owner=? AND id=?",arrayOf(scope,"xml"))
+                db.replaceChannels(valid={ active() && LiveSelection.current(c,scope)==selection && current(c)?.revision==old?.revision },
+                    writeLinks={ key,links -> File(folder,key).writeText(secrets.encode("$revision/$key",links)) },
+                    publish={ database ->
+                        if (old?.scope==scope && old.xml!=xml) db.clearXml(database)
+                        db.saveGroups(database,groups.map { XtreamGroup(it,it) })
+                        db.mark(database,"selection",selection.code)
+                        secrets.write(KEY,data)
+                    }) { batch ->
+                    ProviderData.read(url,xml=false,live=true) { stream ->
+                        parse(stream,selection,batch,groups,favourites)
                     }
-                    db.saveChannels(channels.values.toList(),null)
-                    secrets.write(KEY,data)
                 }
             }
         } catch (failure: Exception) {
-            if (current(c)?.revision != revision) folder.deleteRecursively()
+            if (current(c)?.revision==revision) {
+                val previous=old?.let { JSONObject().put("url",it.url).put("xml",it.xml).put("revision",it.revision).toString() }
+                secrets.write(KEY,previous)
+            }
+            folder.deleteRecursively()
             throw failure
         }
         if (old != null) runCatching { old.remove(c,old.scope != scope) }
-        channels.size
+        size
+    }
+
+    fun parse(stream: java.io.InputStream,selection: LiveSelection,batch: ChannelBatch,
+              groups: MutableSet<String> = linkedSetOf(),favourites: Set<String> = emptySet()) {
+        val attribute = Regex("""(?i)\b(tvg-id|group-title|tvg-name|tvg-chno|tvg-logo|tvg-country|tvg-language)\s*=\s*"([^"]*)"""")
+        val reader = stream.bufferedReader()
+        var info = ""
+        var group = ""
+        val buf = CharArray(8192)
+        val line = StringBuilder()
+        var tooLong = false
+        fun accept(raw: String) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val value = raw.trim().removePrefix("\uFEFF")
+            if (value.isBlank()) return
+            if (value.startsWith("#EXTINF:",true)) {
+                info = value
+                group = ""
+                return
+            }
+            if (value.startsWith("#EXTGRP:",true)) group = value.substringAfter(':').trim()
+            if (value.startsWith("#") || info.isEmpty()) return
+            val meta = info
+            info = ""
+            if (value.length > 4096) return
+            var quoted = false
+            val split = meta.indexOfFirst { ch ->
+                if (ch == '"') quoted = !quoted
+                ch == ',' && !quoted
+            }
+            if (split < 0) return
+            val fields = attribute.findAll(meta.substring(0,split)).associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }
+            fun clean(t: String) = t.take(130).trim().takeUnless { it.contains("://") }.orEmpty()
+            val name = clean(meta.substring(split+1))
+                .ifBlank { clean(fields["tvg-name"].orEmpty()) }
+            if (name.isBlank()) return
+            val guide = clean(fields["tvg-id"].orEmpty())
+            val category = clean(fields["group-title"].orEmpty().ifBlank { group }).ifBlank { "Other" }
+            if (!LiveSelection.liveItem(category,meta,value)) return
+            groups.add(category)
+            val enabled=selection.accepts(category,name,fields["tvg-country"].orEmpty(),fields["tvg-language"].orEmpty(),guide)
+            if (!enabled && favourites.isEmpty()) return
+            val number = fields["tvg-chno"]?.take(10)?.takeIf { it.all(Char::isDigit) }
+            val key = listOf(category,name,guide,number).joinToString("\u0000")
+            val id = "m3u_" + opaque(key).take(32)
+            val alternate="m3u_" + opaque("$key|$value").take(32)
+            if (!enabled && id !in favourites && alternate !in favourites) return
+            val savedId=if (!enabled && id !in favourites) alternate else id
+            batch.add(XtreamChannel(savedId,name,number,guide,groupId=category,logo=StationLogos.address(url,fields["tvg-logo"])),
+                value,alternate,enabled)
+        }
+        while (true) {
+            val read = reader.read(buf)
+            if (read == -1) break
+            for (i in 0 until read) {
+                val ch = buf[i]
+                if (ch == '\n' || ch == '\r') {
+                    if (tooLong) info = "" else if (line.isNotEmpty()) accept(line.toString())
+                    line.clear()
+                    tooLong = false
+                } else if (line.length < 8192) line.append(ch) else tooLong = true
+            }
+        }
+        if (!tooLong && line.isNotEmpty()) accept(line.toString())
+        if (tooLong || info.isNotEmpty()) throw XtreamError("Incomplete playlist. Previous channels kept.")
     }
     companion object {
         private val lock = Any()
@@ -168,11 +180,32 @@ internal class LivePlaylistActivity : ServiceScreen() {
     private var group = ""
     private var offset = 0
     private var from = "home"
+    private var modeShown = "all"
+    private var shownFavourites=emptySet<String>()
+
+    override fun onRestart() {
+        super.onRestart()
+        val p=profile ?: return
+        if (page=="channels" && shownFavourites!=LiveFavourites.ids(this,p.scope)) browse(modeShown,offset)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         home()
     }
+    private val refreshed: (String)->Unit = { owner ->
+        if (owner==profile?.scope && page=="home" && !isFinishing) home()
+    }
+    override fun onStart() {
+        super.onStart()
+        LiveRefresh.observe(refreshed)
+        LiveRefresh.check(this)
+    }
+    override fun onStop() {
+        LiveRefresh.remove(refreshed)
+        super.onStop()
+    }
+
     private fun home() {
         page = "home"
         profile = M3uProfile.current(this)
@@ -182,13 +215,17 @@ internal class LivePlaylistActivity : ServiceScreen() {
             action(if (xtream() == null) "Connect Xtream" else "Xtream channels and guide") {
                 startActivity(Intent(this@LivePlaylistActivity,XtreamActivity::class.java))
             }
+            action(LiveRefresh.label(this@LivePlaylistActivity),"live_selection") {
+                LiveRefresh.options(this@LivePlaylistActivity) { home() }
+            }
             if (p == null) action("Add an M3U playlist") { setup() }
             else {
-                note("Saved M3U playlist")
+                note(LiveRefresh.status(this@LivePlaylistActivity,p.scope))
                 action("Channel guide") { guide() }
                 action("All channels") { browse("all") }
                 action("Favourites") { browse("favourites") }
                 action("Groups") { groups() }
+                categoryManager(p.scope)
                 action("Search this playlist and guide") { startActivity(liveSearch("M3U")) }
                 if (p.xml.isNotEmpty()) {
                     action("Update XMLTV guide") {
@@ -202,7 +239,7 @@ internal class LivePlaylistActivity : ServiceScreen() {
                 action("Remove playlist") {
                     AlertDialog.Builder(this@LivePlaylistActivity).setTitle("Remove this playlist, guide and favourites?")
                         .setOnKeyListener(RemoteGuard()).setNegativeButton("Cancel",null).setPositiveButton("Remove") { _,_ ->
-                            load("Removing…",{ p.disconnect(applicationContext) }) { stations = emptyList(); home() }
+                            load("Removing…",{ p.disconnect(applicationContext) }) { stations = emptyList(); LiveRefresh.check(this@LivePlaylistActivity,true); home() }
                         }.show()
                 }
             }
@@ -223,12 +260,16 @@ internal class LivePlaylistActivity : ServiceScreen() {
         }
     }
     private fun install(url: String,xml: String) {
-        load("Importing channel list…",{ M3uProfile(url,xml).install(applicationContext) }) { home() }
+        load("Importing channel list…",{ M3uProfile(url,xml).install(applicationContext) }) {
+            LiveRefresh.check(this,true)
+            home()
+        }
     }
     private fun groups(start: Int = 0) {
         page = "groups"
-        val names = stations.map { it.groupId }.distinct().sortedBy { it.lowercase() }
+        val names = stations.map { it.groupId }.distinct()
         screen("Channel groups") {
+            if (start==0) action("Favourites") { browse("favourites") }
             if (start>0) action("Previous groups") { groups(start-40) }
             for (name in names.drop(start).take(40)) action(name) { group = name; browse("group") }
             if (names.size > start+40) action("More groups") { groups(start+40) }
@@ -244,14 +285,19 @@ internal class LivePlaylistActivity : ServiceScreen() {
         from = if (mode == "group") "groups" else "home"
         page = "channels"
         val p=profile ?: return
-        val prefs = p.favourites(this)
-        val rows = when (mode) {
-            "group" -> stations.filter { it.groupId == group }
-            "favourites" -> stations.filter { prefs.contains(it.id) }
-            else -> stations
+        modeShown=mode
+        shownFavourites=LiveFavourites.ids(this,p.scope)
+        if (mode=="favourites") {
+            load("Reading favourites…",{
+                GuideStore(applicationContext,p.scope).use { it.favouriteChannels() }
+            }) { showChannels(mode,start,p,it) }
+            return
         }
+        showChannels(mode,start,p,if (mode=="group") stations.filter { it.groupId==group } else stations)
+    }
+    private fun showChannels(mode: String,start: Int,p: M3uProfile,rows: List<XtreamChannel>) {
         offset = if (start >= rows.size) (start-40).coerceAtLeast(0) else start
-        screen(if (mode=="group") group else "Channels","${rows.size} channels   ·   Select for playback, favourites and listings.") {
+        screen(when (mode) { "group" -> group; "favourites" -> "Favourites"; else -> "Channels" },"${rows.size} channels   ·   Select for playback, favourites and listings.") {
             if (rows.isNotEmpty()) {
                 val category=group.takeIf { mode=="group" }
                 val starred=mode=="favourites"
@@ -264,15 +310,15 @@ internal class LivePlaylistActivity : ServiceScreen() {
             }
             if (offset > 0) action("Previous channels") { browse(mode,offset-40) }
             for (c in rows.drop(offset).take(40)) {
-                val fav = prefs.contains(c.id)
+                val fav = c.id in shownFavourites
                 stationRow(p.scope,p.url,c,fav) {
-                    val choices = arrayOf("Play live","Open in guide",if (fav) "Remove favourite" else "Add favourite")
+                    val choices = arrayOf("Play live","Open in guide",LiveFavourites.label(fav))
                     AlertDialog.Builder(this@LivePlaylistActivity).setTitle(c.name).setOnKeyListener(RemoteGuard())
                         .setItems(choices) { _,i -> when(i) {
                             0 -> startActivity(liveIntent(rows,c))
                             1 -> guide(if (mode=="group") group else null,c.id,mode=="favourites")
                             else -> {
-                                if (fav) prefs.edit().remove(c.id).apply() else prefs.edit().putBoolean(c.id,true).apply()
+                                LiveFavourites.set(this@LivePlaylistActivity,p.scope,c,!fav)
                                 browse(mode,offset)
                             }
                         } }.show()

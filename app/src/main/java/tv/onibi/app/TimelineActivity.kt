@@ -26,7 +26,7 @@ internal class TimelineActivity : ServiceScreen() {
     private var task: Future<*>? = null
     private val logoWorker = Executors.newSingleThreadExecutor()
     private val guidePrefs by lazy { getSharedPreferences("guide_${feed.scope}",MODE_PRIVATE) }
-    private val showLogos get() = guidePrefs.getBoolean("logos",false)
+    private val showLogos get() = guidePrefs.getBoolean("logos",true)
     private var pictures: Future<*>? = null
     private var logoPage = -1
     @Volatile private var pausedLogos = false
@@ -38,7 +38,7 @@ internal class TimelineActivity : ServiceScreen() {
             for (c in page) {
                 if (Thread.currentThread().isInterrupted) break
                 try {
-                    if (StationLogos.load(c,feed.imageOrigin)) grid.postInvalidate()
+                    if (StationLogos.load(applicationContext,feed.scope,c,feed.imageOrigin)) grid.postInvalidate()
                 } catch (_: ProviderPause) {
                     pausedLogos = true
                     break
@@ -50,6 +50,7 @@ internal class TimelineActivity : ServiceScreen() {
     private var generation = 0
     private var stations = emptyList<XtreamChannel>()
     private val savedOnly by lazy { intent.getBooleanExtra("saved_only",false) }
+    private var favouriteIds=emptySet<String>()
     private val starred by lazy { intent.getBooleanExtra("starred",false) }
     private val groupName by lazy { intent.getStringExtra("group_name") ?: "All channels" }
     private var channelId: String?=null
@@ -97,29 +98,37 @@ internal class TimelineActivity : ServiceScreen() {
         out.putLong("at",at)
         out.putLong("windowStart",windowStart)
     }
+    private val refreshed: (String)->Unit = { scope ->
+        if (::feed.isInitialized && feed.scope==scope && !isFinishing) {
+            channelId=stations.getOrNull(index)?.id ?: channelId
+            loadStations()
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         if (!::grid.isInitialized) return
         if (LiveFeed.open(this,intent)?.scope!=feed.scope ||
             intent.getStringExtra("guide_scope")?.let { it!=feed.scope }==true) return finish()
+        favouriteIds=LiveFavourites.ids(this,feed.scope)
+        LiveRefresh.observe(refreshed)
+        LiveRefresh.check(this)
         grid.post(update)
         if (stations.isNotEmpty()) {
             refresh()
             return
         }
-        val group = XtreamGroup(intent.getStringExtra("group"), "Guide")
+        loadStations()
+    }
+    private fun loadStations() {
+        val group = XtreamGroup(intent.getStringExtra("group"), groupName)
         val ids = intent.getStringArrayExtra("favourites")?.toSet()
         val selected=channelId
         load("Opening the guide…", {
             runCatching {
                 GuideStore(applicationContext,feed.scope).use { store ->
                     when {
-                        ids!=null -> store.channels().filter { it.id in ids }
-                        starred -> {
-                            val saved=M3uProfile.current(applicationContext)?.takeIf { it.scope==feed.scope }
-                                ?.favourites(applicationContext)?.all?.keys.orEmpty()
-                            store.channels(group.id).filter { it.id in saved }
-                        }
+                        ids!=null || starred -> store.favouriteChannels(group.id)
                         savedOnly -> store.channels(group.id)
                         else -> feed.channels(store,group)
                     }
@@ -131,6 +140,7 @@ internal class TimelineActivity : ServiceScreen() {
                 grid.invalidate()
                 return@load
             }
+            logoPage=-1
             stations = list
             if (list.isEmpty()) {
                 status = "No saved channels. Choose another group."
@@ -143,6 +153,7 @@ internal class TimelineActivity : ServiceScreen() {
         }
     }
     override fun onStop() {
+        LiveRefresh.remove(refreshed)
         generation++
         pictures?.cancel(true)
         logoPage = -1
@@ -244,6 +255,25 @@ internal class TimelineActivity : ServiceScreen() {
             android.widget.Toast.makeText(this,ProgrammeReminders.toggle(this,p.shift(rules.offset(c)),c),android.widget.Toast.LENGTH_LONG).show()
         }
         actions["Watch ${c.name} live"] = { startActivity(liveIntent(stations,c)) }
+        val saved=c.id in favouriteIds
+        actions[LiveFavourites.label(saved)] = {
+            load("Saving favourites…",{
+                LiveFavourites.set(applicationContext,feed.scope,c,!saved)
+            }) { ids ->
+                favouriteIds=ids
+                if (starred || intent.hasExtra("favourites")) {
+                    if (!starred) intent.putExtra("favourites",ids.toTypedArray())
+                    stations=stations.filter { it.id in ids }
+                    if (stations.isEmpty()) return@load finish()
+                    index=index.coerceIn(stations.indices)
+                    logoPage=-1
+                    refresh()
+                }
+                grid.invalidate()
+                android.widget.Toast.makeText(this,if (saved) "Removed from Favourites" else "Added to Favourites",
+                    android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
         actions["Full schedule  ·  ${c.name}"] = { schedule(c,at) }
         actions["Jump to channel or number"] = { jump() }
         actions["Search channels and programmes"] = {
@@ -251,7 +281,7 @@ internal class TimelineActivity : ServiceScreen() {
                 intent.getStringExtra("group"),groupName,intent.getStringArrayExtra("favourites"))
                 .putExtra("starred",starred))
         }
-        actions[if (showLogos) "Hide channel logos" else "Load visible logos from this TV server"] = {
+        actions[if (showLogos) "Hide channel logos" else "Show channel logos"] = {
             val enabled = !showLogos
             guidePrefs.edit().putBoolean("logos",enabled).apply()
             pictures?.cancel(true)
@@ -429,7 +459,7 @@ internal class TimelineActivity : ServiceScreen() {
                     pen.textAlign=Paint.Align.LEFT
                 }
                 val left = w*.079f
-                write(c.name,left,y+h*.049f,18f,if (focus) tv.accent else tv.text,x0-left-w*.009f,focus)
+                write(if (c.id in favouriteIds) "★ ${c.name}" else c.name,left,y+h*.049f,18f,if (focus) tv.accent else tv.text,x0-left-w*.009f,focus)
                 pen.color = if (focus) 0xff443356.toInt() else 0xff1a1622.toInt()
                 canvas.drawRoundRect(x0,y,right,y+h*.08f,6f,6f,pen)
                 val list = visible[c.id].orEmpty()

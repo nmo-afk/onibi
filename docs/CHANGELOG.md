@@ -1,5 +1,14 @@
 # Onibi — Changelog
 
+## 1.0.7-step07 · 26 December 2026 · Saved Live TV data and remote navigation
+
+- Update Step 10.2 in place. Press Rewind from any browsing list to focus Now Playing. Down returns to the previous row.
+- Stream large channel lists and XMLTV data into staging tables. Preserve saved listings through interrupted imports, refresh daily and cache eligible channel logos.
+- Default to US, UK, LA Colombia and nonregional categories. Add a searchable category manager per connection and favourite controls in the guide and search.
+- Remove IPTV movie and series catalogues, source options and playback paths. Keep live groups, catch-up, independent playback sources and direct TorBox handling.
+
+[Step 7 changes, testing and packages](BUILD_1.0.7-step07.md)
+
 ## 1.0.7-step10.2 · 26 December 2026 · Live TV navigation
 
 - Remove the Sports tab, My Sports board, team editor, built-in league filters and shortcuts from both Live TV services, Settings and the library.

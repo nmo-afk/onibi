@@ -67,6 +67,7 @@ class MainActivity : BrowsingActivity() {
     private val due = object : Runnable {
         override fun run() {
             ProgrammeReminders.showDue(this@MainActivity)
+            LiveRefresh.check(this@MainActivity)
             reminderHandler.postDelayed(this,60_000)
         }
     }
@@ -374,7 +375,7 @@ class MainActivity : BrowsingActivity() {
         }
     }
 
-    private fun shortcutRow(hasXtream: Boolean): MediaRow {
+    private fun shortcutRow(): MediaRow {
         val tiles=buildList {
             fun tile(page: String,label: String,hint: String) {
                 add(MediaItem("shortcut/$page",label,"On this device",hint,ItemKind.CATEGORY))
@@ -387,8 +388,6 @@ class MainActivity : BrowsingActivity() {
             }
             tile("torbox","TorBox","Open the files already in your TorBox library.")
             tile("files","Files and folders","Browse files you have made available to Onibi.")
-            if (hasXtream && !section.id.startsWith("anime-"))
-                tile("catalogue","Provider library","Open the saved catalogue for this section.")
             tile("apps","TV apps","Manage and launch your favorite apps.")
             tile("setup","Connections","Edit accounts, sources and your start screen.")
         }
@@ -563,8 +562,7 @@ class MainActivity : BrowsingActivity() {
             if (anime) startActivity(Intent(this,SearchActivity::class.java).putExtra("anime_only",true))
             else open(Page.Search())
         }
-        val hasXtream = xtream()!=null
-        val shortcutsRow=shortcutRow(hasXtream)
+        val shortcutsRow=shortcutRow()
         controls += bind(tv.control("TorBox"),"home:torbox") { startActivity(Intent(this,TorBoxActivity::class.java)) }
         val status = tv.label("", 13, tv.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         val actions = tv.row()
@@ -1393,13 +1391,8 @@ class MainActivity : BrowsingActivity() {
             when (val name=item.id.substringAfter('/')) {
                 "files" -> startActivity(Intent(this,LocalFilesActivity::class.java))
                 "torbox" -> startActivity(Intent(this,TorBoxActivity::class.java))
-                "catalogue" -> startActivity(Intent(this,VideoLibrary::class.java).putExtra("series",section.id=="tv"))
                 else -> library(name)
             }
-            return
-        }
-        if (item.id.startsWith("provider/") && item.kind==ItemKind.CATEGORY) {
-            startActivity(Intent(this,VideoLibrary::class.java).putExtra("category",item.title).putExtra("series",section.id=="tv"))
             return
         }
         if (item.kind==ItemKind.SEARCH && section.id.startsWith("anime-")) {

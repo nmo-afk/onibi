@@ -102,7 +102,9 @@ class AnimePlaybackTest {
         }
         assertTrue(IndexProfile(IndexFormat.NYAA).endpoint(entry).contains("q=Rei"))
         assertTrue(IndexProfile(IndexFormat.ANIMETOSHO).endpoint(entry).contains("q=Example"))
-        assertFalse(AnimeSources.supports(Origin("other","TV",SourceKind.CATALOGUE,true,DiscoveryState.READY),entry))
+        // A TV library needs an episode mapping. Local files support direct AniList matching.
+        assertFalse(AnimeSources.supports(Origin(SourceRegistry.JELLY,"Jellyfin",SourceKind.JELLYFIN,true,DiscoveryState.READY),entry))
+        assertTrue(AnimeSources.supports(Origin(SourceRegistry.DEVICE,"Files",SourceKind.DEVICE,true,DiscoveryState.READY),entry))
     }
 
     @Test fun animeIndexListingsRequireSelectionAndStillCheckCachedEpisodes() {

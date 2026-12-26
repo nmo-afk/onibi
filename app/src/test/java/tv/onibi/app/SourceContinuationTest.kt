@@ -35,15 +35,11 @@ class SourceContinuationTest {
         assertTrue(TorBoxClient.savedItems(skip,1700000000000L).isEmpty())
     }
 
-    @Test fun directTorBoxHostsAndPlaylistsCannotBypassThePicker() {
+    @Test fun directTorBoxHostChecksRequireTheActualDomain() {
         val stream = StreamChoice("Example","Sample",720,"https://cdn.torbox.app/file",null)
         assertTrue(stream.torBoxStream)
         assertFalse(stream.copy(url="https://torbox.app.example.org/file").torBoxStream)
         assertFalse(stream.copy(url="https://example.org/a?site=torbox.app").torBoxStream)
-        val item = stream.copy(url=null,match=Match.UNKNOWN,playlist=PlaylistMatch("one","movies","7"))
-        assertFalse(item.needsCloud)
-        assertNull(SourceAttempt(false).next(listOf(item),true))
-        assertNotEquals(item.identity,item.copy(playlist=PlaylistMatch("two","movies","7")).identity)
     }
 
     @Test fun manifestsHonorShortAndFullStreamDeclarations() {
@@ -91,21 +87,6 @@ class SourceContinuationTest {
         assertEquals(Match.UNKNOWN,FileEvidence.provider(tv,direct.copy(url="https://example.invalid/S01E01E02.mkv"),true))
         assertEquals(Match.CONFLICT,Edition.evaluate(tv,"Example 2021 Example 1999 S1E1",saved=true))
         assertEquals(Match.CONFLICT,Edition.evaluate(tv.copy(imdbId="tt11379026"),"Ghosts AU S1E1",saved=true))
-    }
-
-    @Test fun checkedPacksAreBoundToTheCatalogueAndSeries() {
-        val show = ProviderVideo("7","Example",true,"",2021,"tt1234567",77)
-        val details = JSONObject("""{"series_id":"7","year":2021,"tmdb":77,"imdb":"tt1234567"}""")
-        assertEquals(show,XtreamEdition.details(show,details))
-        assertNull(XtreamEdition.details(show,details.put("tmdb_id",83)))
-        assertNotEquals(XtreamEdition.fingerprint("one",show),XtreamEdition.fingerprint("two",show))
-        assertNotEquals(XtreamEdition.fingerprint("one",show),XtreamEdition.fingerprint("one",show.copy(name="Other")))
-        val file = show.copy(id="8",name="Example.S01E01.720p",season=1,episode=1,extension="mkv",seriesName=show.name)
-        val candidate = XtreamEdition.offer(tv,"one",show,file)
-        assertEquals(Match.CHECKED,candidate.match)
-        assertEquals(720,candidate.resolution)
-        assertNotNull(candidate.catalogPack)
-        assertNull(XtreamEdition.offer(tv,"one",show,file.copy(seriesName="Example 2019")).catalogPack)
     }
 
     @Test fun absoluteFilesStillNeedTheRightPackAndOneEpisode() {

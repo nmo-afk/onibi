@@ -67,17 +67,6 @@ class ProviderAndMappingTest {
         assertEquals(t,JSONObject(t.encodeTitle().toString()).decodeTitle())
     }
 
-    @Test fun nativeCatalogueChecksTheParentAndFinalFile() {
-        val parent = ProviderVideo("7","Example",true,"",2021,"tt1234567",77)
-        val item = parent.copy(id="8",name="Pilot",extension="mkv",season=1,episode=1)
-        assertEquals(Match.CHECKED,providerMatch(series,parent,item))
-        assertEquals(Match.CONFLICT,providerMatch(series,parent,item.copy(imdb="tt1234580")))
-        assertEquals(Match.CONFLICT,providerMatch(series,parent.copy(year=2019),item))
-        assertEquals(Match.WRONG_EPISODE,providerMatch(series,parent,item.copy(episode=2)))
-        assertEquals(Match.UNKNOWN,providerMatch(series,parent,item.copy(name="Example.S01E01E02")))
-        assertEquals(Match.UNKNOWN,providerMatch(series,parent.copy(imdb=null,tmdb=null),item))
-    }
-
     @Test fun duplicatePreferenceDoesNotTradeConfidenceForSpeed() {
         val first = StreamChoice("A","Pilot",720,"https://example.invalid/movie",null,match=Match.CHECKED)
         val second = first.copy(providerId="B",resolution=1080)

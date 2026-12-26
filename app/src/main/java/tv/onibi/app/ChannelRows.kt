@@ -104,7 +104,7 @@ internal class ChannelRows(private val scroll: ScrollView,private val rows: List
             for (row in page) {
                 if (Thread.currentThread().isInterrupted) break
                 try {
-                    if (StationLogos.load(row.station,origin)) scroll.post {
+                    if (StationLogos.load(app,scope,row.station,origin)) scroll.post {
                         if (active && token==generation) row.picture(true)
                     }
                 } catch (_: ProviderPause) {
@@ -143,7 +143,7 @@ internal class ChannelRows(private val scroll: ScrollView,private val rows: List
     fun start() {
         if (active) return
         active=true
-        logos=app.getSharedPreferences("guide_$scope",Context.MODE_PRIVATE).getBoolean("logos",false)
+        logos=app.getSharedPreferences("guide_$scope",Context.MODE_PRIVATE).getBoolean("logos",true)
         rows.forEach { it.picture(logos) }
         scroll.setOnScrollChangeListener { _,_,_,_,_ -> schedulePictures() }
         scroll.post(refresh)

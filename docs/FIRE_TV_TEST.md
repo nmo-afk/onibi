@@ -1,5 +1,13 @@
 # Fire TV test plan
 
+## 1.0.7 Step 7 · Live TV and Now Playing
+
+1. Upgrade the same variant from Step 10.2. Start a channel, press Back, scroll several pages and press Rewind. Confirm the Now Playing button receives focus without retuning. Press Down to return to the same channel, then Rewind and Select to watch. Repeat from a guide row, a season list, Movies and Anime. Verify Rewind still seeks in the player.
+2. Open each configured live connection. Confirm the default groups include US, UK, LA Colombia, 4K, 8K Sports and CS Christmas when supplied. Check that Asia groups and IPTV on-demand options are absent. Use Manage categories to turn a default group off and another region on. Check search, Save and refresh, reset, cancellation and retention after reopening.
+3. Add favourites from the channel list, search and the guide with Menu. Open Favourites, check the schedule, then disable a parent group. Confirm only the starred channel remains accessible in Favourites. Remove the last favourite and check the empty list.
+4. Refresh the full provider lineup and XMLTV. Confirm the correct local time, channel logos and search results. Interrupt a refresh and try offline browsing after reopening. Verify daily refresh after standby, the return-to-app check and the manual option with automatic updates turned off.
+5. Check that configured TorBox playback, pack selection, next episode and account limits still work independently of the guide.
+
 ## 1.0.7 Step 10.2 · Live TV
 
 1. Upgrade with a configured playlist. Check that Live TV is followed by Search, and that team and league shortcuts are gone from Home, Settings, the library, Xtream and M3U.
@@ -20,7 +28,7 @@ See the [offline test results and signed packages](BUILD_1.0.7-step10.1.md). The
 
 1. After approval, run the offline Step10Test cases and existing provider, episode, playback, progress and TorBox regression suites. Upgrade Step 9 Playback in place and check saved data and provider settings.
 2. Open a TV show with several seasons, missing art and a partial Trakt watch history. Check current position, an unwatched gap, specials, upcoming episodes, and a transition across seasons. Switch seasons before art arrives. Check Back, Menu, Jump, My episode and a return from Now Playing. Verify spoiler hiding at each row size.
-3. Open a long AniList entry and an Xtream series. Check explicit numbering, invalid thumbnail fallback, progress and manual confirmation. Verify that Xtream progress never changes Trakt history.
+3. Open a long AniList entry. Check explicit numbering, invalid thumbnail fallback, progress and manual confirmation.
 4. Compare a verified pack, a matching TorBox file, Torrentio and Comet. Try a saved provider preference and a new manual reordering. Try 720p, unknown, 1080p and 2160p with the default floor, a lower ceiling and the manual override. Check that an override never enables low-quality autoplay. Confirm direct library playback and cooldown behavior are unchanged.
 5. Try a slow provider and a fast provider together at the 5- and 12-second limits. Check retained results, skipped providers, a manual retry, cancellation and the separate TorBox stage. Check that browsing episodes issues no playback requests.
 6. Try media with French or Russian selected by default, English in a later group, a commentary track, a missing language tag, and no English audio. Check manual change, Automatic, a saved alternate language, the player default opt-out, channel changes and the stricter anime dub check.
@@ -60,7 +68,7 @@ These are suggested checks for the owner. No device, live service or automated r
 1. Install Onibi Playback. Leave the original app installed. If upgrading the 1.0.5-dev Playback package, confirm that logins and saved settings remain available. A fresh installation needs its own connections.
 2. Play the offline clip from Settings. Move along a long home row, choose Jump to row and return from a detail page. Check genre artwork, episode thumbnails and the high detail backdrop option in Light mode.
 3. Try one known working direct TorBox file. Check a movie, an episode and a known anime match. If a file fails, photograph the Playback details dialog. Keep account and pairing screens out of photos. Respect any provider pause.
-4. Open Live TV. For Xtream, save all channels and update programme listings from search. For M3U, import the playlist and supply XMLTV if available. Search by channel number, team and programme. Try the three-day window, group guide, favourites and replay when offered.
+4. Open Live TV. For Xtream, save selected channels and update programme listings from search. For M3U, import the playlist and supply XMLTV if available. Search by channel number, team and programme. Try the three-day window, group guide, favourites and replay when offered.
 5. Open a channel, use Left and Right, and try Down near the 40th entry in a large list. Check Last channel, the current programme label and the next listing. Confirm that Back returns to the intended group and on-demand playback still seeks.
 
 Older checklists below describe the scope at the time of each build.
@@ -95,7 +103,7 @@ Keep all execution paused until the owner approves. Include the prior regression
 
 1. After approval use the offline SourceContinuationTest examples alongside ProviderAndMappingTest, TorBoxRequestsTest, ReleaseRulesTest, EditionTest and the full existing suite. Include lint and the approved build. Review any failures before installation.
 2. With fixtures, check the search and file-link paths for torrent, Usenet and web downloads, including overlapping IDs, missing fields, denied access, blocked accounts, stale links, queued cancellations and account changes. Confirm a 429 with Retry-After persists across restarts. Confirm no time-based retry, no extra download-list calls, no link during search and no next-episode preload.
-3. Check manifest migration and refresh, per-category exclusions, priority after empty and slow results, cancellation, unsupported headers and direct URLs with contradictory names. Check Xtream detail conflicts and repeated episode IDs, saved choices after server change, both supported Jellyfin episode orders and no TVDB lookup without a mapping.
+3. Check manifest migration and refresh, per-category exclusions, priority after empty and slow results, cancellation, unsupported headers and direct URLs with contradictory names. Check repeated episode IDs, saved choices after server change, both supported Jellyfin episode orders and no TVDB lookup without a mapping.
 4. Verify permission revocation, renamed documents, cancellation mid-scan, unavailable system picker, large folders, process restart and M3U group changes. A stale revision must refuse the old selection. Check the live channel, guide and replay paths independently.
 5. Use a test profile to verify progress 538 → AniList 539. Check absolute files, season boundaries, specials, release dates, missing metadata, cour restarts and range removal. Confirm a user can go from the end of playback to the next mapping with no automatic write. Check local gaps, rewatch, completed titles, account switch and index replacement.
 6. With separate device and account approval, verify package and signing continuity before installation. Compare direct TorBox playback to the working baseline, then test seeking, subtitles, audio, resume, Back and home/reopen during failures and buffering. Verify one automatic attempt for a checked episode and manual movie selection. Include an ambiguous Ghosts or Avatar release and a film with no available files.

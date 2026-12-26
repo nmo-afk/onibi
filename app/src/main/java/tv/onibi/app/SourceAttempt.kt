@@ -5,7 +5,7 @@ import java.security.MessageDigest
 import java.util.Base64
 
 internal val StreamChoice.needsCloud: Boolean
-    get() = url==null && video==null && jelly==null && document==null && playlist==null && saved==null && easynews==null && animePage==null
+    get() = url==null && jelly==null && document==null && saved==null && easynews==null && animePage==null
 
 internal val StreamChoice.torBoxStream: Boolean
     get() {
@@ -16,7 +16,7 @@ internal val StreamChoice.torBoxStream: Boolean
     }
 
 internal val StreamChoice.identity: String
-    get() = animePage?.identity ?: easynews?.identity ?: releasePage?.identity ?: saved?.identity ?: playlist?.let { "m3u:${it.revision}:${it.id}" } ?: jelly?.let { "jelly:${it.scope}:${it.id}" } ?: document ?: video?.let { "xtream:$owner:${it.series}:${it.id}" } ?: libraryFile?.let { "cloud:$owner:${cloudKind.wire}:${it.first}:${it.second}" }
+    get() = animePage?.identity ?: easynews?.identity ?: releasePage?.identity ?: saved?.identity ?: jelly?.let { "jelly:${it.scope}:${it.id}" } ?: document ?: libraryFile?.let { "cloud:$owner:${cloudKind.wire}:${it.first}:${it.second}" }
         ?: url ?: (packIdentity + when {
             fileIndex != null -> "#$fileIndex"
             fileName.isNotBlank() -> "#${fileName.lowercase()}"
@@ -51,8 +51,7 @@ internal fun StreamChoice.betterThan(other: StreamChoice,order: List<String>): B
 internal val StreamChoice.directAttemptKey: String?
     get() {
         if (url==null || torBoxStream || !verified || pending || releasePage!=null || animePage!=null ||
-            saved!=null || video!=null || libraryFile!=null || document!=null || jelly!=null || easynews!=null ||
-            playlist!=null) return null
+            saved!=null || libraryFile!=null || document!=null || jelly!=null || easynews!=null) return null
         val address = runCatching { java.net.URI(url).normalize() }.getOrNull() ?: return null
         if (!address.scheme.equals("https",true) || address.userInfo!=null) return null
         val host = address.host?.lowercase()?.trimEnd('.') ?: return null
@@ -138,7 +137,6 @@ internal class SourceMemory(context: Context) {
     }
     fun packHash(choice: StreamChoice): String? {
         if (choice.url!=null || choice.match==Match.UNKNOWN || choice.match.blocked) return null
-        if (choice.video!=null && choice.owner!=null) return choice.catalogPack
         if (choice.magnet!=null) return digest(choice.packIdentity)
         if (choice.owner==null || choice.cloudPack==null || choice.cloudKind!=CloudKind.TORRENT) return null
         return cloudPack(choice.owner,choice.cloudPack)

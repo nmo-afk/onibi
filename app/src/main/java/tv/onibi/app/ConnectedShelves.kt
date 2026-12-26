@@ -49,9 +49,7 @@ internal class ConnectedShelfLoader(context: Context) {
         "tv", "movies" -> {
             val account = trakt.connectionKey()
             val metadata = tmdb.connectionKey()
-            val provider = app.xtream()?.scope
-            if (account == null && metadata == null && provider==null) null
-            else "${account.orEmpty()}${provider?.let { "|$it" }.orEmpty()}/${metadata.orEmpty()}"
+            if (account==null && metadata==null) null else "${account.orEmpty()}/${metadata.orEmpty()}"
         }
         "anime-otaku" -> "anime/${aniList.connectionKey().orEmpty()}/${trakt.connectionKey().orEmpty()}"
         else -> null
@@ -116,14 +114,6 @@ internal class ConnectedShelfLoader(context: Context) {
             add(Feed("Next Episodes",cached={ store.upcoming().map(::progressCard) }) {
                 if (owner!=null) recentHistory(store,owner,true)
                 store.upcoming().map(::progressCard)
-            })
-        }
-        val subscription = app.xtream()
-        if (subscription!=null) {
-            add(Feed(if (tv) "Networks" else "Providers",if (tv) "Networks & provider groups" else "Provider groups") {
-                ProviderCatalog(app,subscription).categories(tv).take(36).map { name ->
-                    MediaItem("provider/${opaque(name)}",name,"Xtream","Browse saved provider titles",ItemKind.CATEGORY)
-                }
             })
         }
         if (account) {
@@ -234,7 +224,7 @@ internal class ConnectedShelfLoader(context: Context) {
         val finished=localStore?.latest(true).orEmpty().filter { it.progressPercent==null }.mapTo(hashSetOf()) { it.providerId }
         var localEpisodes=localStore?.upcoming().orEmpty().map(::progressCard)
         val byRow = cached?.rows.orEmpty().toMutableMap()
-        if (section=="tv") byRow["Networks"] = byRow["Networks"].orEmpty().filter { it.id.startsWith("provider/") }
+        byRow.entries.removeAll { (_,items) -> items.any { it.id.startsWith("provider/") } }
         val labels = cached?.labels.orEmpty().toMutableMap()
         var featured = cached?.spotlight
         var source = cached?.source.orEmpty()
@@ -302,7 +292,7 @@ internal class ConnectedShelfLoader(context: Context) {
         }
         if (featured==null) {
             featured = byRow.values.firstOrNull { it.isNotEmpty() }?.first()
-            if (featured!=null) source = "Provider library"
+            if (featured!=null) source = "Library"
         }
         return local(section,snapshot().copy(incomplete = failed || featured == null))
     }

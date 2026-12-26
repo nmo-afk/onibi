@@ -1,6 +1,10 @@
 package tv.onibi.app
 
 import android.app.Activity
+import android.content.DialogInterface
+import android.widget.ListView
+import android.widget.EditText
+import org.robolectric.shadows.ShadowAlertDialog
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -64,6 +68,42 @@ internal class LiveNavigationTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test fun categoryEditorPreservesHiddenChecksWhileSearchingAndAppliesOnlyOnSave() {
+        val controller=Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        try {
+            val host=controller.get()
+            var changes=0
+            val groups=listOf(XtreamGroup(null,"All channels"),XtreamGroup("1","UK| BBC"),
+                XtreamGroup("2","CA| Sports"),XtreamGroup("3","ASIA| UK"),XtreamGroup("4","VOD"))
+            host.categoryDialog("example",groups) { changes++ }
+            val dialog=ShadowAlertDialog.getLatestAlertDialog()
+            fun descendants(v: View): List<View> = listOf(v)+if (v is ViewGroup)
+                (0 until v.childCount).flatMap { descendants(v.getChildAt(it)) } else emptyList()
+            val views=descendants(dialog.window!!.decorView)
+            val list=views.filterIsInstance<ListView>().single()
+            assertEquals(2,list.count)
+            assertTrue(list.isItemChecked(0))
+            assertFalse(list.isItemChecked(1))
+            val search=views.filterIsInstance<EditText>().single()
+            search.setText("sports")
+            assertEquals(1,list.count)
+            list.performItemClick(list.adapter.getView(0,null,list),0,0)
+            search.setText("")
+            assertTrue(list.isItemChecked(0))
+            assertTrue(list.isItemChecked(1))
+            assertEquals(0,changes)
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            assertEquals(1,changes)
+            assertTrue(LiveSelection.current(host,"example").groupEnabled("CA| Sports","2"))
+            host.categoryDialog("example",groups) { changes++ }
+            val reset=ShadowAlertDialog.getLatestAlertDialog()
+            reset.getButton(DialogInterface.BUTTON_NEUTRAL).performClick()
+            reset.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            assertEquals(2,changes)
+            assertFalse(LiveSelection.current(host,"example").groupEnabled("CA| Sports","2"))
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun settingsKeepPlaylistAndSearchWithoutTeamConfiguration() {

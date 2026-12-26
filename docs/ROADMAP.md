@@ -2,9 +2,9 @@
 
 ## 1.0.7 progress
 
-The current checkpoint is [1.0.7-step10.2](BUILD_1.0.7-step10.2.md), version code 10016. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Offline automated tests passed at Step 10.2. Live service and device checks are pending.
+The current checkpoint is [1.0.7-step07](BUILD_1.0.7-step07.md), version code 10017. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Offline automated tests passed at Step 7. Live service and device checks are pending.
 
-Steps 9 and 10 were built ahead of Steps 7 and 8. The remaining Live TV work focuses on search and TV guides. Use the Android version code for upgrades.
+Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step 8 is next and focuses on search and guide navigation. Use the Android version code for upgrades.
 
 1. **Built, testing pending.** TorBox first for manual source selection and autoplay. Keep the separate direct library route.
 2. **Built, testing pending.** Season pack continuity, consistent quality and size ordering, compact provider rows and bounded fallback. Prefer an exact working pack, then TorBox, then other providers. Prefer compatible 4K within each tier. Never warm streams or retry a paused account.
@@ -12,7 +12,7 @@ Steps 9 and 10 were built ahead of Steps 7 and 8. The remaining Live TV work foc
 4. **Built, testing pending.** Expand AniList source coverage and show English titles. Check the preferred dub twice, first in the source metadata and then on the selected file. Leave alternatives manual if no suitable track can be confirmed.
 5. **Built, offline player checks passed.** Icon controls with a lavender focus circle, explicit Next Episode, paused playback on Back, focus restoration and a persistent Now Playing shortcut. Include paged Trakt show and episode progress in the home widgets and Browse Trakt.
 6. **Built, offline continuation checks passed.** Offer Skip Intro and Skip Outro when timestamps are available. Prompt at credits or with 30 seconds left, then continue after the episode ends. Check for continued viewing after five episodes.
-7. **TV guide data.** Import large playlists and guides incrementally. Keep listings and logos on disk between sessions. Refresh automatically while the previous data stays available. Verify recovery from an interrupted import and a playlist that previously exceeded the size limit.
+7. **Built, offline import and navigation checks passed.** Stream large Xtream, M3U and XMLTV inputs, save selected channels and listings, cache logos and refresh daily. Include per-connection categories, individual favourites and a Rewind shortcut to Now Playing on browsing screens. IPTV provides live TV only. Confirm scheduled jobs and the real provider feed on Fire TV.
 8. **Live TV search and guide navigation.** Open provider groups directly into the saved timeline. Improve search by channel number, channel name and programme title across both providers, within a group and in Favourites. Keep focus and the current time visible when moving from a result to the guide and back.
 9. **Built, testing pending.** TV Shows, Movies, Anime, Live TV, Search and Settings. Use cinematic horizontal shelves and category tiles. Merge duplicate Anime Lists rows and move My Library shortcuts to their relevant sections.
 10. **Built, offline UI checks passed.** Narrow season selector on the left, scrolling episode thumbnails and synopses, progress indicators and customization in Settings. Includes Step 9 feedback on Torrentio priority, the scraper deadline, resolution and spoken language.

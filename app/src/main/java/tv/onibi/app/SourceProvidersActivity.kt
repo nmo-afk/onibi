@@ -153,23 +153,12 @@ internal class SourceProvidersActivity : ServiceScreen() {
                             .setPositiveButton("Allow") { _,_ -> registry.autoCloud(true); edit(key) }.show()
                     }
                 }
-                SourceKind.CATALOGUE -> {
-                    note("Connect your Xtream account, then save the movie or series catalogue. Onibi checks the selected episode against the series before starting playback.")
-                    action("Xtream account and channels") { launch(XtreamActivity::class.java) }
-                    if (xtream()!=null) action("Save or browse movies and series") { launch(VideoLibrary::class.java) }
-                }
                 SourceKind.JELLYFIN -> {
                     note("Find exact IMDb or TMDb matches in your Jellyfin library. Direct files require compatible codecs and a trusted HTTPS server.")
                     if (p.state==DiscoveryState.SETUP) action("Sign in to my Jellyfin server") { jelly() }
                     else action("Forget Jellyfin on this device") {
                         load("Removing the saved session…",{ JellySession.forget(applicationContext) }) { edit(key) }
                     }
-                }
-                SourceKind.PLAYLIST -> {
-                    note("Only choose groups containing on-demand videos. Live TV and guide listings stay in Live TV. Playlist results require confirmation.")
-                    val profile = PlaylistVideos.current(applicationContext)
-                    if (profile!=null) action("Choose on-demand groups") { chooseGroups(profile) }
-                    action("Manage M3U playlist") { launch(LivePlaylistActivity::class.java) }
                 }
                 SourceKind.FOLDERS -> {
                     note("Grant folder access, then select Scan for title searches. Only that folder and its subfolders are included. Scans stay in memory until Onibi closes.")
@@ -196,7 +185,7 @@ internal class SourceProvidersActivity : ServiceScreen() {
             action(if (p.enabled) "Disable in title searches" else "Enable in title searches","enabled") {
                 load("Saving…",{ registry.change(p,!p.enabled) }) { edit(key) }
             }
-            if (p.kind==SourceKind.CATALOGUE || p.kind==SourceKind.JELLYFIN) {
+            if (p.kind==SourceKind.JELLYFIN) {
                 val tvdb = registry.useTvdb(key)
                 action("Anime episode order   ·   "+if (tvdb) "TVDB" else "TMDb","order") {
                     registry.useTvdb(key,!tvdb)
@@ -308,21 +297,6 @@ internal class SourceProvidersActivity : ServiceScreen() {
                     }.show()
             }
             action("Back") { edit(profile.id) }
-        }
-    }
-
-    private fun chooseGroups(profile: PlaylistVideos) {
-        load("Reading saved groups…",{ profile.groups() }) { groups ->
-            if (groups.isEmpty()) return@load message("Import a playlist with named groups first.")
-            val chosen = BooleanArray(groups.size) { profile.included(groups[it]) }
-            AlertDialog.Builder(this).setTitle("Include up to 12 on-demand groups")
-                .setOnKeyListener(RemoteGuard()).setNegativeButton("Cancel",null)
-                .setMultiChoiceItems(groups.toTypedArray(),chosen) { _,i,checked -> chosen[i]=checked }
-                .setPositiveButton("Save") { _,_ ->
-                    val picked = groups.filterIndexed { i,_ -> chosen[i] }
-                    if (picked.size>12) message("Choose 12 groups or fewer.")
-                    else load("Saving groups…",{ profile.save(picked) }) { edit(SourceRegistry.PLAYLIST) }
-                }.show()
         }
     }
 

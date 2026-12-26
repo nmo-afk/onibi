@@ -20,7 +20,6 @@ internal fun StreamChoice.sourceDetails(hints: String?,failure: String?,connecte
         libraryFile!=null -> "In library"
         needsCloud && !connected -> "Needs TorBox"
         needsCloud -> "Cache required"
-        playlist!=null -> "Playlist"
         saved?.service==SavedService.ALL -> "Confirm saved link"
         saved!=null -> "Saved file"
         document!=null -> "Local"

@@ -1,0 +1,273 @@
+package tv.onibi.app
+
+import android.graphics.Bitmap
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.ZoneOffset
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk=[35])
+internal class LiveImportTest {
+    private val app get()=RuntimeEnvironment.getApplication()
+    private val account=XtreamAccount.create("https://example.invalid","viewer","password")
+    private val selected=LiveSelection()
+    private val time=GuideStore.xmlTime("20261226120000 +0000",ZoneOffset.UTC)
+    private val first=XtreamChannel("7","Local",null,"one",groupId="2")
+    private fun guide(title: String,id: String="one")=
+        """<programme start="20261226120000 +0000" stop="20261226130000 +0000" channel="$id"><title>$title</title></programme>"""
+    private fun GuideStore.update(body: String,ids: Set<String>?=null)=replaceGuide(now=time) {
+        it.parse(body.byteInputStream(),ZoneOffset.UTC,account.base,ids)
+    }
+
+    @Test fun filtersKnownLabelsWithoutRejectingNewGroups() {
+        assertEquals(selected,LiveSelection.current(app,"test"))
+        for (name in listOf("UK| GENERAL ᴴᴰ/ᴿᴬᵂ","US| PEACOCK PPV","LA| COLOMBIA","TS| TENNIS LIVE",
+                "4K| RELAX","8K Sports","CS| CHRISTMAS","HR| HORSE RACING","New group","Prime","24/7")) {
+            assertTrue(name,selected.accepts(name,"Channel 1"))
+        }
+        assertTrue(selected.accepts("LA| COLOMBIA","Regional",language="Spanish"))
+        for (name in listOf("CA| NEWS EN","AU| SPORT","IE| LOI PPV","NZ| SKY","FR | A new service",
+                "HR| CROATIA","LA| ARGENTINA","UK| UKRAINE HD/4K","DE| 4K","ZA| SPORTS"))
+            assertFalse(name,selected.accepts(name,"Channel 1"))
+    }
+
+    @Test fun upgradeKeepsLiveStationsAndListingsAndRemovesTheOldVideoCatalogue() {
+        app.deleteDatabase("guide.db")
+        app.openOrCreateDatabase("guide.db",0,null).use { db ->
+            db.execSQL("CREATE TABLE stations(owner TEXT,id TEXT,name TEXT,num TEXT,guide TEXT,archive INTEGER,category TEXT,logo TEXT, PRIMARY KEY(owner,id))")
+            db.execSQL("CREATE TABLE feeds(owner TEXT,id TEXT,name TEXT,PRIMARY KEY(owner,id))")
+            db.execSQL("CREATE TABLE programmes(owner TEXT,feed TEXT,start INTEGER,end_time INTEGER,title TEXT,PRIMARY KEY(owner,feed,start))")
+            db.execSQL("CREATE TABLE freshness(owner TEXT,id TEXT,at_time INTEGER, PRIMARY KEY(owner,id))")
+            db.execSQL("CREATE TABLE catalog(owner TEXT,kind TEXT,id TEXT)")
+            db.execSQL("INSERT INTO stations VALUES('old','7','Local','','one',0,'2','')")
+            db.execSQL("INSERT INTO programmes VALUES('old','xone',100,200,'Bulletin')")
+            db.execSQL("INSERT INTO freshness VALUES('old','catalog:movie',1)")
+            db.version=3
+        }
+        GuideStore(app,"old").use { db ->
+            assertEquals(first,db.channels().single())
+            assertEquals("Bulletin",db.window(first,100,200).single().title)
+            assertEquals(0L,db.stamp("catalog:movie"))
+            db.readableDatabase.rawQuery("SELECT name FROM sqlite_master WHERE name='catalog'",null).use {
+                assertFalse(it.moveToFirst())
+            }
+            db.saveGroups(listOf(XtreamGroup("2","UK| NEWS")))
+            assertEquals("2",db.savedGroups(enabledOnly=true).last().id)
+        }
+    }
+
+    @Test fun changesApplyToOneConnectionAndSurviveTheNextChannelDownload() {
+        val items=listOf(XtreamGroup("2","UK| GENERAL"),XtreamGroup("3","IE| CHANNELS"),XtreamGroup("4","ASIA| UK"))
+        assertTrue(selected.save(app,"primary",items,setOf("3","4")))
+        val settings=LiveSelection.current(app,"primary")
+        assertEquals(selected,LiveSelection.current(app,"second"))
+        assertTrue(LiveRefresh.due(time,time+10,selected.code,settings))
+        assertFalse(settings.groupEnabled("ASIA| UK","4"))
+        val input="""[{"stream_id":1,"category_id":2,"name":"London"},
+            {"stream_id":2,"category_id":3,"name":"Dublin"},{"stream_id":3,"category_id":4,"name":"Excluded"}]"""
+        val kept=mutableListOf<String>()
+        XtreamClient().readChannels(input.byteInputStream(),account,XtreamGroup(null,"All channels"),
+            items.associate { it.id!! to it.name },settings) { kept+=it.name }
+        assertEquals(listOf("Dublin"),kept)
+        assertTrue(settings.save(app,"primary",items,setOf("2"),reset=true))
+        val reset=LiveSelection.current(app,"primary")
+        assertTrue(reset.groupEnabled("UK| GENERAL","2"))
+        assertFalse(reset.groupEnabled("IE| CHANNELS","3"))
+    }
+
+    @Test fun disabledM3uGroupsCanBeEnabledLaterWithoutKeepingTheirLinks() {
+        val groups=linkedSetOf<String>()
+        val body="""#EXTM3U
+#EXTINF:-1 group-title="IE| TV",One
+https://example.invalid/live/1.ts
+#EXTINF:-1 group-title="CS| Christmas",Two
+https://example.invalid/live/2.ts
+#EXTINF:-1 group-title="VOD",Three
+https://example.invalid/movie/3.mp4"""
+        val profile=M3uProfile("https://example.invalid/list","")
+        GuideStore(app,"m3u_sample").use { db ->
+            val selection=LiveSelection(included=setOf("IE| TV"),excluded=setOf("CS| Christmas"))
+            db.replaceChannels(writeLinks={_,s->assertFalse(s.contains("2.ts"))}) {
+                profile.parse(body.byteInputStream(),selection,it,groups)
+            }
+            assertEquals(listOf("IE| TV","CS| Christmas"),groups.toList())
+            assertEquals(listOf("One"),db.channels().map { it.name })
+        }
+    }
+
+    @Test fun noAsiaEvenIfLabelledEnglishOrAbsentFromReference() {
+        for (selection in listOf(selected,LiveSelection(included=setOf("ASIA| UK","VOD")))) {
+            for (group in listOf("ASIA| UK","ASIA| ENGLISH","US| SLING ASIA ᴿᴬᵂ","Asia: New","[ASIAN] Sports",
+                    "South Asia / 8K","ＡＳＩＡ | USA","ASIA| UK HEVC")) {
+                assertFalse(group,selection.groupEnabled(group))
+                assertFalse(group,selection.accepts(group,"BBC",language="en"))
+            }
+        }
+    }
+
+    @Test fun mixedSportsKeepEnglishAndUnmarkedChannels() {
+        assertTrue(selected.accepts("8K Sports","Sky Sports"))
+        assertTrue(selected.accepts("8K Sports","Feed 1"))
+        assertTrue(selected.accepts("8K Sports","Regional",country="CO",language="es"))
+        assertFalse(selected.accepts("8K Sports","DE | Bundesliga"))
+        assertFalse(selected.accepts("8K Sports","Feed 2",language="es"))
+        assertFalse(selected.accepts("8K Sports","ESPN Deportes"))
+        assertFalse(selected.accepts("8K Sports","Feed 3",guide="sports.fr"))
+    }
+
+    @Test fun playerSourcesDoNotIncludeIptvCatalogues() {
+        val entries=SourceRegistry(app).entries()
+        assertFalse(entries.any { it.key=="builtin/xtream" || it.key=="builtin/m3u" })
+        assertTrue(entries.any { it.key==SourceRegistry.CLOUD })
+        assertTrue(entries.any { it.key==SourceRegistry.JELLY })
+    }
+
+    @Test fun groupOrderSurvivesReopenAndFiltersAlsoApplyToAllChannels() {
+        val labels=mapOf("2" to "LA| COLOMBIA","4" to "UK| GENERAL ᴴᴰ/ᴿᴬᵂ","6" to "ASIA| UK","8" to "CA| KIDS FR")
+        val input="""[{"stream_id":1,"category_id":4,"name":"BBC One","epg_channel_id":"a"},
+            {"stream_id":2,"category_id":6,"name":"BBC Two"},{"stream_id":3,"category_id":2,"name":"Canal"},
+            {"stream_id":4,"category_id":8,"name":"Programme"},{"stream_id":5,"stream_type":"movie","name":"File"},
+            {"stream_id":6,"name":"Unknown category","category_id":15}]"""
+        GuideStore(app,"test").use { db ->
+            db.saveGroups(labels.map { XtreamGroup(it.key,it.value) })
+            db.replaceChannels { batch ->
+                XtreamClient().readChannels(input.byteInputStream(),account,XtreamGroup(null,"All channels"),labels,selected) { batch.add(it) }
+            }
+        }
+        GuideStore(app,"test").use { db ->
+            assertEquals(listOf(null,"2","4"),db.savedGroups(true).map { it.id })
+            assertEquals(listOf("1","3","6"),db.channels().map { it.id })
+            assertEquals("3",db.channels("2").single().id)
+            assertEquals(setOf("a"),db.guideIds())
+        }
+    }
+
+    @Test fun m3uKeepsLinearChannelsAndSkipsVodEvenWithExplicitIncludes() {
+        val text="""#EXTM3U
+#EXTINF:-1 group-title="US| 24/7 MOVIES/ACTORS ᴿᴬᵂ" tvg-id="one",Linear
+https://example.invalid/live/stream.ts
+#EXTINF:-1 group-title="ASIA| UK",Not wanted
+https://example.invalid/live/second.ts
+#EXTINF:-1 group-title="VOD",Not live
+https://example.invalid/file
+#EXTINF:-1 group-title="New",Film
+https://example.invalid/movie/a/b/2
+#EXTINF:-1 group-title="New",Show
+https://example.invalid/series/a/b/3
+#EXTINF:5400 group-title="New",Long file
+https://example.invalid/example
+#EXTINF:-1 group-title="New",File
+https://example.invalid/file.mkv
+#EXTINF:-1 group-title="New",Channel
+https://example.invalid/live/5.m3u8"""
+        val playlist=M3uProfile("https://example.invalid/list","")
+        GuideStore(app,"sample").use { db ->
+            val chunks=mutableListOf<String>()
+            for (selection in listOf(selected,LiveSelection(included=setOf("ASIA| UK","VOD")))) {
+                db.replaceChannels(writeLinks={_,s->chunks.add(s)}) { playlist.parse(text.byteInputStream(),selection,it) }
+                assertEquals(listOf("Linear","Channel"),db.channels().map { it.name })
+                assertFalse(chunks.last().contains("movie/"))
+                assertFalse(chunks.last().contains("series/"))
+            }
+            assertTrue(runCatching {
+                db.replaceChannels(writeLinks={_,_->}) { playlist.parse("$text\n#EXTINF:-1,Missing".byteInputStream(),selected,it) }
+            }.isFailure)
+            assertEquals(2,db.channelCount())
+        }
+    }
+
+    @Test fun favouritesSurviveDisablingTheirGroupAndAreScopedToThePlaylist() {
+        val profile=M3uProfile("https://example.invalid/channels","")
+        val body="""#EXTM3U
+#EXTINF:-1 group-title="UK| NEWS" tvg-id="a",Regional
+https://example.invalid/live/1.ts
+#EXTINF:-1 group-title="UK| NEWS" tvg-id="b",Neighbour
+https://example.invalid/live/2.ts
+#EXTINF:-1 group-title="US| SPORTS" tvg-id="c",Sport
+https://example.invalid/live/3.ts"""
+        GuideStore(app,profile.scope).use { db ->
+            db.replaceChannels(writeLinks={_,_->}) { profile.parse(body.byteInputStream(),selected,it) }
+            val favourite=db.channels().first()
+            val ids=LiveFavourites.set(app,profile.scope,favourite,true)
+            assertEquals(setOf(favourite.id),ids)
+            assertTrue(LiveFavourites.ids(app,"m3u_other").isEmpty())
+            db.replaceChannels(writeLinks={_,data->assertFalse(data.contains("/2.ts"))}) {
+                profile.parse(body.byteInputStream(),LiveSelection(excluded=setOf("UK| NEWS")),it,favourites=ids)
+            }
+            assertEquals(listOf("Sport"),db.channels().map { it.name })
+            assertEquals(listOf(favourite),db.favouriteChannels())
+            assertEquals(setOf("a","c"),db.guideIds())
+            LiveFavourites.set(app,profile.scope,favourite,false)
+            assertTrue(db.favouriteChannels().isEmpty())
+        }
+    }
+
+    @Test fun readersKeepOldChannelsDuringPartialFailedAndCancelledRefresh() {
+        GuideStore(app,"test").use { db ->
+            db.replaceChannels { it.add(first) }
+            for (cancel in listOf(true,false)) {
+                val result=runCatching {
+                    db.replaceChannels { batch ->
+                        repeat(513) { batch.add(first.copy(id="$it",name="Replacement")) }
+                        GuideStore(app,"test").use { viewer -> assertEquals(listOf(first),viewer.channels()) }
+                        if (cancel) throw InterruptedException() else error("dropped connection")
+                    }
+                }
+                assertTrue(result.isFailure)
+                assertEquals(listOf(first),db.channels())
+            }
+            assertTrue(runCatching { db.replaceChannels { } }.isFailure)
+            assertEquals(listOf(first),db.channels())
+        }
+    }
+
+    @Test fun xmlOnlyKeepsSelectedStationsAndSurvivesAnIncompleteRefresh() {
+        GuideStore(app,"test").use { db ->
+            db.replaceChannels { it.add(first) }
+            val channel="""<channel id="one"><display-name>Local</display-name><icon src="/logos/one.png"/></channel>"""
+            assertEquals(1,db.update("<tv>$channel${guide("News")}${guide("Other","two")}</tv>",db.guideIds()))
+            assertEquals("https://example.invalid/logos/one.png",db.channels().single().logo)
+            assertEquals("News",db.nowNext(first,time).current?.title)
+            assertTrue(db.window(first.copy(guideId="two"),time,time+300).isEmpty())
+            val bad="<tv>"+(1..530).joinToString("") { guide("Broken","$it") }
+            assertTrue(runCatching { db.update(bad) }.isFailure)
+            assertTrue(runCatching { db.update("<tv/>") }.isFailure)
+            assertEquals("News",db.nowNext(first,time).current?.title)
+            db.update("<tv>${guide("Afternoon")}</tv>")
+            assertEquals("Afternoon",db.findProgrammes(db.channels(),"afternoon",time).single().programme.title)
+            assertTrue(db.findProgrammes(db.channels(),"news",time).isEmpty())
+            assertEquals(1,db.update("<tv>${guide("Evening")}</tv>"))
+            assertEquals("Evening",db.nowNext(first,time).current?.title)
+        }
+    }
+
+    @Test fun freshnessDoesNotFetchAgainOnEachLaunch() {
+        assertTrue(LiveRefresh.due(0,time,0,selected))
+        assertFalse(LiveRefresh.due(time,time+2,selected.code,selected))
+        assertTrue(LiveRefresh.due(time,time+86400,selected.code,selected))
+        assertTrue(LiveRefresh.due(time,time+120,selected.code,selected.copy(code=2)))
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun logoSurvivesMemoryEvictionAndBlocksStreamPaths() {
+        val channel=first.copy(logo="https://static.example.org/one.png")
+        val data=ByteArrayOutputStream().also { bytes ->
+            Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG,100,bytes)
+        }.toByteArray()
+        StationLogos.clear(app,"a")
+        assertTrue(StationLogos.load(app,"a",channel,account.base) { _,_->data })
+        StationLogos.clear(app,"different")
+        assertNull(StationLogos.cached(channel))
+        assertTrue(StationLogos.load(app,"a",channel,account.base) { _,_->error("must use disk") })
+        assertNull(StationLogos.address(account.base,"/live/a/b/1.png"))
+        assertNull(StationLogos.address(account.base,"https://127.0.0.1/picture.png"))
+        assertNull(StationLogos.address(account.base,"https://images.example.org/a.png?token=value"))
+        StationLogos.clear(app,"a")
+    }
+}
