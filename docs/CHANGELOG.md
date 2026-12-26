@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 1.0.7-step10.2 · 26 December 2026 · Live TV navigation
+
+- Remove the Sports tab, My Sports board, team editor, built-in league filters and shortcuts from both Live TV services, Settings and the library.
+- Keep provider channels and groups, programme search, Favourites, switching and guide reminders. Use the shared search text rules when grouping listings so titles in different scripts remain distinct.
+- Focus the next two Live TV steps on saved guide data, search and guide navigation.
+
+[Step 10.2 changes, testing and packages](BUILD_1.0.7-step10.2.md)
+
 ## 1.0.7-step10.1 · 26 December 2026 · Playback controls and episode continuation
 
 - Show large white playback icons over the video. A single lavender circle follows remote focus. Show the active audio and subtitle languages when available.

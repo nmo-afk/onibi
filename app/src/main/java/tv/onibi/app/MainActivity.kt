@@ -66,7 +66,7 @@ class MainActivity : BrowsingActivity() {
     private val reminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val due = object : Runnable {
         override fun run() {
-            MatchReminders.showDue(this@MainActivity)
+            ProgrammeReminders.showDue(this@MainActivity)
             reminderHandler.postDelayed(this,60_000)
         }
     }
@@ -358,29 +358,19 @@ class MainActivity : BrowsingActivity() {
             .putExtra("section",section.id.takeIf { page in listOf("continue","later","next","history") }))
     }
 
-    private fun liveDestination(sports: Boolean) {
-        val m3u=M3uProfile.current(this)
-        val useList=m3u!=null && (!sports || m3u.xml.isNotBlank())
-        val provider=xtream()!=null
+    private fun liveDestination() {
+        val hasPlaylist=M3uProfile.current(this)!=null
+        val hasProvider=xtream()!=null
         fun openFeed(playlist: Boolean) {
-            val target=when {
-                sports -> SportsBoard::class.java
-                playlist -> LivePlaylistActivity::class.java
-                else -> XtreamActivity::class.java
-            }
-            startActivity(Intent(this,target).putExtra("playlist",playlist))
+            val target=if (playlist) LivePlaylistActivity::class.java else XtreamActivity::class.java
+            startActivity(Intent(this,target))
         }
-        when {
-            useList && provider -> android.app.AlertDialog.Builder(this)
-                .setTitle(if (sports) "Sports guide" else "Live TV")
-                .setOnKeyListener(RemoteGuard()).setItems(arrayOf("Xtream","M3U")) { _,i -> openFeed(i==1) }.show()
-            provider || useList -> openFeed(useList)
-            !sports -> startActivity(Intent(this,LivePlaylistActivity::class.java))
-            else -> android.app.AlertDialog.Builder(this).setTitle("Sports")
-                .setMessage("Connect a guide to see live events and channels.")
-                .setOnKeyListener(RemoteGuard()).setItems(arrayOf("Xtream","M3U and XMLTV","My teams")) { _,i ->
-                    startActivity(Intent(this,listOf(XtreamActivity::class.java,LivePlaylistActivity::class.java,TeamsActivity::class.java)[i]))
-                }.show()
+        if (hasPlaylist && hasProvider) {
+            android.app.AlertDialog.Builder(this).setTitle("Live TV").setOnKeyListener(RemoteGuard())
+                .setItems(arrayOf("Xtream","M3U")) { _,i -> openFeed(i==1) }.show()
+        } else {
+            // The playlist screen also offers both setup routes on first use.
+            openFeed(!hasProvider)
         }
     }
 
@@ -509,9 +499,7 @@ class MainActivity : BrowsingActivity() {
             val selected = page != Page.Live && target == section
             navButton(tabLabel(target), "nav:${target.id}", selected) { switchTo(target) }
         } + navButton("Live TV", "nav:live", page == Page.Live) {
-            liveDestination(false)
-        } + navButton("Sports","nav:sports",false) {
-            liveDestination(true)
+            liveDestination()
         } + navButton("Search","nav:search",false) {
             startActivity(Intent(this,SearchActivity::class.java))
         } + navButton("Settings", "nav:settings", false) {

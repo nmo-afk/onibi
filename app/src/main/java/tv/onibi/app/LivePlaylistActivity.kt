@@ -196,15 +196,7 @@ internal class LivePlaylistActivity : ServiceScreen() {
                             message("Saved $it listings.")
                         }
                     }
-                    action("Sports and teams") {
-                        val sports = Sport.values()
-                        AlertDialog.Builder(this@LivePlaylistActivity).setTitle("Events").setOnKeyListener(RemoteGuard())
-                            .setItems(sports.map { it.label }.toTypedArray()) { _,i ->
-                                startActivity(Intent(this@LivePlaylistActivity,SportsBoard::class.java)
-                                    .putExtra("playlist",true).putExtra("sport",sports[i].name))
-                            }.show()
-                    }
-                } else note("Add an XMLTV address to see programme times and sports.")
+                } else note("Add an XMLTV address to see programme times.")
                 action("Refresh playlist") { install(p.url,p.xml) }
                 action("Edit playlist and guide") { setup() }
                 action("Remove playlist") {

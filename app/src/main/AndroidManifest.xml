@@ -27,8 +27,6 @@
         <activity android:name=".LivePlaylistActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".BackupActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".TimelineActivity" android:exported="false" android:screenOrientation="landscape" />
-        <activity android:name=".SportsBoard" android:exported="false" android:screenOrientation="landscape" />
-        <activity android:name=".TeamsActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".VideoLibrary" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".TitleRecoveryActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".AnimeMappingActivity" android:exported="false" android:screenOrientation="landscape" />

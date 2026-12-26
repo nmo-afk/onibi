@@ -97,9 +97,7 @@ internal class SettingsActivity : ServiceScreen() {
             destination("Audio and subtitle defaults","audio",PlaybackPreferences::class.java)
             destination("Pending Trakt changes","sync",SyncActivity::class.java)
             destination("Search all","search",SearchActivity::class.java)
-            destination("My teams and spelling variants","teams",TeamsActivity::class.java)
             if (xtream()!=null) {
-                destination("Sports","sports",SportsBoard::class.java)
                 destination("Saved provider library","library",VideoLibrary::class.java)
             }
         }

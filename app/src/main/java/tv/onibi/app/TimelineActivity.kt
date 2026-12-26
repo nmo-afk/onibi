@@ -241,7 +241,7 @@ internal class TimelineActivity : ServiceScreen() {
             } else refresh()
         }
         if (p != null && p.start + rules.offset(c) > now) actions["Toggle in-app reminder"] = {
-            android.widget.Toast.makeText(this,MatchReminders.toggle(this,p.shift(rules.offset(c)),c),android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this,ProgrammeReminders.toggle(this,p.shift(rules.offset(c)),c),android.widget.Toast.LENGTH_LONG).show()
         }
         actions["Watch ${c.name} live"] = { startActivity(liveIntent(stations,c)) }
         actions["Full schedule  ·  ${c.name}"] = { schedule(c,at) }

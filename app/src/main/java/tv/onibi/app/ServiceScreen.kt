@@ -303,7 +303,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
     private val reminderHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val remind = object : Runnable {
         override fun run() {
-            MatchReminders.showDue(this@ServiceScreen)
+            ProgrammeReminders.showDue(this@ServiceScreen)
             reminderHandler.postDelayed(this, 60_000)
         }
     }

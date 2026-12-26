@@ -119,9 +119,9 @@ internal class ProviderCatalog(private val context: Context, private val account
                             if (v.imdb!=null && v.imdb!=target.imdbId) continue
                             if (v.tmdb!=null && target.tmdbId!=null && v.tmdb!=target.tmdbId) continue
                             if (v.year!=null && target.releaseYear!=null && v.year!=target.releaseYear) continue
-                            val name = Sports.normalize(v.name.replace(yearPattern,""))
+                            val name = searchText(v.name.replace(yearPattern,""))
                             if (v.imdb!=target.imdbId && (v.tmdb==null || v.tmdb!=target.tmdbId) &&
-                                name!=Sports.normalize(Edition.name(target))) continue
+                                name!=searchText(Edition.name(target))) continue
                             if (Edition.evaluate(target,v.label,true).blocked) continue
                         }
                         add(v)

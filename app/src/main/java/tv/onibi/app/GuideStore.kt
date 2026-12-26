@@ -18,8 +18,8 @@ internal data class Airing(val programme: XtreamProgramme, val channels: List<Xt
 internal object GuideWindow {
     private val quality = Regex("""\b(uhd|sd|hd|fhd|4k|1080p|720p|live|en vivo)\b""")
     private val versus = Regex("""\b(vs?|versus|contra|gegen)\b""")
-    fun key(title: String) = Sports.normalize(title).replace(quality, "").replace(versus, "v")
-        .replace(Regex(" +"), " ").trim().ifBlank { Sports.normalize(title) }
+    fun key(title: String) = searchText(title).replace(quality, "").replace(versus, "v")
+        .replace(Regex(" +"), " ").trim().ifBlank { searchText(title) }
 
     fun group(entries: Sequence<Pair<XtreamChannel,XtreamProgramme>>): List<Airing> {
         val buckets = linkedMapOf<Pair<String,Long>, Pair<XtreamProgramme,LinkedHashMap<String,XtreamChannel>>>()
@@ -29,12 +29,6 @@ internal object GuideWindow {
         }
         return buckets.values.map { Airing(it.first, it.second.values.toList()) }.sortedBy { it.programme.start }
     }
-
-    fun sports(rows: Map<XtreamChannel, List<XtreamProgramme>>, now: Long, category: Sport = Sport.MINE): List<Airing> =
-        group(rows.asSequence().flatMap { (channel, shows) ->
-            shows.asSequence().filter { it.end > now && it.start <= now + 86400 && category in it.categories }
-                .map { channel to it }
-        })
 }
 
 internal class GuideRules(context: Context, scope: String) {
@@ -217,42 +211,14 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         return GuideWindow.group(result.asSequence())
     }
 
-    fun sports(stations: List<XtreamChannel>, now: Long, sport: Sport, favourites: TeamFilter): List<Airing> {
-        val links = mutableMapOf<String, MutableList<XtreamChannel>>()
-        for (c in stations) {
-            val guide = rules.source(c)
-            if (guide.isNotEmpty()) links.getOrPut("x$guide") { mutableListOf() }.add(c)
-            if (guide == c.guideId) links.getOrPut("s${c.id}") { mutableListOf() }.add(c)
-        }
-        val results = mutableListOf<Pair<XtreamChannel,XtreamProgramme>>()
-        val processed = HashSet<Pair<String,Long>>()
-        val titles = HashMap<String,Boolean>()
-        readableDatabase.rawQuery("SELECT feed,title,start,end_time FROM programmes WHERE owner=? AND end_time>? AND start<? ORDER BY feed DESC,start",
-            arrayOf(scope,(now-43200L).toString(),(now+129600L).toString())).use { row ->
-            while (row.moveToNext()) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                val matched = links[row.getString(0)] ?: continue
-                val title = row.getString(1)
-                val include = titles.getOrPut(title) { favourites.accepts(title,sport) }
-                if (!include) continue
-                val p = XtreamProgramme(title,row.getLong(2),row.getLong(3))
-                for (c in matched) {
-                    val shifted = p.shift(rules.offset(c))
-                    if (shifted.end>now && shifted.start<now+86400 && processed.add(c.id to shifted.start)) results.add(c to shifted)
-                }
-            }
-        }
-        return GuideWindow.group(results.asSequence())
-    }
-
     fun suggest(name: String): List<Pair<String,String>> {
-        val words = Sports.normalize(name).split(" ").filter { it.isNotEmpty() }
+        val words = searchText(name).split(" ").filter { it.isNotEmpty() }
         val numbers = words.filter { it.all(Char::isDigit) }
         val hits = mutableListOf<Triple<Int,String,String>>()
         readableDatabase.rawQuery("SELECT id,name FROM feeds WHERE owner=?",arrayOf(scope)).use { cursor ->
             while (cursor.moveToNext()) {
                 val label = cursor.getString(1)
-                val parts = Sports.normalize(label).split(" ")
+                val parts = searchText(label).split(" ")
                 if (numbers.isNotEmpty() && parts.filter { it.all(Char::isDigit) } != numbers) continue
                 val score = parts.intersect(words.toSet()).size
                 if (score > 0) hits += Triple(score,cursor.getString(0),label)

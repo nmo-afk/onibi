@@ -271,7 +271,7 @@ internal class SearchActivity : ServiceScreen() {
                                                     .putExtra("archive_id",channel.id).putExtra("archive_days",channel.archiveDays)
                                                     .putExtra("archive_from",archive.start).putExtra("archive_end",archive.end))
                                             } else message("This replay has expired.")
-                                            p.start>epochNow() -> message(MatchReminders.toggle(this,p,channel))
+                                            p.start>epochNow() -> message(ProgrammeReminders.toggle(this,p,channel))
                                             p.end>epochNow() -> startActivity(liveIntent(matches,channel))
                                             else -> message("This programme has ended.")
                                         }

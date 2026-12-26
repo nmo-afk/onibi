@@ -59,7 +59,6 @@ internal class XtreamActivity : ServiceScreen() {
                 startActivity(Intent(this@XtreamActivity,TimelineActivity::class.java).putExtra("saved_only",true))
             }
             action("Load channel groups") { loadGroups() }
-            action("Saved sports listings") { startActivity(Intent(this@XtreamActivity,SportsBoard::class.java)) }
             action("Saved provider library") { startActivity(Intent(this@XtreamActivity,VideoLibrary::class.java)) }
             action("Backup live TV server") { startActivity(Intent(this@XtreamActivity,BackupActivity::class.java)) }
             disconnect()
@@ -73,19 +72,15 @@ internal class XtreamActivity : ServiceScreen() {
     private fun showGroups(restore: String? = null) {
         stopGuide()
         guideStart = null
-        hub = false
         group = null
         channel = null
         screen("Live TV", "Xtream channel groups", restore) {
             action("Search channels and programmes") { startActivity(liveSearch("Xtream")) }
-            action("My Sports  ·  My teams, F1 and major fights","My Sports") { selectSportsGroup(Sport.MINE) }
-            action("Sports") { sportsMenu() }
             action("TV guide   ·   All channels") { timeline(null) }
             action("Download full guide and channel list") { importAll() }
             action("Movies and series   ·   Provider catalogue") {
                 startActivity(Intent(this@XtreamActivity,VideoLibrary::class.java))
             }
-            action("Manage My Sports") { startActivity(Intent(this@XtreamActivity, TeamsActivity::class.java)) }
             action("Backup live TV server") { startActivity(Intent(this@XtreamActivity,BackupActivity::class.java)) }
             for (item in groups) {
                 action(item.name, groupKey(item)) { loadChannels(item) }
@@ -109,64 +104,15 @@ internal class XtreamActivity : ServiceScreen() {
                 store.loadChannels(a,XtreamGroup(null,"All channels"),force=true)
                 store.importGuide(a)
             }
-        }) { count -> message("$count listings saved. Open TV guide or Sports.") }
+        }) { count -> message("$count listings saved. Open the TV guide.") }
     }
 
-    private var hub = false
-    private var leagueMenu = false
-    private var choosingGroup = false
-    private var category: Sport? = null
-
-    private fun sportsMenu(leagues: Boolean = false) {
-        stopGuide()
-        hub = true
-        leagueMenu = leagues
-        choosingGroup = false
-        group = null
-        guideStart = null
-        channel = null
-        screen(if (leagues) "Top 5" else "Sports", "Live and upcoming · From your programme guide") {
-            if (leagues) action("All five leagues") { selectSportsGroup(Sport.TOP_FIVE) }
-            for (sport in Sport.entries.filter { it != Sport.MINE && it.league == leagues }) {
-                action(sport.label) {
-                    if (sport == Sport.TOP_FIVE) sportsMenu(true) else selectSportsGroup(sport)
-                }
-            }
-            action("Back") { if (leagues) sportsMenu() else showGroups("Sports") }
-        }
-    }
-
-    private fun selectSportsGroup(sport: Sport) {
-        stopGuide()
-        hub = true
-        choosingGroup = true
-        category = sport
-        group = null
-        channel = null
-        guideStart = null
-        val info = if (sport == Sport.MINE) TeamFilter(this).label
-            else "Choose a group to check its guide for live and upcoming events."
-        screen(sport.label, info) {
-            action("All saved listings   ·   Live now and starting soon") {
-                startActivity(Intent(this@XtreamActivity,SportsBoard::class.java).putExtra("sport",sport.name))
-            }
-            if (sport == Sport.MINE) note("Choose a channel group. Star sports channels to check Favourites together.")
-            for (item in groups) {
-                if (item.id == FAVOURITE_GROUP && favourites.isEmpty()) continue
-                action(item.name, groupKey(item)) { loadChannels(item, sport) }
-            }
-        }
-    }
-
-    private fun loadChannels(selected: XtreamGroup, sport: Sport? = null) {
-        fun display() {
-            if (sport == null || channels.isEmpty()) showChannels() else guide(0, sport)
-        }
+    private fun loadChannels(selected: XtreamGroup) {
         if (selected.id == FAVOURITE_GROUP) {
             group = selected
             channels = favourites
             paged = 0
-            display()
+            showChannels()
             return
         }
         val connected = account ?: return signIn()
@@ -174,7 +120,7 @@ internal class XtreamActivity : ServiceScreen() {
             group = selected
             channels = it
             paged = 0
-            display()
+            showChannels()
         }
     }
 
@@ -193,7 +139,7 @@ internal class XtreamActivity : ServiceScreen() {
     override fun onRestart() {
         super.onRestart()
         val start = guideStart
-        if (start!=null && channel==null && group!=null) guide(start,category)
+        if (start!=null && channel==null && group!=null) guide(start)
     }
 
     override fun onStop() {
@@ -208,50 +154,21 @@ internal class XtreamActivity : ServiceScreen() {
         super.onDestroy()
     }
 
-    private fun guide(start: Int, sport: Sport?) {
+    private fun guide(start: Int) {
         val connected = account ?: return
         stopGuide()
         val token = guideGeneration
         guideStart = start
-        category = sport
         paged = start / PAGE_SIZE
         channel = null
         val visible = channels.drop(start).take(8)
-        val teamFilter = TeamFilter(this)
         val rows = mutableMapOf<XtreamChannel, List<XtreamProgramme>>()
         val clock = DateFormat.getTimeInstance(DateFormat.SHORT)
-        val stamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
         fun render() {
             val now = System.currentTimeMillis() / 1000
-            val heading = sport?.label ?: "Now & next"
-            val description = if (sport != null) "${group?.name}  ·  Possible matches in the next 24 hours" else group?.name.orEmpty()
-            screen(heading, description) {
+            screen("Now & next", group?.name.orEmpty()) {
                 note("Channels ${start + 1}–${start + visible.size} of ${channels.size}  ·  ${rows.size} checked")
-                if (sport != null) {
-                    val events = GuideWindow.group(rows.asSequence().flatMap { (station, list) ->
-                        list.asSequence().filter { it.end > now && it.start < now+86400 && teamFilter.accepts(it.title,sport) }
-                            .map { station to it }
-                    })
-                    if (events.isEmpty()) note(if (rows.size == visible.size) "No matches in these listings." else "Checking listings…")
-                    for (event in events) {
-                        val p = event.programme
-                        val whenText = if (p.start <= now) "Live" else stamp.format(Date(p.start * 1000))
-                        action("$whenText  ·  ${p.title}  ·  ${event.feedLabel}", "event:${p.title}:${p.start}") {
-                            stopGuide()
-                            android.app.AlertDialog.Builder(this@XtreamActivity)
-                                .setOnKeyListener(RemoteGuard())
-                                .setTitle(if (p.start > now) "Toggle reminder · ${p.title}" else p.title)
-                                .setItems(event.channels.map { it.name }.toTypedArray()) { _, i ->
-                                    val selected = event.channels[i]
-                                    if (p.start > epochNow()) {
-                                        val text = MatchReminders.toggle(this@XtreamActivity,p,selected)
-                                        guide(start,sport)
-                                        message(text)
-                                    } else showChannel(selected, rows[selected])
-                                }.setOnCancelListener { guide(start, sport) }.show()
-                        }
-                    }
-                } else for (item in visible) {
+                for (item in visible) {
                     val list = rows[item]
                     val current = list?.firstOrNull { it.start <= now && it.end > now }
                     val next = list?.firstOrNull { it.start > now }
@@ -262,13 +179,8 @@ internal class XtreamActivity : ServiceScreen() {
                     }
                     if (next != null) note("Next  ·  ${clock.format(Date(next.start * 1000))}  ${next.title}")
                 }
-                if (start + 8 < channels.size) action("Next channels") { guide(start + 8, sport) }
-                if (start > 0) action("Previous channels") { guide(start - 8, sport) }
-                if (hub && sport != null) {
-                    action("Change group") { selectSportsGroup(sport) }
-                    action("All sports") { sportsMenu() }
-                } else if (sport == null) action("My Sports") { guide(start, Sport.MINE) }
-                else action("Now & next") { guide(start, null) }
+                if (start + 8 < channels.size) action("Next channels") { guide(start + 8) }
+                if (start > 0) action("Previous channels") { guide(start - 8) }
                 action("Back to channels") { showChannels() }
             }
         }
@@ -282,7 +194,6 @@ internal class XtreamActivity : ServiceScreen() {
                         }.map { it.shift(store.rules.offset(item)) }
                     }
                 }.getOrDefault(emptyList())
-                if (sport != null) shows.forEach { it.categories }
                 runOnUiThread {
                     if (token == guideGeneration && !isFinishing) {
                         rows[item] = shows
@@ -300,7 +211,6 @@ internal class XtreamActivity : ServiceScreen() {
     private fun showChannels(restore: String? = null) {
         stopGuide()
         guideStart = null
-        hub = false
         val selected = group ?: return showGroups()
         channel = null
         val start = paged * PAGE_SIZE
@@ -315,8 +225,7 @@ internal class XtreamActivity : ServiceScreen() {
                         if (fav) favourites.map { it.id }.toTypedArray() else null))
                 }
                 action("TV guide   ·   Browse and replay") { timeline(selected) }
-                action("Now & next") { guide(start, null) }
-                action("My Sports") { guide(start, Sport.MINE) }
+                action("Now & next") { guide(start) }
                 logoSwitch(connection.scope) { showChannels("logos") }
             }
             for (item in channels.drop(start).take(PAGE_SIZE)) {
@@ -378,7 +287,7 @@ internal class XtreamActivity : ServiceScreen() {
 
     private fun returnToList() {
         val start = guideStart
-        if (start == null) showChannels("channel:${channel?.id}") else guide(start, category)
+        if (start == null) showChannels("channel:${channel?.id}") else guide(start)
     }
 
     private fun android.widget.LinearLayout.disconnect() {
@@ -410,11 +319,6 @@ internal class XtreamActivity : ServiceScreen() {
         when {
             configuring -> finish()
             channel != null -> returnToList()
-            hub && guideStart != null -> category?.let { selectSportsGroup(it) }
-            hub && choosingGroup && category == Sport.MINE -> showGroups("My Sports")
-            hub && choosingGroup -> sportsMenu(leagueMenu)
-            hub && leagueMenu -> sportsMenu()
-            hub -> showGroups("Sports")
             guideStart != null -> showChannels()
             group != null -> showGroups(group?.let(::groupKey))
             else -> finish()

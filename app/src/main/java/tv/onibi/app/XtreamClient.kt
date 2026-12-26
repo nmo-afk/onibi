@@ -103,7 +103,6 @@ internal data class XtreamChannel(
 }
 internal data class XtreamProgramme(val title: String, val start: Long, val end: Long) {
     fun shift(seconds: Long) = if (seconds==0L) this else copy(start=start+seconds,end=end+seconds)
-    val categories by lazy { Sports.categories(title) }
 }
 internal class XtreamError(message: String,val rateLimited: Boolean=false) : Exception(message)
 

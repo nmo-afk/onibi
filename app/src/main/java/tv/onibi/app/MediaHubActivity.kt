@@ -88,13 +88,9 @@ internal class MediaHubActivity : ServiceScreen() {
             if (xtream() != null) {
                 action("Saved provider movies and series") { open(VideoLibrary::class.java) }
                 action("TV guide") { open(TimelineActivity::class.java) }
-                action("My Sports") { open(SportsBoard::class.java) }
             }
             if (playlist != null) {
                 action("M3U guide") { startActivity(Intent(this@MediaHubActivity,TimelineActivity::class.java).putExtra("playlist",true)) }
-                if (playlist.xml.isNotBlank()) action("My Sports   ·   M3U") {
-                    startActivity(Intent(this@MediaHubActivity,SportsBoard::class.java).putExtra("playlist",true))
-                }
             }
             action("Live playlists") { open(LivePlaylistActivity::class.java) }
             for (id in pinned.sorted()) {

@@ -43,13 +43,76 @@ class GuideStoreTest {
     }
 
     @Test fun mergesIdenticalBroadcastsAndSeparatesSessions() {
-        val events = GuideWindow.sports(mapOf(
-            first to listOf(match, match.copy(title = "Liverpool Women"), match.copy(title = "49ers Highlights"),
-                match.copy(title = "F1 Sprint", start = 1200), match.copy(title = "F1 Qualifying", start = 1300)),
-            second to listOf(match, match.copy(title = "49ers", end = 1000))
-        ), 1000)
+        val events = GuideWindow.group(sequenceOf(
+            first to match, second to match.copy(title = "Liverpool v Wolves HD"),
+            first to match.copy(title = "F1 Sprint", start = 1200),
+            first to match.copy(title = "F1 Qualifying", start = 1300)
+        ))
         assertEquals(3, events.size)
         assertEquals(listOf(first, second), events.first().channels)
+        assertEquals(listOf("F1 Sprint","F1 Qualifying"), events.drop(1).map { it.programme.title })
+    }
+
+    @Test fun savedSearchMatchesAccentsWithoutMergingSeparateStartTimes() {
+        val show = XtreamProgramme("Atlético Nacional vs Junior", 1000, 1900)
+        GuideStore(RuntimeEnvironment.getApplication()).use { store ->
+            store.clear()
+            store.listings(first,900) { listOf(show) }
+            store.listings(second,900) { listOf(show.copy(title="Atletico Nacional v Junior HD"),show.copy(start=2000,end=2900)) }
+            val results=store.findProgrammes(listOf(first,second),"atletico",900)
+            assertEquals(listOf(1000L,2000L),results.map { it.programme.start })
+            assertEquals(setOf(first,second),results.first().channels.toSet())
+            assertEquals(listOf("2 feeds","1 feed"),results.map { it.feedLabel })
+            assertEquals(listOf(first),store.findProgrammes(listOf(first),"Atlético",1100,ListingRange.LIVE).single().channels)
+            store.clear()
+        }
+    }
+
+    @Test fun ordinarySearchIncludesHighlightsAndDoesNotRequireFavouriteTeams() {
+        val list=listOf(first.copy(name="Sports Arena"),second)
+        assertEquals(listOf(list.first()),stationMatches(list,"sports"))
+        GuideStore(RuntimeEnvironment.getApplication()).use { store ->
+            store.clear()
+            val highlights=match.copy(title="Regional League Highlights")
+            store.listings(first,1000) { listOf(highlights) }
+            assertEquals(highlights,store.findProgrammes(list,"highlights",1000).single().programme)
+            assertTrue(store.findProgrammes(list,"highlights",1800).isEmpty())
+            store.clear()
+        }
+    }
+
+    @Test fun simultaneousNonLatinListingsRemainDistinct() {
+        val rows=GuideWindow.group(sequenceOf(
+            first to match.copy(title="東京 HD"), second to match.copy(title="京都 HD")
+        ))
+        assertEquals(2,rows.size)
+    }
+
+    @Test fun ordinaryGuideRemindersCanStillBeSetAndRemoved() {
+        val app=RuntimeEnvironment.getApplication()
+        val show=XtreamProgramme("Evening news",epochNow()+600,epochNow()+1800)
+        val prefs=app.getSharedPreferences("event_reminders",0)
+        val count=prefs.all.size
+        ProgrammeReminders.toggle(app,show,first)
+        assertEquals(count+1,prefs.all.size)
+        ProgrammeReminders.toggle(app,show,first)
+        assertEquals(count,prefs.all.size)
+    }
+
+    @Test fun livePlaybackKeepsFullLineupAndSelectedChannelOnLaterPages() {
+        val stations=(1..90).map { XtreamChannel(it.toString(),"Channel $it",null) }
+        val app=RuntimeEnvironment.getApplication()
+        val request=app.liveIntent(stations,stations[82])
+        val token=requireNotNull(request.getStringExtra("lineup"))
+        try {
+            assertEquals(stations,LiveLineups.read(token))
+            assertEquals("83",request.getStringExtra("tuned_id"))
+            assertEquals(2,request.getIntExtra("channel_index",-1))
+            assertEquals("83",request.getStringArrayExtra("channel_ids")!![2])
+            assertTrue(request.getBooleanExtra(PreviewActivity.EXTRA_LIVE,false))
+        } finally {
+            LiveLineups.forget(token)
+        }
     }
 
     @Test fun storesProgressSeparatelyAndNoRawSourceUrls() {

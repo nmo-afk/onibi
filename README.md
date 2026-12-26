@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Offline_tests_passed-blue)
-![Version](https://img.shields.io/badge/Version-1.0.7--step10.1-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--step10.2-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,9 +16,9 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with configurable horizontal shelves across TV Shows, Movies and Anime. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.7-step10.1](dist/Onibi-Playback-1.0.7-step10.1.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. Both packages are signed. Offline tests passed. Fire TV and live service checks are still pending.
+**[Onibi Playback 1.0.7-step10.2](dist/Onibi-Playback-1.0.7-step10.2.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. Both packages are signed. Offline tests passed. Fire TV and live service checks are still pending.
 
-[Standard APK](dist/Onibi-1.0.7-step10.1.apk) · [Step 10.1 changes and signing](docs/BUILD_1.0.7-step10.1.md) · [Release plan](docs/ROADMAP.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-step10.2.apk) · [Step 10.2 changes and signing](docs/BUILD_1.0.7-step10.2.md) · [Release plan](docs/ROADMAP.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -32,7 +32,7 @@ Onibi integrates with external media services for discovery, metadata, watchlist
 | Anime | AniList episodes, verified dub autoplay, saved progress, season mapping, films, specials and corrections |
 | Metadata | TMDb artwork, poster fallback, title logos, summaries, ratings, genres and search |
 | Shortcuts | Watch later, history, upcoming and unfinished episodes, TV app shortcuts and user-selected files |
-| Live TV | Xtream, M3U, saved XMLTV guide, channel corrections, catch-up, sports filters, reminders, channel switching and an optional backup login |
+| Live TV | Xtream, M3U, saved XMLTV guide, channel corrections, catch-up, channel and programme search, reminders, channel switching and an optional backup login |
 | Playback | Media3, progressive source selection, startup fallback, local resume, audio and subtitle controls, and playback stats |
 | TV navigation | Search all, personal lists, editable home rows, focus restoration and browsing diagnostics |
 | Account configuration | Device-based connections with Android Keystore encryption |
@@ -89,7 +89,7 @@ The TV widgets and **Browse Trakt** now share the same progress rules. **In Prog
 
 ## Streaming home
 
-Use **TV Shows**, **Movies**, **Anime**, **Live TV**, **Sports**, **Search** and **Settings** across the top. The three streaming tabs put unfinished titles ahead of discovery by default. Browse rows jumps directly to a shelf. Open **Settings → Home rows and order** to move or hide shelves and add personal Trakt lists.
+Use **TV Shows**, **Movies**, **Anime**, **Live TV**, **Search** and **Settings** across the top. The three streaming tabs put unfinished titles ahead of discovery by default. Browse rows jumps directly to a shelf. Open **Settings → Home rows and order** to move or hide shelves and add personal Trakt lists.
 
 The **Shortcuts** tiles open files, apps, TorBox and saved titles. Menu still opens all local shortcuts. TV and movie shortcuts filter saved titles to the active section. The Anime tab includes AniList, local episode progress and most watched.
 
@@ -105,19 +105,15 @@ For a verified TV or anime episode with a confirmed, released successor, the pla
 
 Use **Settings → Next episode and skipping** to change the countdown, default action or viewing check. **Skip Intro** and **Skip Outro** appear on seekable episodes with recognized timestamps. They require a press of Select. Named chapters use bytes already being played. Optional community timestamps from IntroDB and AniSkip are off by default. See [Step 6](docs/BUILD_1.0.7-step06.md) for coverage, privacy and limitations.
 
-## Sports on live TV
+## Live TV search and guide
 
-**My Sports** looks for Liverpool, San Francisco 49ers, Colombia, Boston Red Sox, LA Lakers, Real Madrid, Atlético Nacional, Borussia Dortmund, Formula 1 and major combat cards. Numbered UFC cards and labelled headline fights are included. Use **Manage My Sports** to disable a default team or add your own names and spelling variants.
+Open **Live TV** to pick a connection or use the one already set up. Search the saved channels and programme listings for a channel number, name, team or programme title. Provider groups keep their original names and contents. Search is limited to data available on the device.
 
-**Sports** has NFL, NBA, MLB, UFC, Boxing, other combat sports, Formula 1, European competitions and international football. **Top 5** combines the Premier League, La Liga, Bundesliga, Serie A and Ligue 1. You can also open a single league.
-
-Use **All saved listings** for the full sports board. Choose the next 24 hours, live now or the next two hours. Select an upcoming event to toggle a reminder. Reminders appear in Onibi browsing screens from five minutes before kickoff.
-
-For a smaller lookup, choose a channel group or Favourites. Each page checks eight channels, using up to twelve short guide entries per channel for the next 24 hours. Next channels checks the next eight. Results depend on listing coverage. Alternate spellings, accents and abbreviations are recognised where possible. Competition filters work best with explicit league labels. Select a listing to see its feeds.
+Open the **TV guide** to browse the schedule, watch a current programme or set a reminder for an upcoming listing. The Xtream **Now & next** view checks eight channels per page. Catch-up availability depends on the channel and provider.
 
 ## Current Development Status
 
-The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. Step 10.1 includes automated playback, remote navigation and visual checks. See the [build notes](docs/BUILD_1.0.7-step10.1.md) for the limits of the offline tests.
+The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. Step 10.2 includes automated playback, remote navigation, live search and guide checks. See the [build notes](docs/BUILD_1.0.7-step10.2.md) for the limits of the offline tests.
 
 ## Project Documentation
 
@@ -176,7 +172,7 @@ Before distributing the signed APK, check Movies and TV Shows on a fresh install
 
 ## Try it on Fire TV
 
-Both Step 10.1 packages use version code 10015 and the same signing certificate as Step 10. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
+Both Step 10.2 packages use version code 10016 and the same signing certificate as Step 10.1. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
 
 ### New controls
 
@@ -203,6 +199,6 @@ Live sign-in, playback, catch-up routes and device performance need verification
 
 The [AniBridge licence](app/src/main/assets/licenses/anibridge.txt) covers the bundled [mapping data](https://github.com/anibridge/anibridge-mappings/blob/ab62b67149339573a5b0642a7260051c5ba07e45/mappings.edits.yaml).
 
-[ARVIO](https://github.com/ProdigyV21/ARVIO) informed the source picker, cached guide, playback recovery, sports, progress and home row designs. These features use Onibi’s Kotlin and Media3 code. No ARVIO binaries, artwork or hosted services are included.
+[ARVIO](https://github.com/ProdigyV21/ARVIO) informed the source picker, cached guide, playback recovery, progress and home row designs. These features use Onibi’s Kotlin and Media3 code. No ARVIO binaries, artwork or hosted services are included.
 
 [Aura TV](https://github.com/cookedzera/aura-tv) informed the browsing delay, image fallback, low-memory mode and remote navigation tests. Onibi uses its own Kotlin implementation. The [ZXing licence](app/src/main/assets/licenses/zxing-core.txt) is included in the APK.

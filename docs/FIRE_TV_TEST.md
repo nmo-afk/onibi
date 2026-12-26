@@ -1,5 +1,11 @@
 # Fire TV test plan
 
+## 1.0.7 Step 10.2 · Live TV
+
+1. Upgrade with a configured playlist. Check that Live TV is followed by Search, and that team and league shortcuts are gone from Home, Settings, the library, Xtream and M3U.
+2. Try Xtream alone, M3U alone and both together. Check the connection picker, saved guide, group search, Favourites, Now & next and return from a channel.
+3. Open a provider group named Sports and search for one of its channels and a listed programme. Confirm that provider names, groups, channel numbers and saved favourites are unchanged.
+
 ## 1.0.7 Step 10.1 · Player and remote
 
 See the [offline test results and signed packages](BUILD_1.0.7-step10.1.md). These checks still need physical hardware or a live service.
@@ -24,7 +30,7 @@ See the [offline test results and signed packages](BUILD_1.0.7-step10.1.md). The
 1. Upgrade with a saved Anime Lists start screen, hidden rows and custom Trakt lists. Check the merged tab, order, labels, focus and restoration.
 2. Compare TV and movie Watch later, Continue watching and History against the unfiltered Menu view. Check Shortcuts while offline. Try the direct TorBox entry, Files and TV apps.
 3. Check horizontal scrolling beyond card 40, category art, D-pad focus with Now Playing, delayed artwork and a compact display. Compare local and mapped anime progress with two different account pairs.
-4. Open Search, Sports and Live TV with zero, one and two live services configured.
+4. Open Search and Live TV with zero, one and two live services configured.
 
 ## 1.0.7 Step 6 · Pending approval
 
@@ -216,13 +222,13 @@ Use **Onibi-Test-0.5.1.apk** to keep an existing installation separate. The test
 | Open a series pack in Check TorBox library. | Confirm the correct episode manually. Samples and files above the selected resolution are filtered when their names identify them. |
 | Finish an episode and reopen the season. | At 95% the episode displays a tick. The next numbered episode is suggested when present in that season. |
 | Watch a title with genre data and return to discovery. | The personalised label appears when three or more other candidates match. Clear device history from Settings and refresh to restore generic lists. |
-| Open a live group and choose Now & next. | Up to eight listings load independently. Open My Sports to check this page for favourite teams, F1 and major fights. Repeat with Favourites. |
-| Select Sports from Live TV. Check Top 5, an individual league, international games and European competitions. | Back returns to the group picker, then the sport or league list. A Champions League game can appear in My Sports without appearing as a domestic game. |
-| Compare UFC and My Sports. | A numbered card can appear in both. An ordinary Fight Night belongs under UFC. Highlights and weigh-ins are excluded when labelled. |
+| Open a live group and choose Now & next. | Up to eight listings load independently. Repeat with Favourites. |
+| Search for a programme on two channels. | Both matching feeds are accessible. A separate start time has its own result. |
+| Select a future listing in the guide or search. | Toggle its reminder on and off, then check the choice after reopening the guide. |
 | Watch live and press Down, then move the selection without pressing Select. | Video continues. Select switches within the current 40-channel page. Menu opens the live controls. Back closes the list. |
 | Open another group before the guide finishes. | Late responses from the prior page leave the new group unchanged. Disconnecting clears the stored guide. |
 
-The guide uses the provider’s short listings. Check separate channels for delayed broadcasts, regional names and coverage gaps. Sports matching uses programme titles and can miss or misidentify events.
+The guide uses the provider’s short listings. Check separate channels for delayed broadcasts, regional names and coverage gaps.
 
 ## Same-name shows and packs
 
