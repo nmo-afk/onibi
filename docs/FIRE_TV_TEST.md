@@ -1,8 +1,16 @@
 # Fire TV test plan
 
-## 1.0.7 Step 10 · Pending approval
+## 1.0.7 Step 10.1 · Player and remote
 
-The signed builds have only had package and signature checks. The following cases are deferred.
+See the [offline test results and signed packages](BUILD_1.0.7-step10.1.md). These checks still need physical hardware or a live service.
+
+1. Upgrade the matching package. Open the offline clip in Settings. Check Down, Left, Right, Select and Back. Watch the lavender highlight move and check the elapsed time, subtitles and controls against the edges of your screen.
+2. Play a verified mid-season TV episode. Try Next Episode before the credits, including while paused. Check that Stop or Back during a lookup prevents a delayed switch. Check a finale without an available successor.
+3. Leave the controls open during credits. Check the visible countdown and the Up shortcut. Confirm Play When Finished, reopen the controls and let the file finish. Check for one correct next episode. Repeat with Cancel Autoplay and Stop. Check the five-episode confirmation.
+4. Repeat with a verified AniList mapping and with manual source selection. Confirm the correct episode and audio track, the absence of early stream requests and the normal picker when required.
+5. Check D-pad focus on return from the player. Move between seasons and verify the current episode stays selected when artwork loads.
+
+## 1.0.7 Step 10 · Pending device and service checks
 
 1. After approval, run the offline Step10Test cases and existing provider, episode, playback, progress and TorBox regression suites. Upgrade Step 9 Playback in place and check saved data and provider settings.
 2. Open a TV show with several seasons, missing art and a partial Trakt watch history. Check current position, an unwatched gap, specials, upcoming episodes, and a transition across seasons. Switch seasons before art arrives. Check Back, Menu, Jump, My episode and a return from Now Playing. Verify spoiler hiding at each row size.

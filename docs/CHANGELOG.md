@@ -1,5 +1,14 @@
 # Onibi — Changelog
 
+## 1.0.7-step10.1 · 26 December 2026 · Playback controls and episode continuation
+
+- Show large white playback icons over the video. A single lavender circle follows remote focus. Show the active audio and subtitle languages when available.
+- Use Next Episode or the remote Next key to request a verified successor. Keep the current file open when there is no match. Opening the controls no longer discards a pending Play When Finished choice.
+- Restore episode selection when focus moves from touch input to the remote. Keep the selected episode when art or details arrive late.
+- Reject provider install links with parent directory segments, including encoded segments. Update regression checks for hidden empty shelves and manual same-site HLS choices.
+
+[Step 10.1 changes, testing and packages](BUILD_1.0.7-step10.1.md)
+
 ## 1.0.7-step10 · 26 December 2026 · Episode browser and playback defaults
 
 - Browse seasons and episodes side by side, jump to the current episode, and show available stills, plot text and watched or resume indicators. Customize the layout and hide spoilers in Settings.

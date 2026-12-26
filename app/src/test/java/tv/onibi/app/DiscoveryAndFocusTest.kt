@@ -41,7 +41,11 @@ class DiscoveryAndFocusTest {
         val section = DemoCatalog.sections.first()
         val shelf = ConnectedShelves(rows = mapOf("TV Shows Watchlist" to emptyList()))
         assertNull(shelf.homeRow(section.rows.first { it.title == "TV Shows Recommended" }))
-        assertTrue(shelf.homeRow(section.rows.first { it.title == "TV Shows Watchlist" })!!.items.isEmpty())
+        val watchlist=section.rows.first { it.title=="TV Shows Watchlist" }
+        assertNull(shelf.homeRow(watchlist)) // Empty rows are hidden on the streaming home.
+        val item=watchlist.items.first().copy(id="connected",fromAccount=true)
+        val populated=ConnectedShelves(rows=mapOf(watchlist.title to listOf(item)))
+        assertEquals(listOf(item),populated.homeRow(watchlist)?.items)
         assertEquals(ItemKind.SEARCH, shelf.homeRow(section.rows.last())!!.items.single().kind)
     }
 

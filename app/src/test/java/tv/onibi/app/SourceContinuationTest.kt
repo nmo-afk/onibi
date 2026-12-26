@@ -62,7 +62,8 @@ class SourceContinuationTest {
         assertEquals("https://example.invalid/config/manifest.json?q=one%20two",
             ManifestRules.address("stremio://example.invalid/config/manifest.json?q=one%20two"))
         for (bad in listOf("http://example.invalid/manifest.json","https://name@example.invalid/manifest.json",
-            "stremio://example.invalid/../manifest.json","https://api.torbox.app/manifest.json"))
+            "stremio://example.invalid/../manifest.json","https://example.invalid/%2e%2E/manifest.json",
+            "https://example.invalid/config/%2e./manifest.json","https://api.torbox.app/manifest.json"))
             assertTrue(runCatching { ManifestRules.address(bad) }.isFailure)
         assertTrue(runCatching { ManifestRules.read(JSONObject("""{"types":["series"],"resources":["stream"],
             "behaviorHints":{"configurationRequired":true}}""")) }.isFailure)

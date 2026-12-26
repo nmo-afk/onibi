@@ -96,7 +96,7 @@ internal class AnimeEpisodeBrowser(
     private fun center(n: Int) {
         list.post {
             if (!list.isAttachedToWindow) return@post
-            list.requestFocus()
+            list.requestFocusFromTouch()
             list.setSelectionFromTop(n.coerceIn(1,count)-1, ((list.height-tv.dp(options.height))/2).coerceAtLeast(0))
         }
     }

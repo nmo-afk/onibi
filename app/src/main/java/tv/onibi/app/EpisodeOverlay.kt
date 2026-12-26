@@ -46,7 +46,7 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
     private val box=tv.column().apply {
         visibility=View.GONE
         setPadding(tv.dp(16),tv.dp(12),tv.dp(16),tv.dp(12))
-        background=tv.shape(0xf4181423.toInt(),16,0xff514364.toInt())
+        background=tv.shape(0xd6100d1b.toInt(),14,0x40cfbcff)
         elevation=tv.dp(5).toFloat()
     }
     private val kicker=tv.label("",14,tv.accent,true)
@@ -61,6 +61,7 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
     private val actions=tv.row()
     private var buttons=emptyList<EpisodeAction>()
     private var showingNext=false
+    private var passive=false
     val visible get()=box.visibility==View.VISIBLE
     val hasNext get()=visible && showingNext
 
@@ -80,11 +81,12 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
         if (!visible) return
         box.visibility=View.GONE
         buttons=emptyList()
+        passive=false
         actions.removeAllViews()
     }
 
     fun show(next: FollowingEpisode?,skip: EpisodeAction?,left: Long,rate: Float,ended: Boolean,
-             confirm: Boolean,automatic: Boolean) {
+             confirm: Boolean,automatic: Boolean,transportOpen: Boolean=false) {
         if (next==null && skip==null) return hide()
         val available=buildList {
             if (next!=null) {
@@ -98,6 +100,9 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
         if (next!=null) {
             val time=playbackTime(ceil(left.coerceAtLeast(0)/(1000.0*rate)).toLong()*1000L)
             kicker.text=when {
+                transportOpen && confirm -> "Still watching?   ·   ↑  Options"
+                transportOpen && automatic -> "Up next in $time   ·   ↑  Options   ·   Back to cancel"
+                transportOpen -> "Next episode   ·   $time left   ·   ↑  Options"
                 confirm -> "Still watching?   ·   Select to continue"
                 ended -> "Episode finished   ·   Up next"
                 automatic -> "Up next in $time"
@@ -106,21 +111,32 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
             title.text=next.name
             detail.text=next.caption
         }
-        if (available==buttons) return
+        if (available==buttons && passive==transportOpen) return
+        passive=transportOpen
         val previous=buttons.getOrNull(actions.indexOfChild(actions.focusedChild))
         buttons=available
         showingNext=next!=null
         val params=box.layoutParams as FrameLayout.LayoutParams
         params.gravity=Gravity.END or if (showingNext) Gravity.TOP else Gravity.BOTTOM
-        params.width=if (showingNext) minOf(tv.dp(584),contextWidth()-tv.dp(56)) else -2
+        params.width=if (showingNext) minOf(tv.dp(508),contextWidth()-tv.dp(56)) else -2
         box.layoutParams=params
         for (label in listOf(kicker,title,detail)) label.visibility=if (showingNext) View.VISIBLE else View.GONE
         actions.removeAllViews()
+        actions.visibility=if (passive) View.GONE else View.VISIBLE
+        if (passive) {
+            box.visibility=View.VISIBLE
+            return
+        }
         actions.layoutParams=LinearLayout.LayoutParams(if (showingNext) -1 else -2,-2).apply {
             if (showingNext) topMargin=tv.dp(12)
         }
         for (action in available) {
-            val button=tv.control(action.label,primary=action==EpisodeAction.NOW).apply {
+            val button=tv.control(action.label).apply {
+                background=android.graphics.drawable.StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused),tv.shape(tv.accent,20))
+                    addState(intArrayOf(),tv.shape(0x14ffffff,20))
+                }
+                defaultFocusHighlightEnabled=false
                 isFocusable=true
                 isFocusableInTouchMode=true
                 setSingleLine()
@@ -149,7 +165,7 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
     private fun contextWidth()=tv.dp(box.resources.configuration.screenWidthDp.coerceAtLeast(320))
 
     fun key(event: KeyEvent): Boolean {
-        if (!visible) return false
+        if (!visible || (passive && event.keyCode!=KeyEvent.KEYCODE_BACK)) return false
         val code=event.keyCode
         if (code!=KeyEvent.KEYCODE_DPAD_LEFT && code!=KeyEvent.KEYCODE_DPAD_RIGHT &&
             code!=KeyEvent.KEYCODE_DPAD_CENTER && code!=KeyEvent.KEYCODE_BUTTON_A &&

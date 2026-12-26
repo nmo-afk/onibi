@@ -16,7 +16,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
-internal class TvStyle(private val context: Context) {
+internal class TvStyle(val context: Context) {
     val background = Color.rgb(16, 13, 22)
     val panel = Color.rgb(32, 26, 45)
     val text = Color.rgb(250, 247, 255)

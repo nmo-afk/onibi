@@ -75,10 +75,13 @@ class ProviderContinuationTest {
             <source src="/outside.mp4"><script><video src="/script.mp4"></video></script>
             <video src="//other.example/foreign.mp4"></video><video src="/episode-2.mkv"></video>
             <video class="preview"><source src="/ad.mp4"></video><video src="/video.m3u8"></video>"""
-        val video = page.videos(anime,episode,html).single()
-        assertEquals("${AnimeSite.PAHE.base}/episode-1.mp4",video.url)
-        assertFalse(video.match.auto)
-        assertFalse(video.needsCloud)
+        val videos=page.videos(anime,episode,html+
+            """<video src="/episode-2.m3u8"></video><video src="https://other.example/video.m3u8"></video>""")
+        // Both same-site direct files and HLS are supported since 1.0.5. Both require a choice.
+        assertEquals(listOf("${AnimeSite.PAHE.base}/episode-1.mp4","${AnimeSite.PAHE.base}/video.m3u8"),
+            videos.map { it.url })
+        assertEquals(listOf(false,true),videos.map { it.hls })
+        assertTrue(videos.all { !it.match.auto && !it.needsCloud })
         assertFalse(page.belongs(anime.copy(absolute=2)))
         assertNull(AnimeSite.PAHE.address("/play/%2e%2e/episode"))
     }

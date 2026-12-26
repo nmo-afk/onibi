@@ -4,9 +4,7 @@ import android.content.Intent
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.res.ColorStateList
 import android.os.SystemClock
-import android.widget.ProgressBar
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -74,11 +72,15 @@ class PreviewActivity : Activity() {
     private var position = 0L
     private var playWhenReady = true
     private lateinit var panel: LinearLayout
-    private lateinit var controls: LinearLayout
-    private lateinit var toggle: TextView
+    private lateinit var controls: TransportRow
+    private lateinit var toggle: PlayerButton
     private val controlsOpen get() = controls.visibility==View.VISIBLE
-    private lateinit var progress: ProgressBar
+    private lateinit var progress: PlaybackTimeline
+    private lateinit var timeline: LinearLayout
     private lateinit var time: TextView
+    private lateinit var length: TextView
+    private lateinit var remainingTime: TextView
+    private lateinit var playbackState: TextView
     private lateinit var details: TextView
     private var menu: AlertDialog? = null
     private var issue: PlaybackIssue? = null
@@ -114,8 +116,8 @@ class PreviewActivity : Activity() {
             if (panel.visibility != View.VISIBLE) return
             val duration = active.duration
             val timed = !live && duration > 0 && issue == null
-            time.visibility = if (timed) View.VISIBLE else View.GONE
-            progress.visibility = time.visibility
+            timeline.visibility = if (timed) View.VISIBLE else View.GONE
+            remainingTime.visibility=timeline.visibility
             if (timed) {
                 val now = active.currentPosition.coerceIn(0L, duration)
                 val rate = active.playbackParameters.speed
@@ -124,9 +126,10 @@ class PreviewActivity : Activity() {
                 val remaining = playbackTime(((duration-now)/rate).toLong())
                 val endTime = if (active.isPlaying) "   ·   Ends at $finish" else ""
                 val pace = if (rate==1f) "" else "   ·   ${rate}×"
-                time.text = "${playbackTime(now)}  /  ${playbackTime(duration)}   ·   $remaining left$pace$endTime"
-                progress.progress = (now * progress.max / duration).toInt()
-                progress.secondaryProgress = (active.bufferedPosition.coerceIn(now,duration) * progress.max / duration).toInt()
+                time.text=playbackTime(now)
+                length.text=playbackTime(duration)
+                remainingTime.text="$remaining left$pace$endTime"
+                progress.update(now,active.bufferedPosition,duration)
             }
             if (details.visibility == View.VISIBLE) details.text = diagnostics()
             if (active.isPlaying) panel.postDelayed(this, 500)
@@ -150,6 +153,7 @@ class PreviewActivity : Activity() {
     private lateinit var overlay: EpisodeOverlay
     private var episodeJob: java.util.concurrent.Future<*>?=null
     private var episodeGeneration=0
+    private var nextRequested=false
     private var foreground=false
     private var episodeViewer: String?=null
     private val sourceOptions by lazy { intent.getBundleExtra("source_options") ?: Bundle() }
@@ -373,23 +377,36 @@ class PreviewActivity : Activity() {
             isFocusableInTouchMode=true
         }
         root.addView(playerView, FrameLayout.LayoutParams(-1, -1))
-        panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(38), dp(54), dp(38), dp(24))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.TRANSPARENT, 0xca0b0913.toInt(), 0xf60b0913.toInt())
-            )
+        val tv=TvStyle(this)
+        panel=tv.column().apply {
+            setPadding(dp(36),dp(55),dp(36),dp(16))
+            background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.TRANSPARENT,0x800b0913.toInt(),0xba080614.toInt(),0xcd080614.toInt()))
         }
-        if (streamUrl == null || live) {
-            panel.addView(caption(if (live) "Live TV" else "Offline preview", 13, 0xffdfb7f6.toInt()))
-        }
-        heading = caption(lineup.getOrNull(channelIndex)?.name ?: intent.getStringExtra("anime_heading") ?: intent.getStringExtra(EXTRA_TITLE) ?: "Onibi", 25, Color.WHITE).apply {
+        fun label(text: String,size: Int,color: Int=Color.WHITE)=caption(text,size,color).apply {
             setSingleLine()
             ellipsize=android.text.TextUtils.TruncateAt.END
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            includeFontPadding=false
+            setShadowLayer(dp(3).toFloat(),0f,1f,Color.BLACK)
         }
-        panel.addView(heading)
+        val header=tv.row()
+        playbackState=label("",16).apply { typeface=Typeface.DEFAULT_BOLD }
+        header.addView(playbackState,tv.wrap().apply { marginEnd=dp(14) })
+        val identity=tv.row()
+        heading=label(lineup.getOrNull(channelIndex)?.name ?: intent.getStringExtra("anime_heading")
+            ?: intent.getStringExtra(EXTRA_TITLE) ?: if (streamUrl==null) "Offline preview" else "Onibi",17).apply {
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            maxWidth=dp((resources.configuration.screenWidthDp*.36f).toInt())
+        }
+        identity.addView(heading)
+        if (!live) (intent.getStringExtra("anime_caption") ?: intent.getStringExtra(EXTRA_SUBTITLE))
+            ?.takeIf(String::isNotBlank)?.let {
+                identity.addView(label(it,14,0xffeae7f4.toInt()),LinearLayout.LayoutParams(0,-2,1f).apply { marginStart=dp(12) })
+            }
+        header.addView(identity,LinearLayout.LayoutParams(0,-2,1f))
+        remainingTime=label("",13,0xffeae7f4.toInt()).apply { visibility=View.GONE }
+        header.addView(remainingTime,tv.wrap().apply { marginStart=dp(10) })
+        panel.addView(header,LinearLayout.LayoutParams(-1,-2))
         if (live && lineup.isNotEmpty()) {
             programmeInfo=caption("",16,0xfff1ebfa.toInt()).apply {
                 maxLines=2
@@ -398,29 +415,27 @@ class PreviewActivity : Activity() {
                 panel.addView(this)
             }
         }
-        (intent.getStringExtra("anime_caption") ?: intent.getStringExtra(EXTRA_SUBTITLE))?.takeIf(String::isNotBlank)?.let {
-            panel.addView(caption(it, 16, 0xffd9dde5.toInt()).apply {
-                maxLines=1
-                ellipsize=android.text.TextUtils.TruncateAt.END
+        progress=PlaybackTimeline(tv)
+        time=label("",14).apply { typeface=Typeface.DEFAULT_BOLD }
+        length=label("",14).apply { typeface=Typeface.DEFAULT_BOLD }
+        timeline=tv.row().apply {
+            visibility=View.GONE
+            addView(time)
+            addView(progress,LinearLayout.LayoutParams(0,dp(15),1f).apply {
+                marginStart=dp(14)
+                marginEnd=dp(14)
             })
+            addView(length)
         }
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1_000
-            progressTintList = ColorStateList.valueOf(0xffcfbcff.toInt())
-            secondaryProgressTintList = ColorStateList.valueOf(0x889888b4.toInt())
-            progressBackgroundTintList = ColorStateList.valueOf(0x55ffffff)
-            visibility = View.GONE
-        }
-        panel.addView(progress, LinearLayout.LayoutParams(-1, dp(12)).apply { topMargin = dp(8) })
-        time = caption("", 14, Color.WHITE).apply { visibility = View.GONE }
-        panel.addView(time)
-        details = caption("", 14, 0xffcfbcff.toInt()).apply { visibility = View.GONE }
+        panel.addView(timeline,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(10) })
+        details=caption("",14,tv.accent).apply { visibility=View.GONE }
         panel.addView(details)
-        controls=TvStyle(this).row().apply { visibility=View.GONE }
-        panel.addView(controls,LinearLayout.LayoutParams(-1,dp(42)).apply { topMargin=dp(12) })
-        status = caption("", 14, 0xffe8eaf2.toInt()).apply {
-            setPadding(0, dp(10), 0, 0)
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        controls=TransportRow(this)
+        panel.addView(controls,LinearLayout.LayoutParams(-1,dp(48)).apply { topMargin=dp(8) })
+        status=caption("",13,0xffeeebf9.toInt()).apply {
+            setPadding(0,dp(7),0,0)
+            setShadowLayer(dp(3).toFloat(),0f,1f,Color.BLACK)
+            accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         panel.addView(status)
         root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
@@ -643,6 +658,7 @@ class PreviewActivity : Activity() {
         session.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (player !== this@PreviewActivity.player) return
+                if (events.contains(Player.EVENT_TRACKS_CHANGED)) updateTrackLabels(session)
                 if (events.containsAny(Player.EVENT_TRACKS_CHANGED,Player.EVENT_PLAYBACK_STATE_CHANGED)) {
                     if (checkingAudio) confirmAudio(session)
                     else if (!manualAudio && requiredAudio==null && streamUrl!=null &&
@@ -679,7 +695,10 @@ class PreviewActivity : Activity() {
                 if (playbackState == Player.STATE_ENDED) {
                     pauseTracking(session)
                     if (isEpisode) {
-                        if (menu!=null || controlsOpen || !foreground || !hasWindowFocus()) episodeState.offered=false
+                        // The transport row can coexist with a visible countdown. Never discard an
+                        // explicit Play When Finished just because the viewer used the controls.
+                        if (!foreground || ((menu!=null || !hasWindowFocus()) && episodeState.choice!=EndChoice.FINISH))
+                            episodeState.offered=false
                         closeControls()
                         scheduleEpisode()
                     }
@@ -840,6 +859,7 @@ class PreviewActivity : Activity() {
     }
 
     override fun onPause() {
+        nextRequested=false
         foreground=false
         if (::panel.isInitialized) {
             panel.removeCallbacks(episodeTick)
@@ -849,6 +869,7 @@ class PreviewActivity : Activity() {
     }
 
     private fun clearEpisodeWork() {
+        nextRequested=false
         episodeGeneration++
         episodeJob?.cancel(true)
         episodeJob=null
@@ -888,7 +909,7 @@ class PreviewActivity : Activity() {
                 val interval=if (data.lookedUp && remaining>600_000L && position>duration/2) 1500L else 500L
                 panel.postDelayed(this,interval)
             }
-            if (!hasWindowFocus() || menu!=null || controlsOpen) {
+            if (!hasWindowFocus() || menu!=null || nextRequested) {
                 overlay.hide()
                 return
             }
@@ -900,7 +921,7 @@ class PreviewActivity : Activity() {
                 continueEpisode(active,next)
                 return
             }
-            val skip=if (options.skip && !ended && active.isCurrentMediaItemSeekable) when {
+            val skip=if (options.skip && !controlsOpen && !ended && active.isCurrentMediaItemSeekable) when {
                 segments.intro?.contains(position)==true && data.dismissed!=segments.intro -> EpisodeAction.INTRO
                 segments.outro?.contains(position)==true && data.dismissed!=segments.outro -> EpisodeAction.OUTRO
                 else -> null
@@ -910,7 +931,7 @@ class PreviewActivity : Activity() {
             if (prompt!=null && !ended && active.isPlaying && remaining>=3000L*active.playbackParameters.speed)
                 data.offered=true
             overlay.show(prompt,skip,remaining,active.playbackParameters.speed,ended,
-                options.confirmation(runNumber),options.automatic(runNumber,data.choice,data.offered) && !ended)
+                options.confirmation(runNumber),options.automatic(runNumber,data.choice,data.offered) && !ended,controlsOpen)
         }
     }
 
@@ -945,9 +966,37 @@ class PreviewActivity : Activity() {
                     episodeState.readOnline=true
                     if (times!=null) episodeState.community=times
                 }
-                scheduleEpisode()
+                if (nextRequested) requestNext() else scheduleEpisode()
             }
         }
+    }
+
+    // Both the media key and the transport icon use the same metadata-only lookup.
+    // Keep this file open until a verified successor is available. A concurrent lookup
+    // completes the request above, without running a second job or warming a stream.
+    private fun requestNext() {
+        val active=player ?: return
+        nextRequested=false
+        if (!isEpisode || !foreground || isFinishing || !hasWindowFocus() || menu!=null ||
+            issue!=null || checkingAudio || active.playerError!=null || episodeState.advanced) return
+        if (!rendered || !owner.valid(applicationContext,intent)) {
+            android.widget.Toast.makeText(this,"Next episode is unavailable.",android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val next=episodeState.following
+        if (next!=null) {
+            continueEpisode(active,next,direct=true)
+            return
+        }
+        if (episodeState.lookedUp) {
+            android.widget.Toast.makeText(this,"No verified next episode was found.",android.widget.Toast.LENGTH_SHORT).show()
+            showPanel()
+            scheduleEpisode()
+            return
+        }
+        nextRequested=true
+        if (episodeJob==null) lookupEpisode(active,active.duration,needNext=true,needSegments=false)
+        showPanel()
     }
 
     private fun episodeAction(action: EpisodeAction) {
@@ -986,15 +1035,15 @@ class PreviewActivity : Activity() {
             }
         }
         overlay.hide()
-        playerView.requestFocus()
+        if (!controlsOpen) playerView.requestFocus()
         scheduleEpisode()
     }
 
-    private fun continueEpisode(active: ExoPlayer,next: FollowingEpisode) {
+    private fun continueEpisode(active: ExoPlayer,next: FollowingEpisode,direct: Boolean=false) {
         val state=episodeState
         if (state.advanced || active!==player || !foreground || isFinishing || !hasWindowFocus() ||
-            state.choice==EndChoice.CANCEL || issue!=null || active.playerError!=null ||
-            !rendered || checkingAudio || viewingMs<1000) return
+            issue!=null || active.playerError!=null || !rendered || checkingAudio ||
+            (!direct && (state.choice==EndChoice.CANCEL || viewingMs<1000))) return
         if (!owner.valid(applicationContext,intent) || accountKey!=tracker.connectionKey()) {
             state.choice=EndChoice.CANCEL
             overlay.hide()
@@ -1009,19 +1058,20 @@ class PreviewActivity : Activity() {
                 !AnimeBinding.permits(this,tv) || progressStore.finished(tv)) {
                 state.choice=EndChoice.CANCEL
                 overlay.hide()
+                if (direct) android.widget.Toast.makeText(this,"Next episode is unavailable or already watched.",android.widget.Toast.LENGTH_SHORT).show()
                 return
             }
             TitleSourcesActivity.intent(this,tv,manual=manualSelection).carryDiscovery(intent).putExtra(RUN_NUMBER,run)
         } else {
             val id=next.anime ?: return
             if (id!=animeId || next.number!=(animeNumber ?: 0)+1 || !animeProgress.current() ||
-                episodeViewer!=AniListClient(this).connectionKey()) return
+                episodeViewer!=AniListClient(this).connectionKey() || animeProgress.read(id)[next.number]?.done==true) return
             Intent(this,AnimeMappingActivity::class.java).putExtra("id",id).putExtra("name",next.name)
                 .putExtra("next_number",next.number).putExtra("requested_episode",next.number)
                 .putExtra(ANIME_ADVANCE,true).putExtra(DIRECT_ADVANCE,nativeAnime!=null)
                 .putExtra(RUN_NUMBER,run).putExtra("manual",manualSelection)
         }
-        // Only the end event or an explicit Play Now action reaches this point. Close the
+        // Only an end event or an explicit next-episode action reaches this point. Close the
         // selected file before source selection for the successor can begin.
         state.advanced=true
         allowFallback=false
@@ -1094,7 +1144,9 @@ class PreviewActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) nextRequested=false
         if (!hasFocus || !::panel.isInitialized) return
+        if (player!=null && panel.visibility==View.VISIBLE) showPanel()
         scheduleEpisode()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.apply {
@@ -1143,53 +1195,66 @@ class PreviewActivity : Activity() {
     private fun openControls(active: Player) {
         if (controlsOpen || active!==player || issue!=null || checkingAudio) return
         val tv=TvStyle(this)
-        val compact=resources.configuration.screenWidthDp<810
-        fun button(label: String, weight: Float=1f, action: ()->Unit): TextView {
-            val view=tv.control(label).apply {
-                isFocusable=true
-                isFocusableInTouchMode=true
-                setPadding(dp(2),0,dp(2),0)
-                setSingleLine()
-                textSize=if (compact) 12f else 14f
+        val step=if (streamUrl==null) 2 else 10
+        fun button(kind: PlayerAction,action: ()->Unit): PlayerButton {
+            val view=PlayerButton(tv,kind,step).apply {
                 setOnClickListener {
                     if (player===active && !isFinishing && issue==null && !checkingAudio) {
+                        if (kind!=PlayerAction.NEXT) nextRequested=false
                         action()
                         if (!isFinishing) showPanel()
                     }
                 }
             }
-            controls.addView(view,LinearLayout.LayoutParams(0,-1,weight).apply {
-                if (controls.childCount>0) marginStart=dp(if (compact) 4 else 7)
-            })
+            controls.addView(view,LinearLayout.LayoutParams(dp(48),-1))
             return view
         }
         overlay.hide()
         details.visibility=View.GONE
         val seekable=!live && active.isCurrentMediaItemSeekable && active.duration>0
-        val stepLabel=if (streamUrl==null) "2s" else "10s"
+        toggle=button(PlayerAction.PAUSE) { togglePlayback(active); closeControls() }
         if (seekable) {
-            if (!compact) button("Restart") { restart(active) }
-            button("−$stepLabel",0.78f) { jump(active,false,SystemClock.uptimeMillis()) }
+            button(PlayerAction.RESTART) { restart(active) }
+            button(PlayerAction.BACKWARD) { jump(active,false,SystemClock.uptimeMillis()) }
+            button(PlayerAction.FORWARD) { jump(active,true,SystemClock.uptimeMillis()) }
         }
         if (live && lineup.isNotEmpty()) {
-            button("Channels",1.3f) { closeControls(); chooseChannel(active) }
-            if (previousChannel in lineup.indices) button("Previous",1.2f) { closeControls(); tune(active,previousChannel) }
+            button(PlayerAction.CHANNELS) { closeControls(); chooseChannel(active) }
+            if (previousChannel in lineup.indices) button(PlayerAction.PREVIOUS) { closeControls(); tune(active,previousChannel) }
         }
-        toggle=button("",1.04f) { togglePlayback(active); closeControls() }
-        if (seekable) button("+$stepLabel",0.78f) { jump(active,true,SystemClock.uptimeMillis()) }
-        button("Audio") { chooseTracks(active,"Audio") }
-        button("Subtitles",1.24f) { chooseTracks(active,"Subtitles") }
-        if (!live) button("Speed") { chooseTracks(active,"Speed") }
-        if (!compact && (trackedTitle!=null || nativeAnime!=null)) button("Source") { changeSource(active) }
-        button("More",0.92f) { chooseTracks(active) }
-        button("Stop",0.86f) { stopPlayback() }
+        if (isEpisode) button(PlayerAction.NEXT) { requestNext() }
+        button(PlayerAction.STOP) { stopPlayback() }
+        controls.firstTool=controls.childCount
+        button(PlayerAction.INFO) { details.visibility=if (details.isShown) View.GONE else View.VISIBLE }
+        button(PlayerAction.SOUND) { chooseTracks(active,"Audio") }
+        button(PlayerAction.TEXT) { chooseTracks(active,"Subtitles") }
+        if (!live) button(PlayerAction.SPEED) { chooseTracks(active,"Speed") }
+        if (trackedTitle!=null || nativeAnime!=null) button(PlayerAction.SOURCE) { changeSource(active) }
+        button(PlayerAction.MORE) { chooseTracks(active) }
         controls.visibility=View.VISIBLE
         panel.visibility=View.VISIBLE
+        updateTrackLabels(active)
         toggle.requestFocus()
+        scheduleEpisode()
+    }
+
+    private fun updateTrackLabels(active: Player) {
+        if (!controlsOpen) return
+        for (i in controls.firstTool until controls.childCount) {
+            val button=controls.getChildAt(i) as PlayerButton
+            val type=when (button.action) {
+                PlayerAction.SOUND -> C.TRACK_TYPE_AUDIO
+                PlayerAction.TEXT -> C.TRACK_TYPE_TEXT
+                else -> continue
+            }
+            val group=active.currentTracks.groups.firstOrNull { it.type==type && it.isSelected }
+            val index=group?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) } }
+            button.track(if (index==null) null else group.getTrackFormat(index).language)
+        }
     }
 
     private fun controlKey(code: Int): Boolean {
-        val index = controls.indexOfChild(currentFocus)
+        val index=controls.indexOfChild(controls.focusedChild).takeIf { it>=0 } ?: 0
         when (code) {
             KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN -> closeControls()
             KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT -> {
@@ -1206,6 +1271,16 @@ class PreviewActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         if (isFinishing) return true
+        if (code==KeyEvent.KEYCODE_MEDIA_NEXT && isEpisode) {
+            if (event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0 && !nextRequested) requestNext()
+            return true
+        }
+        if (nextRequested && event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {
+            nextRequested=false
+            showPanel()
+            scheduleEpisode()
+            if (code==KeyEvent.KEYCODE_BACK) return true
+        }
         if (code==KeyEvent.KEYCODE_MEDIA_STOP) {
             if (event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) stopPlayback()
             return true
@@ -1302,17 +1377,32 @@ class PreviewActivity : Activity() {
             else -> "Paused  ·  Select to resume"
         }
         if (error!=null || checkingAudio) closeControls()
+        playbackState.text=when {
+            error!=null -> "Stopped"
+            ending -> "Finished"
+            playing -> if (live) "Live" else "Playing"
+            active?.playbackState==Player.STATE_BUFFERING -> "Buffering"
+            active?.playbackState==Player.STATE_READY -> "Paused"
+            else -> "Opening"
+        }
         status.text = when {
+            nextRequested -> "Checking next episode…   ·   Back to cancel"
             controlsOpen && active!=null -> {
-                toggle.text = if (ending) "Replay" else if (active.playWhenReady) "Pause" else "Play"
-                "← → Choose   ·   Select to use   ·   ↑ Video   ·   Back to browse"
+                toggle.action=when {
+                    ending -> PlayerAction.REPLAY
+                    active.playWhenReady -> PlayerAction.PAUSE
+                    else -> PlayerAction.PLAY
+                }
+                val key=(controls.focusedChild as? PlayerButton) ?: toggle
+                val cue=if (key.action==PlayerAction.NEXT) episodeState.following?.caption else null
+                key.title + (cue?.let { "   ·   $it" } ?: "") + "      ↑  Video"
             }
             error!=null || checkingAudio || active?.playbackState!=Player.STATE_READY -> state
             live && lineup.isNotEmpty() -> "${if (playing) "Live TV" else "Paused"}   ·   ← → Switch   ·   ↓ Channels   ·   Menu controls   ·   ↑ Info"
             else -> "$state   ·   ↓ Controls   ·   ↑ Info   ·   Back to browse"
         }
         tick.run()
-        if (playing && error == null && menu == null && !controlsOpen) panel.postDelayed(hidePanel, 3_200)
+        if (playing && error == null && menu == null && !controlsOpen && !nextRequested) panel.postDelayed(hidePanel, 3_200)
     }
 
     private fun diagnostics(): String {

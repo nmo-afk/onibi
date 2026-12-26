@@ -190,7 +190,8 @@ internal class SeasonBrowser(
         }
         host.setContentView(root)
         val at=seasons.indexOfFirst { it.number==initial }.coerceAtLeast(0)
-        rail.requestFocus()
+        // A ListView in touch mode can take focus while still hiding the selected row.
+        rail.requestFocusFromTouch()
         rail.setSelection(at)
         keyOnOpen=restore
         open(seasons[at].number,true)
@@ -215,7 +216,7 @@ internal class SeasonBrowser(
         cancelPreview()
         enterWhenReady=false
         selected?.let { positions[season]=it.key }
-        rail.requestFocus()
+        rail.requestFocusFromTouch()
         rail.setSelection(seasons.indexOfFirst { it.number==season }.coerceAtLeast(0))
     }
     fun backToRail(): Boolean {
@@ -229,7 +230,7 @@ internal class SeasonBrowser(
 
     private fun center(position: Int) {
         if (position !in lines.indices || closed) return
-        episodes.requestFocus()
+        episodes.requestFocusFromTouch()
         episodes.setSelectionFromTop(position,((episodes.height-tv.dp(options.height))/2).coerceAtLeast(0))
         count.text="${position+1} / ${lines.size}"
     }

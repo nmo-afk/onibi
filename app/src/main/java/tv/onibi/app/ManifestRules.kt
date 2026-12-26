@@ -50,7 +50,10 @@ internal class ManifestRules private constructor(private val streams: List<Rule>
             val entered = text.trim()
             val https = if (entered.startsWith("stremio://",true)) "https://"+entered.substringAfter("://") else entered
             val u = OnibiHttp.parseUrl(https)
-            if (u.scheme!="https" || u.host.trimEnd('.').equals("api.torbox.app",true) || !u.rawPath.endsWith("/manifest.json") || u.normalize()!=u)
+            // URI.normalize() can leave a leading /../ intact. Check decoded segments too.
+            if (u.scheme!="https" || u.host.trimEnd('.').equals("api.torbox.app",true) ||
+                !u.rawPath.endsWith("/manifest.json") || u.normalize()!=u ||
+                u.path.split('/','\\').any { it=="." || it==".." })
                 throw ServiceError("Use an HTTPS or Stremio install link ending in /manifest.json.")
             return u.toString()
         }
