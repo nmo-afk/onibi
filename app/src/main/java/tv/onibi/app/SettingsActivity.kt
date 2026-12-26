@@ -12,7 +12,7 @@ internal class SettingsActivity : ServiceScreen() {
         // on the TV and anime switches are independent.
         if (!settings.contains("autoplay_anime"))
             settings.edit().putBoolean("autoplay_anime",settings.getBoolean("autoplay_episode",true)).apply()
-        if (inNextOptions) nextOptions() else showSettings()
+        if (editingEpisodes) episodeDisplay() else if (inNextOptions) nextOptions() else showSettings()
     }
 
     private fun showSettings() {
@@ -43,6 +43,7 @@ internal class SettingsActivity : ServiceScreen() {
             toggle("Play verified TV episodes automatically", "autoplay_episode",true)
             toggle("Play verified anime automatically", "autoplay_anime",settings.getBoolean("autoplay_episode",true))
             note("Anime episodes and films use the anime audio preference. Use Choose a source for manual selection.")
+            action("Episode browser","episode_display") { episodeDisplay() }
             action("Next episode and skipping","next_options") { nextOptions() }
             toggle("Remember working season packs", "remember_season_pack",true)
             toggle("Try another verified direct link before video starts", "autoplay_fallback")
@@ -68,6 +69,25 @@ internal class SettingsActivity : ServiceScreen() {
                 }
                 message("Device playback history cleared.")
             }
+            val limits=SourceLimits.read(settings)
+            action("Scraper time limit   ·   ${limits.seconds} seconds","scrape_seconds") {
+                val seconds=SourceLimits.durations
+                android.app.AlertDialog.Builder(this@SettingsActivity).setTitle("Limit each scraper search")
+                    .setOnKeyListener(RemoteGuard()).setItems(seconds.map { "$it seconds" }.toTypedArray()) { _,i ->
+                        settings.edit().putInt("scrape_seconds",seconds[i]).apply()
+                        showSettings()
+                    }.show()
+            }
+            fun resolutionLabel(n: Int)=if (n==0) "Any" else "${n}p"
+            action("Minimum resolution   ·   ${resolutionLabel(limits.minimum)}","min_resolution") {
+                val values=SourceLimits.floors.filter { limits.maximum==0 || it<=limits.maximum }
+                android.app.AlertDialog.Builder(this@SettingsActivity).setTitle("Minimum for automatic source selection")
+                    .setOnKeyListener(RemoteGuard()).setItems(values.map(::resolutionLabel).toTypedArray()) { _,i ->
+                        settings.edit().putInt("min_resolution",values[i]).apply()
+                        showSettings()
+                    }.show()
+            }
+            note("Scraper time starts after the TorBox check. Lower and unknown resolutions can be revealed in source selection.")
             val resolution = settings.getInt("max_resolution", 0)
             action("Maximum resolution  ·  ${if (resolution == 0) "Any" else "${resolution}p"}", "resolution") {
                 val choices = listOf(0, 2160, 1080, 720)
@@ -82,6 +102,36 @@ internal class SettingsActivity : ServiceScreen() {
                 destination("Sports","sports",SportsBoard::class.java)
                 destination("Saved provider library","library",VideoLibrary::class.java)
             }
+        }
+    }
+
+    private var editingEpisodes=false
+    private fun episodeDisplay() {
+        editingEpisodes=true
+        screen("Episode browser","TV, anime and provider series   ·   Changes apply the next time you open a series.") {
+            fun cycle(key: String,label: String,values: List<Int>,names: List<String>) {
+                val current=values.indexOf(settings.getInt(key,values.first())).coerceAtLeast(0)
+                action("$label   ·   ${names[current]}",key) {
+                    settings.edit().putInt(key,values[(current+1)%values.size]).apply()
+                    episodeDisplay()
+                }
+            }
+            cycle("episodes_height","Episode size",listOf(112,80,142),listOf("Standard","Compact","Large"))
+            cycle("episodes_rail","Season column",listOf(154,120,190),listOf("Standard","Narrow","Wide"))
+            for ((key,pair) in EpisodeDisplay.flags) {
+                val enabled=settings.getBoolean(key,pair.second)
+                action("${pair.first}   ·   ${if (enabled) "On" else "Off"}",key) {
+                    settings.edit().putBoolean(key,!enabled).apply()
+                    episodeDisplay()
+                }
+            }
+            action("Restore episode browser defaults") {
+                val edit=settings.edit().remove("episodes_height").remove("episodes_rail")
+                EpisodeDisplay.flags.keys.forEach { edit.remove(it) }
+                edit.apply()
+                episodeDisplay()
+            }
+            action("Back to settings") { editingEpisodes=false; showSettings() }
         }
     }
 
@@ -118,7 +168,10 @@ internal class SettingsActivity : ServiceScreen() {
 
     @Deprecated("Fire TV remote")
     override fun onBackPressed() {
-        if (inNextOptions) {
+        if (editingEpisodes) {
+            editingEpisodes=false
+            showSettings()
+        } else if (inNextOptions) {
             inNextOptions=false
             showSettings()
         } else finish()

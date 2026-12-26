@@ -27,6 +27,7 @@ internal object SourcePriority {
 
 /** Ranking is a local hint. It cannot establish a match, open a URL or check a cloud cache. */
 internal class PlaybackRanking(context: Context, title: PlaybackTitle, private val memory: SourceMemory) {
+    var prioritySources: Set<String> = emptySet()
     private val preferred = if (title.animeOnly) null else memory.preferred(title)
     private val audio = PlaybackPreferences.audioOrder(context,title.anime!=null)
         .map { it.substringBefore('-') }.distinct()
@@ -77,7 +78,10 @@ internal class PlaybackRanking(context: Context, title: PlaybackTitle, private v
                 ratings.getValue(it).audioAllowed -> 2
                 else -> 3
             } }
-            .then(SourcePriority.recommended { ratings.getValue(it).tier })
+            .thenBy { ratings.getValue(it).tier }
+            .thenByDescending { it.resolution ?: 0 }
+            .thenBy { ratings.getValue(it).tier==2 && it.providerId !in prioritySources }
+            .thenBy { SourcePriority.size(it) }
         val selected = when (sort) {
             SourceSort.PROVIDER -> priority.thenBy { rank(it) }.then(recommended)
             SourceSort.QUALITY -> priority.then(SourcePriority.quality).then(recommended)

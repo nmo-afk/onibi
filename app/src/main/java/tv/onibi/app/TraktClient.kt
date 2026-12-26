@@ -198,6 +198,11 @@ internal class TraktClient(context: Context) {
         return TraktTvProgress.from(watched,next)
     }
 
+    fun episodeHistory(show: PlaybackTitle,owner: String): SeriesHistory {
+        require(show.imdbId.matches(Regex("tt[0-9]{6,12}")))
+        return SeriesHistory.parse(JSONObject(get("shows/${show.imdbId}/progress/watched?specials=true",expected=owner)))
+    }
+
     fun seasons(show: PlaybackTitle): List<Int> = seasonDetails(show).map { it.number }
 
     fun seasonDetails(show: PlaybackTitle,expected: String?=null): List<SeasonDetails> {
@@ -219,7 +224,8 @@ internal class TraktClient(context: Context) {
             PlaybackTitle(info.optString("title").ifBlank { "Episode $episode" },
                 "${show.title}  ·  S$season E$episode", show.imdbId, season, episode, releaseYear = show.releaseYear,
                 tmdbId=show.tmdbId,released=aired(info.optString("first_aired")),
-                overview=(info.opt("overview") as? String)?.take(360))
+                overview=(info.opt("overview") as? String)?.take(420),
+                episodeTmdbId=info.optJSONObject("ids")?.optInt("tmdb")?.takeIf { it>0 })
         }
     }
 

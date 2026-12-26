@@ -37,7 +37,9 @@ internal data class PlaybackTitle(
     // Transient discovery only. Never serialize this mode into progress or a canonical title.
     val animeOnly: Boolean = false,
     val animeYear: Int? = null,
-    val animeFilm: Boolean? = null
+    val animeFilm: Boolean? = null,
+    // Display join only. Never substitute an episode ID for a show ID in playback or tracking.
+    val episodeTmdbId: Int? = null
 ) {
     val animeEpisode: Boolean get() = series || (animeOnly && absolute!=null)
     val series: Boolean get() = season != null && episode != null

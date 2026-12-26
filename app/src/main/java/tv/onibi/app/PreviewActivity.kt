@@ -93,6 +93,8 @@ class PreviewActivity : Activity() {
     private var requestedAudio = false
     private var audioTimer = false
     private var manualAudio = false
+    private val spokenOrder by lazy { PlaybackPreferences.audioOrder(this,
+        nativeAnime!=null || trackedTitle?.anime!=null || intent.getBooleanExtra("anime_playback",false)) }
     private val audioTimeout = Runnable {
         audioTimer=false
         if (checkingAudio && issue==null && player?.playbackState==Player.STATE_READY) rejectAudio()
@@ -641,8 +643,12 @@ class PreviewActivity : Activity() {
         session.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (player !== this@PreviewActivity.player) return
-                if (checkingAudio && events.containsAny(Player.EVENT_TRACKS_CHANGED,Player.EVENT_PLAYBACK_STATE_CHANGED))
-                    confirmAudio(session)
+                if (events.containsAny(Player.EVENT_TRACKS_CHANGED,Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+                    if (checkingAudio) confirmAudio(session)
+                    else if (!manualAudio && requiredAudio==null && streamUrl!=null &&
+                        (events.contains(Player.EVENT_TRACKS_CHANGED) || session.playbackState==Player.STATE_READY))
+                        PreferredAudio.select(session,spokenOrder)
+                }
                 stats.state(player.isPlaying, player.playbackState == Player.STATE_BUFFERING, player.playWhenReady)
                 if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED,
                         Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_PLAYER_ERROR)) showPanel()
@@ -749,7 +755,8 @@ class PreviewActivity : Activity() {
         position=active.currentPosition
         pauseTracking(active)
         if (rendered && active.isCurrentMediaItemSeekable && accountKey==tracker.connectionKey())
-            fileId?.let { id -> FileProgress(this,accountKey).save(id,position,active.duration) }
+            fileId?.let { id -> FileProgress(this,accountKey).save(id,position,active.duration,
+                intent.getBooleanExtra("provider_episode",false)) }
     }
 
     @Deprecated("Fire TV remote")
@@ -1372,6 +1379,7 @@ class PreviewActivity : Activity() {
         correctedLive=false
         liveRecovered=false
         ambiguousLive=target.takeUnless { isHls(it,null) }
+        manualAudio=false
         active.trackSelectionParameters=PlaybackPreferences.defaults(this,active.trackSelectionParameters)
         active.setMediaItem(MediaItem.fromUri(target))
         active.prepare()
@@ -1493,9 +1501,10 @@ class PreviewActivity : Activity() {
                 val parameters = active.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(type)
                     .setTrackTypeDisabled(type, disabled)
-                if (type==C.TRACK_TYPE_AUDIO) manualAudio=true
+                if (type==C.TRACK_TYPE_AUDIO) manualAudio=override!=null
                 if (override != null) parameters.setOverrideForType(override)
                 active.trackSelectionParameters = parameters.build()
+                if (type==C.TRACK_TYPE_AUDIO && override==null) PreferredAudio.select(active,spokenOrder)
             }
         }
         val episode = trackedTitle

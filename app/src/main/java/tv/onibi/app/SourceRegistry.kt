@@ -31,14 +31,14 @@ internal class Adapter(val key: String,val discover: (RequestGroup) -> SourceRes
 
 /** One deadline and cancellation group for metadata lookups. Playback links are resolved separately. */
 internal object Discovery {
-    fun run(adapters: List<Adapter>, emit: (String,SourceResult) -> Unit) {
+    fun run(adapters: List<Adapter>, limitSeconds: Int=20, emit: (String,SourceResult) -> Unit) {
         if (adapters.isEmpty()) return
         val pool = Executors.newFixedThreadPool(minOf(3,adapters.size))
         val queue = ExecutorCompletionService<Pair<String,SourceResult>>(pool)
         val requests = RequestGroup()
         val waiting = adapters.map { it.key }.toMutableSet()
         val started = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(limitSeconds.coerceIn(1,30).toLong())
         try {
             for (a in adapters) queue.submit {
                 if (System.nanoTime()>=end || Thread.currentThread().isInterrupted)
@@ -56,7 +56,9 @@ internal object Discovery {
                 a.key to result
             }
             while (waiting.isNotEmpty()) {
-                val future = queue.poll(end-System.nanoTime(), TimeUnit.NANOSECONDS) ?: break
+                val left=end-System.nanoTime()
+                if (left<=0L) break
+                val future = queue.poll(left, TimeUnit.NANOSECONDS) ?: break
                 val (key,result) = future.get()
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 waiting.remove(key)
@@ -201,7 +203,16 @@ internal class SourceRegistry(private val app: Context) {
         val (priority,other) = indexes.partition { it.index?.let { p -> p.custom || p.format.animeOnly }==true }
         val entries = installed + builtIns + libraries + priority + sites + other
         val order = remembered()
-        return entries.sortedBy { order.indexOf(it.key).takeIf { i -> i>=0 } ?: Int.MAX_VALUE }
+        if (order.isEmpty()) return defaultOrigins(entries)
+        val saved=entries.sortedBy { order.indexOf(it.key).takeIf { i -> i>=0 } ?: Int.MAX_VALUE }
+        // Upgrade the old order once. Any subsequent move in Settings remains authoritative.
+        if (!prefs.getBoolean("torrentio_first",false)) {
+            val promoted=defaultOrigins(saved)
+            prefs.edit().putString("order",JSONArray(promoted.map { it.key }).toString())
+                .putBoolean("torrentio_first",true).apply()
+            return promoted
+        }
+        return saved
     }
     fun pausePublicIndexes() {
         val changes = prefs.edit()
@@ -222,7 +233,7 @@ internal class SourceRegistry(private val app: Context) {
         if (i<0 || i+delta !in keys.indices) return
         keys.removeAt(i)
         keys.add(i+delta,key)
-        prefs.edit().putString("order",JSONArray(keys).toString()).apply()
+        prefs.edit().putString("order",JSONArray(keys).toString()).putBoolean("torrentio_first",true).apply()
     }
     fun status(key: String) = prefs.getString("last/$key",null)
     fun record(key: String,state: DiscoveryState) = prefs.edit().putString("last/$key",state.label).apply()
@@ -246,6 +257,7 @@ internal class SourceRegistry(private val app: Context) {
 
     fun plan(origins: List<Origin>,t: PlaybackTitle,cap: Int,strict: Boolean,memory: SourceMemory,
         pack: SeasonPack?,cloudOnly: Boolean=false,allDownloads: Boolean=false): List<Adapter> {
+        val limits=SourceLimits.read(app.getSharedPreferences("onibi_settings",Context.MODE_PRIVATE))
         val manifestSearch = StreamSources(emptyList())
         val torrentOwner = if (pack?.torrent!=null) TorBoxClient(app).owner else null
         return origins.mapNotNull { source ->
@@ -290,7 +302,7 @@ internal class SourceRegistry(private val app: Context) {
                         if (owner!=client.owner) return@discovery SourceResult(DiscoveryState.FAILED)
                         var limited = false
                         val files = libraryMatches(t,rows,0,compatible={ choice ->
-                            (cap==0 || choice.resolution!=null) && PlaybackRanking.decodable(choice) &&
+                            limits.automatic(choice.resolution) && PlaybackRanking.decodable(choice) &&
                                 (audio==null || (choice.verified && AnimeAudio.read(choice).allows(audio)))
                         }) { file ->
                             if (cap>0 && (file.resolution ?: 0)>cap) {

@@ -196,7 +196,8 @@ internal class TmdbClient(
                 PlaybackTitle(text(item, "name") ?: "Episode $number",
                     "${show.title}  ·  S$season E$number", show.imdbId, season, number,
                     releaseYear=show.releaseYear,tmdbId=id,released=aired(item.optString("air_date")),
-                    overview=text(item,"overview")?.take(360),still=imageUrl("w300",text(item,"still_path")))
+                    overview=text(item,"overview")?.take(420),still=imageUrl("w300",text(item,"still_path")),
+                    episodeTmdbId=item.optInt("id").takeIf { it>0 })
             }.let { rows ->
                 if (uniqueOnly) rows.groupBy { it.providerId }.values.mapNotNull { it.singleOrNull() }
                 else rows.distinctBy(PlaybackTitle::providerId)

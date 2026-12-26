@@ -8,6 +8,9 @@ import org.json.JSONObject
 
 internal data class ProviderVideo(val id:String, val name:String, val series:Boolean, val extension:String,
     val year:Int?=null, val imdb:String?=null, val tmdb:Int?=null, val season:Int?=null, val episode:Int?=null, val seriesName:String?=null) {
+    // Presentation only. Do not include these fields in provider identity or offer deduplication.
+    var still: String?=null
+    var overview: String?=null
     val label get() = listOfNotNull(name,year?.toString(),season?.let { "S$it E$episode" }).joinToString(" · ")
     fun url(account:XtreamAccount) = account.videoUrl(if (series) "series" else "movie", id, extension)
 }
@@ -127,7 +130,7 @@ internal class ProviderCatalog(private val context: Context, private val account
             }
         }
     }
-    fun episodes(show: ProviderVideo): List<ProviderVideo> {
+    fun episodes(show: ProviderVideo,display: Boolean=false): List<ProviderVideo> {
         val result = ProviderData.request(account.apiUrl("get_series_info","series_id" to show.id))
         if (result.code !in 200..299) throw XtreamError("This series is unavailable.")
         val payload = JSONObject(result.body)
@@ -148,7 +151,12 @@ internal class ProviderCatalog(private val context: Context, private val account
                 val ext = row.optString("container_extension")
                 if (season<0 || episode<=0 || !id.matches(idPattern) || !ext.matches(format)) continue
                 resultList += ProviderVideo(id,(row.opt("title") as? String)?.take(200)?.ifBlank { parent.name } ?: parent.name,
-                    true,ext,parent.year,parent.imdb,parent.tmdb,season,episode,seriesName=parent.name)
+                    true,ext,parent.year,parent.imdb,parent.tmdb,season,episode,seriesName=parent.name).also { v ->
+                        if (display) row.optJSONObject("info")?.let { details ->
+                            v.still=Artwork.address(details.opt("movie_image") as? String)?.toString()
+                            v.overview=(details.opt("plot") as? String)?.cleanLabel(420)
+                        }
+                    }
             }
         }
         when (root) {
@@ -236,6 +244,9 @@ internal class VideoLibrary : ServiceScreen() {
         }
     }
     private fun render() {
+        browser?.close()
+        browser=null
+        files=emptyMap()
         depth=2
         screen(group ?: "Search results","Provider files play without automatic Trakt matching.") {
             if (titles.isEmpty()) note("No matching titles.")
@@ -246,24 +257,64 @@ internal class VideoLibrary : ServiceScreen() {
         }
     }
     private fun choose(v: ProviderVideo) {
-        if (series) load("Loading episodes…",{ catalog.episodes(v) }) { episodePage(v,it,0) }
+        if (series) load("Loading episodes…",{ catalog.episodes(v,display=true) }) { episodePage(v,it) }
         else confirm(v)
     }
-    private fun episodePage(show: ProviderVideo, items:List<ProviderVideo>, start:Int) {
+    private var browser: SeasonBrowser?=null
+    private var files=emptyMap<Int,List<ProviderVideo>>()
+    private var fileOwner: String?=null
+    private fun fileKey(v: ProviderVideo)="provider/${account.scope}/${v.series}/${v.id}"
+
+    private fun episodePage(show: ProviderVideo,items: List<ProviderVideo>) {
+        if (xtream()?.scope!=account.scope) return finish()
         depth=3
-        screen(show.name,"Select an episode") {
-            if (items.isEmpty()) note("No playable episodes with season and episode numbers.")
-            for (v in items.drop(start).take(36)) action(v.label,v.id) { confirm(v) }
-            if (start+36<items.size) action("More episodes") { episodePage(show,items,start+36) }
-            if (start>0) action("Previous episodes") { episodePage(show,items,start-36) }
-            action("Back") { render() }
+        val display=EpisodeDisplay(this)
+        files=items.groupBy { requireNotNull(it.season) }
+        fileOwner=TraktClient(this).connectionKey()
+        val seasons=orderedSeasons(files.map { SeasonDetails(it.key,count=it.value.size) },display.showSpecials)
+        if (seasons.isEmpty()) {
+            screen(show.name,"No playable episodes with season and episode numbers.") { action("Back") { render() } }
+            return
         }
+        val ui=SeasonBrowser(this,tv,show.name,seasons,display,::showFiles,{ row ->
+            if (xtream()?.scope!=account.scope || TraktClient(this).connectionKey()!=fileOwner) finish()
+            else files[row.season]?.firstOrNull { it.id==row.key }?.let(::confirm)
+        },back={ render() })
+        browser=ui
+        val progress=FileProgress(this,fileOwner)
+        val current=if (!display.autoFocus) null else items.firstOrNull { progress.read(opaque(fileKey(it)))>0 }
+        ui.display(current?.season ?: seasons.first().number,current?.id)
     }
+
+    private fun showFiles(n: Int) {
+        val progress=FileProgress(this,fileOwner)
+        val rows=files[n].orEmpty().map { item ->
+            val id=opaque(fileKey(item))
+            val mark=progress.mark(id)
+            EpisodeLine(item.id,requireNotNull(item.episode),item.name,n,item.overview,item.still,
+                percent=mark.takeIf { it in 1..94 }?.toDouble(),watched=mark==100,resumeMs=progress.read(id))
+        }
+        val anchor=rows.firstOrNull { it.resumeMs>0 } ?: rows.firstOrNull { !it.watched }
+        browser?.present(n,rows.map { if (it===anchor) it.copy(current=true) else it })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val ui=browser ?: return
+        if (xtream()?.scope!=account.scope || TraktClient(this).connectionKey()!=fileOwner) return finish()
+        showFiles(ui.season)
+    }
+
+    override fun onDestroy() {
+        browser?.close()
+        super.onDestroy()
+    }
+
     private fun confirm(v:ProviderVideo) {
         AlertDialog.Builder(this).setTitle(v.label).setMessage("Play this provider file without updating Trakt?")
             .setPositiveButton("Play") { _,_ -> startActivity(playbackIntent(v.name,"Provider library",v.url(account))
                 .putExtra("provider_scope",account.scope)
-                .resumeFile(this,"provider/${account.scope}/${v.series}/${v.id}")) }
+                .putExtra("provider_episode",v.series && v.episode!=null).resumeFile(this,fileKey(v))) }
             .setNegativeButton("Cancel",null).show()
     }
     override fun onStop() {
@@ -274,7 +325,7 @@ internal class VideoLibrary : ServiceScreen() {
     override fun onBackPressed() {
         if (cancelRequest()) { message(""); return }
         when(depth) {
-            3 -> render()
+            3 -> if (browser?.backToRail()!=true) render()
             2 -> showGroups(0)
             1 -> home()
             else -> finish()

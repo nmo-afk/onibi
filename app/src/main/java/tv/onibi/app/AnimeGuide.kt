@@ -8,7 +8,7 @@ internal data class AnimeMark(val done: Boolean,val percent: Double?,val at: Lon
 /** AniList numbering is local to an entry, including sequels that restart at 1.
  * Neither a TV season length nor the order of streaming links establishes episode numbers. */
 internal data class AnimeGuide(val entry: AnimeTitle, val names: Map<Int,String> = emptyMap(),
-                               val refreshed: Boolean = false) {
+                               val refreshed: Boolean = false,val pictures: Map<Int,String> = emptyMap()) {
     val film = entry.format=="MOVIE"
     val total = if (film) 1 else entry.total?.takeIf { it in 1..10000 }
     val next = entry.next?.takeIf { it in 1..10001 }
@@ -46,6 +46,23 @@ internal data class AnimeGuide(val entry: AnimeTitle, val names: Map<Int,String>
         // specials, recaps or a nonzero starting episode.
         private val episode = Regex("""(?i)^\s*(?:episode|ep\.?)\s*#?0*(\d{1,4})\s*(?:[-–—:]\s*)(.+)$""")
         private val range = Regex("""^(?:\d{1,4}\s*(?:$|[-:–—])|(?:ep(?:isode)?\s*)?\d+\s*[-+&]\s*\d+)""",RegexOption.IGNORE_CASE)
+        fun thumbnails(array: JSONArray?,names: Map<Int,String>): Map<Int,String> {
+            if (array==null || names.isEmpty()) return emptyMap()
+            val photos=mutableMapOf<Int,String>()
+            val conflict=mutableSetOf<Int>()
+            for (i in 0 until minOf(array.length(),10000)) {
+                val row=array.optJSONObject(i) ?: continue
+                val title=(row.opt("title") as? String)?.cleanLabel(200) ?: continue
+                val match=episode.matchEntire(title) ?: continue
+                val n=match.groupValues[1].toIntOrNull() ?: continue
+                if (n in conflict || names[n]!=match.groupValues[2].trim()) continue
+                val url=animeStill(row.opt("thumbnail") as? String)?.toString() ?: continue
+                if (photos[n]!=null && photos[n]!=url) { photos.remove(n); conflict.add(n) }
+                else photos[n]=url
+            }
+            return photos
+        }
+
         fun labels(array: JSONArray?): Map<Int,String> {
             if (array==null) return emptyMap()
             val result = mutableMapOf<Int,String>()

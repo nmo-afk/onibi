@@ -2,7 +2,7 @@
 
 ## 1.0.7 progress
 
-The current checkpoint is [1.0.7-step09](BUILD_1.0.7-step09.md), version code 10013. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Automated, live service and device testing remain deferred until approved.
+The current checkpoint is [1.0.7-step10](BUILD_1.0.7-step10.md), version code 10014. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Automated, live service and device testing remain deferred until approved.
 
 The delivery order after Step 6 is 9, 10, 7 and 8. Use the Android version code for upgrades.
 
@@ -15,7 +15,7 @@ The delivery order after Step 6 is 9, 10, 7 and 8. Use the Android version code 
 7. Import large channel and guide feeds incrementally. Keep listings and logos on disk between sessions. Refresh automatically with the previous data available.
 8. Open groups in provider order with an immediate timeline. Offer personalized events, sports channels and a choice of broadcaster, quality and language.
 9. **Built, testing pending.** TV Shows, Movies, Anime, Live TV, Sports, Search and Settings. Use cinematic horizontal shelves and category tiles. Merge duplicate Anime Lists rows and move My Library shortcuts to their relevant sections.
-10. Narrow season selector on the left, scrolling episode thumbnails and synopses, progress indicators, sensible defaults and full customization in Settings.
+10. **Built, testing pending.** Narrow season selector on the left, scrolling episode thumbnails and synopses, progress indicators and customization in Settings. Includes Step 9 feedback on Torrentio priority, the scraper deadline, resolution and spoken language.
 11. In-app idle screensaver with trending movie, TV and anime posters, cached art and instant return to browsing.
 12. Integration review, performance work and consolidated release candidate.
 13. Owner verification, corrections and final release.

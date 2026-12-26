@@ -14,14 +14,25 @@ import java.util.ArrayDeque
 internal class FileProgress(context: Context, owner: String? = TraktClient(context).connectionKey()) {
     private val prefs = context.getSharedPreferences("file_progress_" + (owner ?: "local"), Context.MODE_PRIVATE)
     fun read(id: String) = prefs.getLong(id,0L)
-    fun save(id: String,position: Long,duration: Long) {
+    fun mark(id: String)=prefs.getInt("episode/$id",0)
+    fun save(id: String,position: Long,duration: Long,episode: Boolean=false) {
         if (duration <= 0 || position < 0) return
         val edit = prefs.edit()
         if (position < 5000 || position >= duration * 0.95) edit.remove(id)
         else {
-            val keys = prefs.all.keys
+            val keys = prefs.all.keys.filterNot { it.startsWith("episode/") }
             if (keys.size >= 400 && id !in keys) edit.remove(keys.first())
             edit.putLong(id,position)
+        }
+        if (episode) {
+            val key="episode/$id"
+            val keys=prefs.all.keys.filter { it.startsWith("episode/") }
+            if (keys.size>=400 && key !in keys) edit.remove(keys.first())
+            when {
+                position>=duration*.95 -> edit.putInt(key,100)
+                position<5000 -> edit.remove(key)
+                else -> edit.putInt(key,(position.toDouble()*100/duration).toInt().coerceIn(1,94))
+            }
         }
         edit.apply()
     }

@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Built_%C2%B7_Untested-orange)
-![Version](https://img.shields.io/badge/Version-1.0.7--step09-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--step10-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,9 +16,9 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with configurable horizontal shelves across TV Shows, Movies and Anime. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.7-step09](dist/Onibi-Playback-1.0.7-step09.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. This build has been assembled and signed. Runtime testing is pending.
+**[Onibi Playback 1.0.7-step10](dist/Onibi-Playback-1.0.7-step10.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. This build has been assembled and signed. Runtime testing is pending.
 
-[Standard APK](dist/Onibi-1.0.7-step09.apk) · [Step 9 changes and signing](docs/BUILD_1.0.7-step09.md) · [Release plan](docs/ROADMAP.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-step10.apk) · [Step 10 changes and signing](docs/BUILD_1.0.7-step10.md) · [Release plan](docs/ROADMAP.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -50,7 +50,7 @@ Onibi checks available IMDb IDs, release years, version labels and episode numbe
 - **Find the right title** retries a missing IMDb match, looks up an exact TMDb ID through a connected Trakt account or offers a search by name. Check the edition before choosing a file.
 - **Sort and filter** offers recommended order, provider order, highest resolution and smallest file. **Play best verified match** respects the visible filters. **Playback details** shows IDs, timing, matching and failure counts without file names, account names or addresses.
 - **Retry one provider** repeats a failed or timed-out search on an index, anime site or manifest. Other results stay available. Returning from an unsuccessful playback marks the file for this search.
-- **Audio and subtitle defaults** offers an English dub, Japanese audio with subtitles or the general audio settings. The anime default is English. **Sort and filter** can show only sources labeled with the preferred audio.
+- **Audio and subtitle defaults** offers an English dub, Japanese audio with subtitles or the general audio settings. English is the default for general playback and anime. A saved language order takes precedence for general playback. When tracks arrive, the player checks their language and labels. A manual choice stays in effect until you select Automatic or change video. **Sort and filter** can show only sources labeled with the preferred audio.
 - **Browse episodes** uses the selected AniList entry and focuses your current episode. On Fire TV, press Menu in the list to jump to a number. **My episode** returns to your position.
 
 ## Anime episodes
@@ -69,13 +69,17 @@ On a supported title with the TorBox library enabled and connected, Onibi checks
 
 Autoplay checks the enabled TorBox library first. It can start the other providers after a completed lookup with no eligible file. A timeout, failure or cooldown requires a new decision. Disabling or disconnecting the library leaves other discovery routes available.
 
-**Recommended** and autoplay rank verified matches from the active search in the same order. A working season pack comes first, then TorBox files, then other sources. The highest compatible resolution within the limit wins in each group, followed by the smallest known size at that resolution. Onibi compares the completed provider round by default. **Autoplay from the fastest provider** allows an earlier choice from the results available so far. The picker also offers manual sorting by provider, resolution or size.
+**Recommended** and autoplay rank verified matches from the active search in the same order. A working season pack comes first, then TorBox files, then other sources. The highest compatible resolution within your limits wins in each group. At equal resolution, the default order favors Torrentio over other scrapers including Comet, then the smallest known file. You can change provider order under **Settings → Sources and libraries**. Onibi compares the completed provider round by default. **Autoplay from the fastest provider** allows an earlier choice from the results available so far. The picker also offers manual sorting by provider, resolution or size.
 
 Verified released TV episodes and anime autoplay by default. Other films and uncertain matches open the picker. **Try another verified direct link before video starts** is off by default. When enabled, **Direct playback attempts** allows two to four distinct verified HTTPS files in total. Only a permanent startup failure can switch links. A network interruption, server error, rate limit or first picture stops automatic switching.
 
 TorBox always gets at most one automatic selection. Resolving a cached magnet can add the torrent to the account, read its files and request one playback link. Onibi uses that file list to update an existing library snapshot without extending its lifetime. It does not warm streams, request a future link or start new scrapers after a failed selection.
 
 Onibi sends one TorBox API request at a time per installation. After HTTP 429 it stops automatic selection and pauses TorBox API access for at least one minute, honouring longer Retry-After values. When the wait ends, another request requires a new action. The player also stops on a 429 from the video server. Other apps, devices and third-party providers can still use the same account.
+
+**Settings → Scraper time limit** defaults to 12 seconds per search across all scrapers. The separate TorBox check and playback startup have their own time limits. Results already received stay available. Retry a timed-out source or start a new search for providers that never got to run.
+
+**Settings → Minimum resolution** defaults to 1080p, reduced if you already use a lower maximum. **Include lower and unknown quality** reveals hidden files for manual selection on the current title. The direct TorBox library and live channels are unchanged.
 
 ## Now Playing and Trakt progress
 
@@ -88,6 +92,12 @@ The TV widgets and **Browse Trakt** now share the same progress rules. **In Prog
 Use **TV Shows**, **Movies**, **Anime**, **Live TV**, **Sports**, **Search** and **Settings** across the top. The three streaming tabs put unfinished titles ahead of discovery by default. Browse rows jumps directly to a shelf. Open **Settings → Home rows and order** to move or hide shelves and add personal Trakt lists.
 
 The **Shortcuts** tiles open files, apps, TorBox and saved titles. Menu still opens all local shortcuts. TV and movie shortcuts filter saved titles to the active section. The Anime tab includes AniList, local episode progress and most watched.
+
+## Episode browser
+
+For TV and Xtream series, move **Left** to the season column. Highlight a season to preview it, then press **Right** or **Select** to move into the episode list. **Back** from the list returns to seasons. Use **My episode** or **Jump to episode** to skip through long lists. On Trakt and TMDb shows, **Menu** on an episode includes manual source selection.
+
+Cards show progress, watched and upcoming markers, a synopsis and a thumbnail when available. AniList keeps its own numbering. Open **Settings → Episode browser** to choose the column width, row size, spoiler protection, previews, current episode focus, specials, pictures, synopses and markers.
 
 ## Next episode and skipping
 
@@ -107,7 +117,7 @@ For a smaller lookup, choose a channel group or Favourites. Each page checks eig
 
 ## Current Development Status
 
-The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. Step 9 of the 1.0.7 plan has been built and signed. Automated tests and device validation remain pending.
+The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. Step 10 of the 1.0.7 plan has been built and signed. Automated tests and device validation remain pending.
 
 ## Project Documentation
 
@@ -166,7 +176,7 @@ Before distributing the signed APK, check Movies and TV Shows on a fresh install
 
 ## Try it on Fire TV
 
-Both Step 9 packages use version code 10013 and the same signing certificate as Step 6. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
+Both Step 10 packages use version code 10014 and the same signing certificate as Step 9. Install the variant that matches the existing app. If you still have the original Onibi 1.0.0 or a differently signed 1.0.4 build, leave it installed and use Onibi Playback. The offline clip and browsing diagnostics remain in Settings. See [the validation plan](docs/FIRE_TV_TEST.md).
 
 ### New controls
 

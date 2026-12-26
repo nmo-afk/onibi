@@ -9,7 +9,7 @@ import androidx.media3.common.util.UnstableApi
 
 internal class PlaybackPreferences : ServiceScreen() {
     private val prefs by lazy { getSharedPreferences("track_defaults",MODE_PRIVATE) }
-    private val audio by lazy { languages(prefs.getString("audio","").orEmpty()).toMutableList() }
+    private val audio by lazy { audioOrder(this,false).toMutableList() }
     private val subtitles by lazy { languages(prefs.getString("text","").orEmpty()).toMutableList() }
     private val common = listOf("en","es","ja","fr","de","it","pt","pt-br","ko","zh","hi","ar")
     private var editing = false
@@ -57,6 +57,7 @@ internal class PlaybackPreferences : ServiceScreen() {
                         message("Remove invalid or extra languages before saving.")
                     } else {
                         prefs.edit().putString("mode",mode).putString("audio",audio.joinToString(", "))
+                            .putBoolean("player_audio_default",audio.isEmpty())
                             .putString("text",subtitles.joinToString(", ")).putString("anime_audio",animeMode).apply()
                         finish()
                     }
@@ -106,7 +107,13 @@ internal class PlaybackPreferences : ServiceScreen() {
                 }
             }
             if (list.isNotEmpty()) action("Use player default") { list.clear(); editTracks(sound) }
-            action("Done") { home(if (sound) "audio" else "text") }
+            action(if (sound) "Save audio order" else "Save subtitle order") {
+                if (list.size>5 || list.any { !valid(it) }) return@action message("Remove invalid languages before saving.")
+                val edit=prefs.edit().putString(if (sound) "audio" else "text",list.joinToString(", "))
+                if (sound) edit.putBoolean("player_audio_default",list.isEmpty())
+                edit.apply()
+                home(if (sound) "audio" else "text")
+            }
         }
     }
     @Deprecated("Fire TV remote")
@@ -124,7 +131,10 @@ internal class PlaybackPreferences : ServiceScreen() {
         fun audioOrder(context: Context,anime: Boolean): List<String> {
             val prefs = context.getSharedPreferences("track_defaults",Context.MODE_PRIVATE)
             val first = if (anime) requiredAudio(context) else null
-            return (listOfNotNull(first)+languages(prefs.getString("audio","").orEmpty())).distinct()
+            val saved=languages(prefs.getString("audio","").orEmpty()).filter(::valid)
+            // Earlier builds also wrote an empty string when only subtitles had been set.
+            val general=if (saved.isEmpty() && !prefs.getBoolean("player_audio_default",false)) listOf("en") else saved
+            return (listOfNotNull(first)+general).distinct()
         }
 
         @OptIn(UnstableApi::class)

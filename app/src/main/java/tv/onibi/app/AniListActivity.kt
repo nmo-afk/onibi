@@ -47,7 +47,7 @@ internal class AniListClient(context: Context) {
                     title { english romaji } description(asHtml: false)
                     coverImage { large extraLarge } bannerImage genres
                     nextAiringEpisode { episode airingAt }
-                    streamingEpisodes { title }
+                    streamingEpisodes { title thumbnail }
                     $progress
                 }
             }
@@ -59,7 +59,9 @@ internal class AniListClient(context: Context) {
         val title = entry(media,"AniList") ?: throw ServiceError("Missing AniList title.")
         val watched = if (viewer!=null) media.optJSONObject("mediaListEntry")?.optInt("progress",-1)
             ?.takeIf { it in 0..10000 } else null
-        return AnimeGuide(title.copy(next=watched?.plus(1)),AnimeGuide.labels(media.optJSONArray("streamingEpisodes")),true)
+        val episodes=media.optJSONArray("streamingEpisodes")
+        val names=AnimeGuide.labels(episodes)
+        return AnimeGuide(title.copy(next=watched?.plus(1)),names,true,AnimeGuide.thumbnails(episodes,names))
     }
 
     /** Explicit action only. Re-read progress and numbering before writing to an existing list. */

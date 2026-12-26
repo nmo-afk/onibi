@@ -1,5 +1,16 @@
 # Fire TV test plan
 
+## 1.0.7 Step 10 · Pending approval
+
+The signed builds have only had package and signature checks. The following cases are deferred.
+
+1. After approval, run the offline Step10Test cases and existing provider, episode, playback, progress and TorBox regression suites. Upgrade Step 9 Playback in place and check saved data and provider settings.
+2. Open a TV show with several seasons, missing art and a partial Trakt watch history. Check current position, an unwatched gap, specials, upcoming episodes, and a transition across seasons. Switch seasons before art arrives. Check Back, Menu, Jump, My episode and a return from Now Playing. Verify spoiler hiding at each row size.
+3. Open a long AniList entry and an Xtream series. Check explicit numbering, invalid thumbnail fallback, progress and manual confirmation. Verify that Xtream progress never changes Trakt history.
+4. Compare a verified pack, a matching TorBox file, Torrentio and Comet. Try a saved provider preference and a new manual reordering. Try 720p, unknown, 1080p and 2160p with the default floor, a lower ceiling and the manual override. Check that an override never enables low-quality autoplay. Confirm direct library playback and cooldown behavior are unchanged.
+5. Try a slow provider and a fast provider together at the 5- and 12-second limits. Check retained results, skipped providers, a manual retry, cancellation and the separate TorBox stage. Check that browsing episodes issues no playback requests.
+6. Try media with French or Russian selected by default, English in a later group, a commentary track, a missing language tag, and no English audio. Check manual change, Automatic, a saved alternate language, the player default opt-out, channel changes and the stricter anime dub check.
+
 ## 1.0.7 Step 9 · Pending approval
 
 1. Upgrade with a saved Anime Lists start screen, hidden rows and custom Trakt lists. Check the merged tab, order, labels, focus and restoration.

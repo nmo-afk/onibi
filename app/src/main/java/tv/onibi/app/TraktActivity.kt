@@ -19,23 +19,45 @@ internal class TraktActivity : ServiceScreen() {
     private var season: Int? = null
     private var grant: DeviceGrant? = null
     private var lastCheck = 0L
-    private var episodeStart = 0
-    private var returnEpisode: String? = null
-    private var visibleEpisodes = emptyList<PlaybackTitle>()
+    private val seasonWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var seasonWork: java.util.concurrent.Future<*>?=null
+    private var seasonToken=0
+    private var browser: SeasonBrowser?=null
+    private var catalogue: TvEpisodes?=null
+    private var returnEpisode: String?=null
+    private var visibleEpisodes=emptyList<PlaybackTitle>()
+    private var restoreSeason: Int?=null
+    private var restoreKey: String?=null
+
     override fun onResume() {
         super.onResume()
-        val entry = selected ?: return
-        val current = season ?: return
-        val parked=NowPlaying.episodeId?.takeIf { id -> returnEpisode!=null && visibleEpisodes.any { it.providerId==id } }
-        val restore = parked ?: returnEpisode ?: currentFocus?.tag as? String
-        returnEpisode = null
-        val index = visibleEpisodes.indexOfFirst { it.providerId==restore }
-        if (index>=0) episodeStart = index/40*40
-        showEpisodes(entry, current, visibleEpisodes,restore)
+        val ui=browser ?: return
+        val source=catalogue ?: return
+        if (!source.current()) return finish()
+        val prior=returnEpisode
+        returnEpisode=null
+        val parked=NowPlaying.episodeId?.takeIf { prior!=null && it.substringBefore(':')==source.show.imdbId }
+        val n=parked?.split(':')?.getOrNull(1)?.toIntOrNull()
+        if (n!=null && source.seasons.any { it.number==n }) {
+            ui.open(n,true,parked)
+            if (n!=season) return
+        } else if (prior!=null) ui.open(ui.season,true,prior)
+        if (visibleEpisodes.isNotEmpty()) readSeason(ui.season)
     }
 
-    private var seasonInfo=emptyList<SeasonDetails>()
-    private val selectedSeasons get() = seasonInfo.map { it.number }
+    override fun onSaveInstanceState(out: Bundle) {
+        if (intent.hasExtra("show_imdb")) browser?.let {
+            out.putInt("open_season",it.season)
+            out.putString("open_episode",it.selected?.key ?: returnEpisode)
+        }
+        super.onSaveInstanceState(out)
+    }
+
+    override fun onDestroy() {
+        leaveBrowser()
+        seasonWorker.shutdownNow()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,10 +67,9 @@ internal class TraktActivity : ServiceScreen() {
         if ((client.connected || catalogueId != null) && imdb?.matches(Regex("tt[0-9]{6,12}")) == true && !title.isNullOrBlank()) {
             val entry = TraktEntry(PlaybackTitle(title, "", imdb, tmdbId = intent.getIntExtra("tmdb_id",0).takeIf { it>0 }).fromRequest(intent), true, "")
             showTitle(entry)
-            load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasonDetails(id) } ?: client.seasonDetails(entry.title) }) {
-                seasonInfo = it
-                showSeasons(entry)
-            }
+            restoreSeason=savedInstanceState?.getInt("open_season",-1)?.takeIf { it>=0 }
+            restoreKey=savedInstanceState?.getString("open_episode")
+            openBrowser(entry)
         } else showAccount()
     }
 
@@ -171,93 +192,106 @@ internal class TraktActivity : ServiceScreen() {
         selected = entry
         season = null
         screen(entry.title.title, entry.summary.ifBlank { entry.title.subtitle }) {
-            if (entry.isShow) action("Browse seasons") {
-                load("Loading seasons…", { catalogueId?.let { id -> tmdb.seasonDetails(id) } ?: client.seasonDetails(entry.title) }) {
-                    seasonInfo = it
-                    showSeasons(entry)
-                }
-            } else playbackButtons(entry.title)
+            if (entry.isShow) action("Browse seasons") { openBrowser(entry) }
+            else playbackButtons(entry.title)
             syncActions(entry.title,entry.isShow)
             action("Back") { if (selection == null) finish() else showCatalogue(listKey) }
         }
     }
 
-    private fun showSeasons(entry: TraktEntry, restore: String? = null) {
-        season = null
-        episodeStart = 0
-        screen(entry.title.title, "Seasons", restore) {
-            val backdrop = Artwork.address(intent.getStringExtra("series_backdrop"))
-            val logo = Artwork.address(intent.getStringExtra("series_logo"))
-            if (!BrowsePerformance.light && (backdrop!=null || logo!=null)) {
-                val band = android.widget.FrameLayout(this@TraktActivity)
-                if (backdrop!=null) band.addView(TmdbArtworkView(this@TraktActivity,Artwork(backdrop,null)),
-                    android.widget.FrameLayout.LayoutParams(-1,-1))
-                if (logo!=null) band.addView(TmdbArtworkView(this@TraktActivity,Artwork(logo,null),ArtRole.LOGO).apply {
-                    setBackgroundColor(0x800e0b14.toInt())
-                    setPadding(tv.dp(14),tv.dp(10),tv.dp(14),tv.dp(10))
-                },android.widget.FrameLayout.LayoutParams(tv.dp(230),tv.dp(94),android.view.Gravity.CENTER_VERTICAL))
-                addView(band,android.widget.LinearLayout.LayoutParams(-1,tv.dp(124)))
+    private fun leaveBrowser() {
+        seasonToken++
+        seasonWork?.cancel(true)
+        seasonWork=null
+        browser?.close()
+        browser=null
+        catalogue=null
+        visibleEpisodes=emptyList()
+        season=null
+        returnEpisode=null
+    }
+
+    private fun openBrowser(entry: TraktEntry) {
+        val prefs=EpisodeDisplay(this)
+        val t=entry.title.copy(tmdbId=entry.title.tmdbId ?: entry.tmdbId)
+        val data=TvEpisodes(this,t,client.connectionKey(),catalogueId,intent.getStringExtra("series_backdrop"),prefs)
+        load("Loading seasons…",data::open) { initial ->
+            if (!data.current()) return@load finish()
+            catalogue=data
+            val ui=SeasonBrowser(this,tv,entry.title.title,data.seasons,prefs,::readSeason,
+                { openEpisode(it,false) },::episodeOptions) {
+                cancelRequest()
+                leaveBrowser()
+                showTitle(entry)
             }
-            if (selectedSeasons.isEmpty()) note("No seasons are available.")
-            for (info in seasonInfo) {
-                val number=info.number
-                seasonRow(info) {
-                    load("Loading episodes…", { catalogueId?.let { id -> tmdb.episodes(id, entry.title, number) } ?: client.episodes(entry.title, number) }) {
-                        showEpisodes(entry, number, it)
-                    }
-                }
-            }
-            action("Back to title") { showTitle(entry) }
+            browser=ui
+            val restored=restoreSeason?.takeIf { n -> data.seasons.any { it.number==n } }
+            ui.display(restored ?: initial,restoreKey.takeIf { restored!=null })
+            restoreSeason=null
+            restoreKey=null
         }
     }
 
-    private fun showEpisodes(entry: TraktEntry, number: Int, episodes: List<PlaybackTitle>,
-                             restore: String?=currentFocus?.tag as? String) {
-        season = number
-        visibleEpisodes = episodes
-        val progress = LocalProgress(this)
-        progress.remember(episodes,selectedSeasons)
-        val next = progress.nextEpisode(episodes)
-        val done = episodes.count { progress.finished(it) }
-        val upcoming = episodes.count { it.released == false }
-        val label = if (number==0) "Specials" else "Season $number"
-        if (episodeStart >= episodes.size) episodeStart = 0
-        screen(entry.title.title, "$label   ·   $done of ${episodes.size} watched" + if (upcoming>0) "   ·   $upcoming upcoming" else "",restore) {
-            if (episodes.isEmpty()) note("No episodes found for this season.")
-            if (next != null) {
-                val label = if (progress.read(next) == null) "Next on this device" else "Resume on this device"
-                action("$label  ·  ${next.episode}. ${next.title}", "continue") {
-                    returnEpisode=next.providerId
-                    startActivity(TitleSourcesActivity.intent(this@TraktActivity, next).carryDiscovery(this@TraktActivity.intent))
+    private fun readSeason(n: Int) {
+        val data=catalogue ?: return
+        val ui=browser ?: return
+        val token=++seasonToken
+        if (season!=n) visibleEpisodes=emptyList()
+        season=n
+        seasonWork?.cancel(true)
+        seasonWork=seasonWorker.submit {
+            fun deliver(rows: TvSeason?,error: String?=null) {
+                runOnUiThread {
+                    if (token!=seasonToken || isFinishing || isDestroyed || ui!==browser || n!=ui.season)
+                        return@runOnUiThread
+                    if (!data.current()) return@runOnUiThread finish()
+                    visibleEpisodes=rows?.episodes.orEmpty()
+                    ui.present(n,rows?.lines.orEmpty(),error)
                 }
             }
-            if (episodes.size>12) action("Jump to episode…","jump") {
-                val labels=episodes.map { "${it.episode}. ${it.title}"+if (progress.finished(it)) "  ✓" else "" }
-                android.app.AlertDialog.Builder(this@TraktActivity).setTitle(label)
-                    .setItems(labels.toTypedArray()) { _,i ->
-                        episodeStart=i/40*40
-                        showEpisodes(entry,number,episodes,episodes[i].providerId)
-                    }.setOnKeyListener(RemoteGuard()).setNegativeButton("Back",null).show()
+            val rows=runCatching { data.read(n) }.getOrElse {
+                if (it !is InterruptedException) deliver(null,
+                    (it as? ServiceError)?.message ?: "Unable to load this season. Select it again to retry.")
+                return@submit
             }
-            if (episodeStart > 0) action("Previous episodes") { episodeStart-=40; showEpisodes(entry,number,episodes) }
-            for (episode in episodes.drop(episodeStart).take(40)) {
-                val mark = if (progress.finished(episode)) "  ✓" else if (episode.released == false) "  ·  Upcoming"
-                    else progress.read(episode)?.let { "  ·  ${it.toInt()}%" }.orEmpty()
-                episodeRow(episode,"${episode.episode}. ${episode.title}$mark") {
-                    returnEpisode=episode.providerId
-                    startActivity(TitleSourcesActivity.intent(this@TraktActivity, episode).carryDiscovery(this@TraktActivity.intent))
-                }
-            }
-            if (episodes.size > episodeStart+40) action("More episodes") { episodeStart+=40; showEpisodes(entry,number,episodes) }
-            if (client.connected && episodes.any { it.released != false }) action("Mark an episode watched…") {
-                val options = episodes.filter { it.released != false }
-                android.app.AlertDialog.Builder(this@TraktActivity).setTitle("Mark watched")
-                    .setItems(options.map { "${it.episode}. ${it.title}" }.toTypedArray()) { _,i ->
-                        sendChange("watched",options[i],false)
-                    }.show()
-            }
-            action("Back to seasons") { showSeasons(entry, "season:$number") }
+            deliver(rows)
+            if (!Thread.currentThread().isInterrupted)
+                runCatching { data.enrich(n) }.getOrNull()?.let { deliver(it) }
         }
+    }
+
+    private fun episode(line: EpisodeLine): PlaybackTitle? {
+        if (catalogue?.current()!=true || line.season!=season) return null
+        return visibleEpisodes.singleOrNull { it.providerId==line.key && it.season==season && it.episode==line.number }
+    }
+
+    private fun openEpisode(line: EpisodeLine,manual: Boolean) {
+        val title=episode(line)?.takeIf { it.released!=false } ?: return
+        if (returnEpisode!=null) return
+        returnEpisode=title.providerId
+        startActivity(TitleSourcesActivity.intent(this,title,manual).carryDiscovery(intent))
+    }
+
+    private fun episodeOptions(line: EpisodeLine) {
+        val t=episode(line) ?: return
+        val options=linkedMapOf<String,()->Unit>()
+        if (!line.upcoming) {
+            options["Play"]={ openEpisode(line,false) }
+            options["Choose a source"]={ openEpisode(line,true) }
+        }
+        options["Jump to episode"]={ browser?.jump() }
+        options["Season details"]={
+            val info=browser?.seasons?.firstOrNull { it.number==season }
+            if (info!=null) android.app.AlertDialog.Builder(this).setTitle(info.label)
+                .setMessage(info.overview?.takeIf { it.isNotBlank() } ?: "No season synopsis available.")
+                .setPositiveButton("Close",null).show()
+        }
+        if (client.connected && !line.upcoming && !line.watched) options["Mark watched"]={
+            if (episode(line)!=null) sendChange("watched",t,false)
+        }
+        android.app.AlertDialog.Builder(this).setTitle(line.code).setOnKeyListener(RemoteGuard())
+            .setItems(options.keys.toTypedArray()) { _,i -> options.values.elementAt(i).invoke() }
+            .setNegativeButton("Cancel",null).show()
     }
 
     private fun android.widget.LinearLayout.syncActions(t: PlaybackTitle, show: Boolean) {
@@ -281,7 +315,9 @@ internal class TraktActivity : ServiceScreen() {
             if (action == "watched") LocalProgress(applicationContext,key).save(t,100,100)
             SyncQueue(applicationContext,key).submit(action,t,show=show)
         }) { sent ->
-            selected?.let { entry -> season?.let { showEpisodes(entry,it,visibleEpisodes) } }
+            season?.let(::readSeason)
+            if (browser!=null) android.widget.Toast.makeText(this,
+                if (sent) "Saved to Trakt." else "Saved locally. Check pending Trakt changes.",android.widget.Toast.LENGTH_SHORT).show()
             message(if (sent) "Saved to Trakt." else "Saved locally. Review Pending Trakt changes in Settings.")
         }
     }
@@ -296,7 +332,11 @@ internal class TraktActivity : ServiceScreen() {
         cancelRequest()
         val entry = selected
         when {
-            season != null && entry != null -> showSeasons(entry, "season:$season")
+            browser!=null && entry!=null -> {
+                if (browser?.backToRail()==true) return
+                leaveBrowser()
+                showTitle(entry)
+            }
             entry != null -> if (selection == null) finish() else showCatalogue(listKey)
             selection != null || grant != null -> showAccount()
             else -> finish()

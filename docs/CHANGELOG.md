@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 1.0.7-step10 · 26 December 2026 · Episode browser and playback defaults
+
+- Browse seasons and episodes side by side, jump to the current episode, and show available stills, plot text and watched or resume indicators. Customize the layout and hide spoilers in Settings.
+- Prioritize Torrentio ahead of Comet at equal quality. Keep verified packs and TorBox first. Use a 12-second scraper round and a 1080p minimum by default. Offer a manual override for lower or unknown quality.
+- Prefer English when there is no saved order. Recheck supported tracks when they become available and preserve manual audio selection.
+
+[Step 10 changes and packages](BUILD_1.0.7-step10.md)
+
 ## 1.0.7-step09 · 22 December 2026 · Streaming home
 
 Put TV Shows, Movies, Anime, Live TV, Sports, Search and Settings on the main navigation. Bring progress shelves forward, combine the two anime tabs, and move saved titles, files and app shortcuts into horizontal rows.

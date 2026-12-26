@@ -142,7 +142,7 @@ internal class TorBoxClient(context: Context) {
     }
 
     fun resolve(magnet: String, title: PlaybackTitle, hint: StreamChoice, automatic: Boolean,
-                strict: Boolean, expectedOwner: String?=owner, cap: Int=0): ResolvedTorrent? {
+                strict: Boolean, expectedOwner: String?=owner, cap: Int=0, minimum: Int=0): ResolvedTorrent? {
         if (hint.pending || hint.match.blocked || (automatic && !hint.match.auto)) return null
         if (title.animeOnly || hint.animeFile) {
             val entry = AnimeSources.entry(title) ?: return null
@@ -177,6 +177,7 @@ internal class TorBoxClient(context: Context) {
         val selected = selectCachedFile(pack, title, hint, automatic, strict) ?: return null
         val resolution = StreamSources.pixels(selected.name) ?: StreamSources.pixels(pack.name)
         if (cap>0 && resolution!=null && resolution>cap) return null
+        if (minimum>0 && (resolution ?: hint.resolution ?: 0)<minimum) return null
         return ResolvedTorrent(fileUrl(pack.id, selected.id, expectedOwner),pack)
     }
 

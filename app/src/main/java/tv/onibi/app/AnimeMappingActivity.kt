@@ -132,7 +132,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
             if (fresh!=null) guide=fresh
             next=guide.next ?: 0
             progress=marks
-            val start=guide.focus(marks,saved)
+            val start=if (saved==null && !EpisodeDisplay(this).autoFocus) 1 else guide.focus(marks,saved)
             when {
                 last==0 -> {
                     number=1

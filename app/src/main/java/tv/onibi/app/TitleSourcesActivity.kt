@@ -66,6 +66,23 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private var searching = false
     private var page = 0
     private var quality: String? = null
+    private var includeOtherQualities=false
+    private lateinit var limits: SourceLimits
+
+    private fun android.widget.LinearLayout.qualityOverride() {
+        val min=limits.minimum
+        if (min<=0) return
+        val hidden=streams.count { !limits.visible(it) }
+        val label=if (includeOtherQualities) "Return to ${min}p minimum"
+            else "Include lower and unknown quality  ·  Manual only"+if (hidden>0) "  ·  $hidden hidden" else ""
+        action(label,"quality_override") {
+            attempt=null
+            includeOtherQualities=!includeOtherQualities
+            quality=null
+            page=0
+            showChoices()
+        }
+    }
     private var showOnlyAvailable = false
     // Several workers can finish together. Keep one pending repaint without delaying verified playback.
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -239,6 +256,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
     }
 
     private fun refreshOrigins() {
+        limits=SourceLimits.read(settings)
         pendingScrapers = null
         libraryOwner = null
         providerOrder = emptyList()
@@ -347,6 +365,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             quality = null
             showOnlyAvailable = false
             preferredAudioOnly = false
+            includeOtherQualities=false
             refreshOrigins()
             for (origin in origins) if (origin.enabled && origin.state!=DiscoveryState.SETUP &&
                 origin.index?.format?.accepts(VideoCategory.of(title))!=false &&
@@ -354,11 +373,13 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 completed[origin.key] = DiscoveryState.RESTRICTED
         }
         val winner = if (remainingOnly || title.animeOnly || registry.explicitOrder) null else memory.preferredProvider(title)
-        val selected = when {
+        val preferred = when {
             remainingOnly -> origins.filter { it.key in waiting }
             winner!=null -> origins.partition { opaque(it.key)==winner }.let { (first,rest) -> first+rest }
             else -> origins
         }
+        val selected=if (registry.explicitOrder) preferred else defaultOrigins(preferred)
+        ranking.prioritySources=selected.takeWhile { it.isTorrentio }.mapTo(mutableSetOf()) { it.key }
         val jobs = registry.plan(selected,title,settings.getInt("max_resolution",0),strict,memory,savedPack)
         if (remainingOnly) {
             jobs.forEach { completed.remove(it.key) }
@@ -409,9 +430,10 @@ internal class TitleSourcesActivity : ServiceScreen() {
         val token = ++generation
         val ranker = ranking
         val connected = hasTorBox
+        val budget=if (jobs.all { it.key==SourceRegistry.CLOUD }) 20 else limits.seconds
         searchTask = workers.submit {
             val result = runCatching {
-                Discovery.run(jobs) { key,batch ->
+                Discovery.run(jobs,budget) { key,batch ->
                     val ordered = ranker.order(batch.offers,emptyMap(),SourceSort.RECOMMENDED,emptySet(),connected)
                     runOnUiThread {
                         if (token!=generation || isFinishing || inPlayer) return@runOnUiThread
@@ -726,6 +748,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
         title.anime?.let { id -> rows.add("AniList $id"+title.absolute?.let { "  ·  Episode $it" }.orEmpty()+
             title.malId?.let { "  ·  MAL $it" }.orEmpty()+title.kitsuId?.let { "  ·  Kitsu $it" }.orEmpty()) }
         if (title.tvdbSeason!=null) rows.add("TVDB S${title.tvdbSeason} E${title.tvdbEpisode}")
+        rows.add("Scrapers  ·  ${limits.seconds}s   ·   Minimum  " + (if (limits.minimum>0) "${limits.minimum}p" else "Any"))
         rows.add("Limit  " + (if (cap>0) "${cap}p" else "None") +
             "   ·   " + (timings.firstOfferMs?.let { "First result $it ms" } ?: "No results yet"))
         rows.add("${streams.size} results  ·  $rejected conflicts  ·  ${streams.count { ranking.incompatible(it) }} decoder limitations")
@@ -776,6 +799,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 state==null && !registry.includeCloud -> "Automatic library reads are off. Check your files or run scrapers."
                 state==null || state==DiscoveryState.CHECK -> "Library check pending. Choose a search below."
                 state==DiscoveryState.FILTERED && streams.isEmpty() -> "No TorBox files within your resolution limit."
+                visible.isEmpty() && streams.isNotEmpty() && !includeOtherQualities && streams.none { limits.visible(it) } ->
+                    "No files with a confirmed ${limits.minimum}p or higher resolution."
                 visible.isEmpty() && streams.isNotEmpty() -> "No files with these filters."
                 visible.isEmpty() -> "No matching TorBox files for this title."
                 verified==0 -> "${visible.size} possible matches. Confirm the edition before playing."
@@ -793,6 +818,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
             if (scrapers.isNotEmpty())
                 action("Run Scrapers   ·   Search other enabled sources","run_scrapers") { runScrapers() }
             else note("No other sources are enabled for this title.")
+            if (streams.any { !limits.visible(it) } || includeOtherQualities) qualityOverride()
             for (file in rows) {
                 choice(tv.sourceRow(file,tier(file),ranking.hints(file),failures[file.resultKey],hasTorBox),rowKey(file)) {
                     manual(file)
@@ -825,7 +851,9 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private fun showChoices() {
         if (catalogBusy || libraryBusy) return
         val ranks = providerOrder.withIndex().associate { it.value to it.index }
-        val filtered = ranking.order(streams,ranks,sort,failures.keys,hasTorBox).filter { (quality == null || tier(it)==quality) &&
+        val policy=limits
+        val filtered = ranking.order(streams,ranks,sort,failures.keys,hasTorBox).filter {
+            (includeOtherQualities || policy.visible(it)) && (quality == null || tier(it)==quality) &&
             (!preferredAudioOnly || ranking.audioAllowed(it)) &&
             (!showOnlyAvailable || (it.releasePage==null && it.animePage==null && !it.pending &&
                 (!it.needsCloud || hasTorBox) && (!it.torBoxStream || !suppressed) &&
@@ -864,8 +892,11 @@ internal class TitleSourcesActivity : ServiceScreen() {
                         } else open(best,bestMatch=true)
                     }
                 }
-                if (filtered.isEmpty()) note("Adjust the audio, resolution or availability filters.")
+                if (filtered.isEmpty() && (includeOtherQualities || streams.any { policy.visible(it) }))
+                    note("Adjust the audio, resolution or availability filters.")
             }
+            if (streams.any { !policy.visible(it) } || includeOtherQualities || videos.isNotEmpty() ||
+                streams.any { it.releasePage!=null || it.animePage!=null }) qualityOverride()
             if (searching) action("Stop search","stop_search") { reset(); showChoices() }
             val start = page * 30
             for (index in start until minOf(start+30,filtered.size)) {
@@ -964,13 +995,14 @@ internal class TitleSourcesActivity : ServiceScreen() {
             if (!searching && active.isNotEmpty()) action("Search again") { search(false) }
             action("Back") { finish() }
         }
-        if (searching) message("Finding more sources…   ·   ${streams.size} so far")
+        if (searching) message("Finding more sources…   ·   ${streams.size} so far   ·   ${limits.seconds}s limit")
         else if (title.series && title.released==null) message("Air date unconfirmed. Select a source manually.")
     }
 
     private fun canPlayAutomatically(entry: StreamChoice,cap: Int) =
         (title.anime==null || AnimeSources.autoplay(title,enabled=true,manual=false)) &&
-            ranking.audioAllowed(entry) && (cap==0 || entry.resolution?.let { it<=cap }==true) &&
+            ranking.audioAllowed(entry) && limits.meetsMinimum(entry.resolution) &&
+            (cap==0 || entry.resolution?.let { it<=cap }==true) &&
             entry.verified && !entry.pending && entry.releasePage==null && entry.animePage==null &&
             !ranking.incompatible(entry) &&
             (!entry.torBoxStream || !suppressed) && entry.resultKey !in failures
@@ -1065,6 +1097,11 @@ internal class TitleSourcesActivity : ServiceScreen() {
             attempt = null
             return message("This file exceeds your resolution limit.")
         }
+        val minimum=if (automatic || bestMatch || !includeOtherQualities) limits.minimum else 0
+        if (minimum>0 && (entry.resolution ?: 0)<minimum) {
+            attempt=null
+            return message("Below ${minimum}p or unknown quality. Use Include lower and unknown quality to select manually.")
+        }
         timings.select(automatic)
         if (!automatic) started = android.os.SystemClock.elapsedRealtime()
         val attemptNumber = attempt?.count ?: 1
@@ -1088,7 +1125,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     entry.libraryFile!=null && entry.owner!=null ->
                         torBox.selectedFile(entry.cloudKind,entry.libraryFile.first,entry.libraryFile.second,entry.owner)
                     entry.magnet!=null && cloudOwner!=null -> torBox.resolve(entry.magnet,title,entry,
-                        automatic=automatic,strict=strict,expectedOwner=cloudOwner,cap=cap)?.let { selected ->
+                        automatic=automatic,strict=strict,expectedOwner=cloudOwner,cap=cap,minimum=minimum)?.let { selected ->
                         CloudIndex.includeSelected(cloudOwner,selected.item)
                         if (title.animeEpisode && entry.verified) {
                             pack = selected.item.packFingerprint()?.let { fingerprint ->
