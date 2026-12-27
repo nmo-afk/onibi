@@ -8,7 +8,8 @@ internal data class AnimeMark(val done: Boolean,val percent: Double?,val at: Lon
 /** AniList numbering is local to an entry, including sequels that restart at 1.
  * Neither a TV season length nor the order of streaming links establishes episode numbers. */
 internal data class AnimeGuide(val entry: AnimeTitle, val names: Map<Int,String> = emptyMap(),
-                               val refreshed: Boolean = false,val pictures: Map<Int,String> = emptyMap()) {
+                               val refreshed: Boolean = false,val pictures: Map<Int,String> = emptyMap(),
+                               val plots: Map<Int,String> = emptyMap()) {
     val film = entry.format=="MOVIE"
     val total = if (film) 1 else entry.total?.takeIf { it in 1..10000 }
     val next = entry.next?.takeIf { it in 1..10001 }
@@ -24,6 +25,16 @@ internal data class AnimeGuide(val entry: AnimeTitle, val names: Map<Int,String>
         entry.status=="FINISHED" && total!=null -> true
         entry.status=="RELEASING" && upcoming!=null && n<upcoming -> true
         else -> null
+    }
+
+    fun reconcile(marks: Map<Int,AnimeMark>): Map<Int,AnimeMark> {
+        val changed=entry.progressAt ?: return marks
+        if (!refreshed || next==null) return marks
+        // An edit from another client can supersede old local completions or
+        // reversals. Keep a partial seek position for an episode still unwatched.
+        return marks.filter { (number,mark) ->
+            mark.at>=changed || mark.percent!=null && number>watched
+        }
     }
 
     fun focus(history: Map<Int,AnimeMark>, requested: Int?=null): Int {
@@ -91,18 +102,35 @@ internal class AnimeProgress(private val app: android.content.Context) {
     private fun prefix(id: Int) = "anime/$scope/$id/"
     fun current() = owner==TraktClient(app).connectionKey() && viewer==AniListClient(app).connectionKey()
 
+    /** One record per series. Avoid writing hundreds of episode preferences or
+     * evicting the other shows in the bounded resume cache on a bulk edit. */
+    fun markSeries(id: Int,last: Int,watched: Boolean,name: String) {
+        require(current() && id>0 && last in 1..10000)
+        val record=JSONObject().put("at",System.currentTimeMillis()).put("last",last)
+            .put("name",name.cleanLabel(180)).put("done",watched)
+        prefs.edit().putString("animeSeries/$scope/$id",record.toString()).apply()
+    }
+
     fun read(id: Int): Map<Int,AnimeMark> {
         if (id<=0 || !current()) return emptyMap()
         val values = LocalProgress(app,owner).animeMarks(id).toMutableMap()
+        prefs.getString("animeSeries/$scope/$id",null)?.let { raw ->
+            val range=runCatching { JSONObject(raw) }.getOrNull() ?: return@let
+            val action=AnimeMark(range.optBoolean("done"),null,range.optLong("at"))
+            for (n in 1..range.optInt("last").coerceIn(0,10000)) {
+                if (action.at>=(values[n]?.at ?: 0L)) values[n]=action
+            }
+        }
         val prefix = prefix(id)
         for ((k,v) in prefs.all) {
             if (!k.startsWith(prefix) || v !is String) continue
             val n = k.removePrefix(prefix).toIntOrNull()?.takeIf { it in 1..10000 } ?: continue
             val data = runCatching { JSONObject(v) }.getOrNull() ?: continue
             val at = data.optLong("at")
-            if (at <= (values[n]?.at ?: 0L)) continue
+            if (at < (values[n]?.at ?: 0L)) continue
             val percent = data.optDouble("percent").takeIf { it>0 && it<95 }
-            if (percent!=null || data.optBoolean("done")) values[n]=AnimeMark(data.optBoolean("done"),percent,at)
+            if (data.optBoolean("undo")) values[n]=AnimeMark(false,null,at)
+            else if (percent!=null || data.optBoolean("done")) values[n]=AnimeMark(data.optBoolean("done"),percent,at)
         }
         return if (current()) values else emptyMap()
     }
@@ -111,17 +139,27 @@ internal class AnimeProgress(private val app: android.content.Context) {
     fun recent(includeFilms: Boolean=false): List<Recent> {
         val prefix="anime/$scope/"
         if (!current()) return emptyList()
-        val result=prefs.all.mapNotNull { (k,v) ->
+        val all=prefs.all
+        val result=all.mapNotNull { (k,v) ->
             if (!k.startsWith(prefix) || v !is String) return@mapNotNull null
             val row=runCatching { JSONObject(v) }.getOrNull() ?: return@mapNotNull null
             val id=k.removePrefix(prefix).substringBefore('/').toIntOrNull()?.takeIf { it>0 } ?: return@mapNotNull null
             val n=k.substringAfterLast('/').toIntOrNull()?.takeIf { it in 1..10000 } ?: return@mapNotNull null
             if (!includeFilms && row.optBoolean("film")) return@mapNotNull null
+            val range=all["animeSeries/$scope/$id"] as? String
+            if (range!=null && JSONObject(range).optLong("at")>row.optLong("at")) return@mapNotNull null
             val percent=row.optDouble("percent").takeIf { it>0 && it<95 }
             if (percent==null && !row.optBoolean("done")) return@mapNotNull null
             Recent(id,n,row.optString("name"),row.optLong("at"),percent)
         }
         return if (current()) result else emptyList()
+    }
+
+    fun mark(id: Int,n: Int,watched: Boolean,name: String,film: Boolean) {
+        if (!current() || n !in 1..10000 || id<=0) return
+        if (watched) save(id,n,100,100,name,film)
+        else prefs.edit().putString(prefix(id)+n,JSONObject().put("at",System.currentTimeMillis())
+            .put("undo",true).put("name",name).put("film",film).toString()).apply()
     }
 
     fun save(id: Int,n: Int,position: Long,duration: Long,name: String?=null,film: Boolean=false) {

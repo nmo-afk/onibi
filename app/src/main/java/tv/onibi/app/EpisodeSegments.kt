@@ -12,7 +12,7 @@ internal data class Segment(val start: Long,val end: Long) {
     }
 }
 
-internal data class EpisodeSegments(val intro: Segment?=null,val outro: Segment?=null) {
+internal data class EpisodeSegments(val intro: Segment?=null,val outro: Segment?=null,val creditsAt: Long?=null) {
     fun checked(duration: Long): EpisodeSegments {
         if (duration<=0) return EpisodeSegments()
         fun validate(s: Segment?,opening: Boolean) = s?.takeIf { it.valid(duration,opening) }
@@ -20,13 +20,13 @@ internal data class EpisodeSegments(val intro: Segment?=null,val outro: Segment?
         val start=validate(intro,true)
         val end=validate(outro,false)
         if (start!=null && end!=null && start.end>end.start) return EpisodeSegments()
-        return EpisodeSegments(start,end)
+        return EpisodeSegments(start,end,creditsAt?.takeIf { it in duration*3/5 until duration })
     }
 
-    fun promptAt(duration: Long,seconds: Int) = outro?.start ?:
+    fun promptAt(duration: Long,seconds: Int) = outro?.start ?: creditsAt ?:
         (duration-minOf(duration/3,seconds*1000L)).coerceAtLeast(0)
 
-    fun withFallback(other: EpisodeSegments) = EpisodeSegments(intro ?: other.intro,outro ?: other.outro)
+    fun withFallback(other: EpisodeSegments) = EpisodeSegments(intro ?: other.intro,outro ?: other.outro,creditsAt ?: other.creditsAt)
 }
 
 /** Optional, public metadata only. Never give these services credentials, names or stream URLs. */
@@ -38,7 +38,7 @@ internal object CommunitySegments {
         val host=if (anime) "api.aniskip.com" else "api.introdb.app"
         val path=when {
             anime && mal!=null && mal>0 && animeNumber in 1..10000 ->
-                "/v2/skip-times/$mal/$animeNumber?types=op&types=ed&episodeLength=${duration/1000.0}"
+                "/v2/skip-times/$mal/$animeNumber?types=op&types=ed&episodeLength=0"
             !anime && title!=null && title.anime==null && title.series && title.imdbId.matches(Regex("tt[0-9]{7,8}")) ->
                 "/segments?imdb_id=${title.imdbId}&season=${title.season}&episode=${title.episode}"
             else -> return EpisodeSegments()
@@ -75,7 +75,7 @@ internal object CommunitySegments {
                 val row=results.optJSONObject(i) ?: return@mapNotNull null
                 if (row.optString("skipType")!=kind) return@mapNotNull null
                 val length=row.optDouble("episodeLength")
-                if (length.isFinite() && abs(length*1000-duration)>5_000) return@mapNotNull null
+                if (length.isFinite() && length>0 && abs(length*1000-duration)>5_000) return@mapNotNull null
                 val span=row.optJSONObject("interval") ?: return@mapNotNull null
                 val from=span.optDouble("startTime")
                 val to=span.optDouble("endTime")
@@ -83,6 +83,11 @@ internal object CommunitySegments {
                 Segment((from*1000).toLong(),(to*1000).toLong())
             }.distinct().singleOrNull()
         }
-        return EpisodeSegments(segment("op"),segment("ed")).checked(duration)
+        val mixed=segment("mixed-ed")
+        val credits=segment("ed")
+        // Never skip mixed ending material. Only prompt at its start.
+        val normal=EpisodeSegments(segment("op"),credits).checked(duration)
+        return if (normal.outro==null && mixed?.valid(duration,false)==true)
+            normal.copy(creditsAt=mixed.start) else normal
     }
 }

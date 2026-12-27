@@ -5,6 +5,17 @@ import java.util.concurrent.ExecutorCompletionService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+internal object ShelfChanges {
+    private val anime=java.util.concurrent.atomic.AtomicLong()
+    private val other=java.util.concurrent.atomic.AtomicLong()
+    @Volatile var listener: ((Boolean)->Unit)?=null
+    fun version(section: String)=(if (section=="anime-otaku") anime else other).get()
+    fun changed(animeSection: Boolean) {
+        (if (animeSection) anime else other).incrementAndGet()
+        if (listener!=null) android.os.Handler(android.os.Looper.getMainLooper()).post { listener?.invoke(animeSection) }
+    }
+}
+
 internal data class ConnectedShelves(
     val spotlight: MediaItem? = null,
     val rows: Map<String, List<MediaItem>> = emptyMap(),
@@ -148,7 +159,7 @@ internal class ConnectedShelfLoader(context: Context) {
         if (trakt.connectionKey()!=owner) throw ServiceError("Trakt account changed.")
         store.importPauses(records.mapNotNull { it.playbackTitle() })
         if (!tv) runCatching { recentHistory(store,owner,false) }
-        val history=store.latest(tv)
+        val history=store.latest(tv).filter { it.forTrakt }
         val known=history.mapTo(hashSetOf()) { it.providerId }
         return (history.filter { it.progressPercent!=null }.map(::progressCard) + records.filterNot { it.id in known })
             .distinctBy { it.id }.sortedByDescending { it.progressTime }
@@ -201,6 +212,19 @@ internal class ConnectedShelfLoader(context: Context) {
                 .values.sortedByDescending { it.size }.map { series ->
                     card(series.first()).copy(subtitle="${series.size} watched here")
                 }
+            val active=history.distinctBy { it.id }.mapNotNull { mark ->
+                val prior=card(mark)
+                if ((prior.progressTime ?: 0L)>mark.at) return@mapNotNull null
+                val next=maxOf(prior.next ?: 1,mark.number+if (mark.percent==null) 1 else 0)
+                if (prior.total?.let { next>it }==true) null else
+                    prior.copy(next=next,progressTime=mark.at,progressPercent=mark.percent.takeIf { next==mark.number })
+            }
+            if (active.isNotEmpty() && aniList.connected) {
+                val recent=active.filter { it.progressTime!=null && System.currentTimeMillis()-it.progressTime<120_000L }
+                rows["Current"]=(recent+rows["Current"].orEmpty()).distinctBy { it.id }
+                rows["Next Up"]=(recent.filter { it.animeFormat!="MOVIE" && (it.unaired ?: 10001)>(it.next ?: 0) }
+                    .map { it.copy(subtitle="Next episode ${it.next}") }+rows["Next Up"].orEmpty()).distinctBy { it.id }
+            }
             val labels=source.labels+("Anime Most Watched" to "Most watched on this device")+
                 ("Anime In Progress Episodes" to "Continue watching")
             val local=rows["Anime In Progress Episodes"]?.firstOrNull() ?: rows["Anime Most Watched"]?.firstOrNull()
@@ -210,29 +234,29 @@ internal class ConnectedShelfLoader(context: Context) {
         val store = LocalProgress(app)
         val rows = source.rows.toMutableMap()
         val slot = if (tv) "In Progress Episodes" else "In Progress"
-        val history = store.latest(tv)
+        val history = store.latest(tv).filter { it.forTrakt }
         val recorded=history.mapTo(hashSetOf()) { it.providerId }
         val existing=rows[slot].orEmpty().filterNot { it.id in recorded }
         rows[slot]=(history.filter { it.progressPercent!=null }.map(::progressCard)+existing)
             .distinctBy { it.id }.sortedByDescending { it.progressTime }
         if (tv) {
-            val finished=history.filter { it.progressPercent==null }.mapTo(hashSetOf()) { it.providerId }
+            val finished=history.filter { it.progressPercent==null && store.finished(it) }.mapTo(hashSetOf()) { it.providerId }
             tvRows(rows,source.tvProgress,store.upcoming().map(::progressCard),finished)
         }
         return source.copy(rows=rows)
     }
 
     /** Publish completed rows without waiting for the slowest account or a second metadata batch. */
-    fun fetch(section: String, cached: ConnectedShelves?, publish: (ConnectedShelves) -> Unit): ConnectedShelves {
+    fun fetch(section: String, cached: ConnectedShelves?, personalOnly: Boolean=false,publish: (ConnectedShelves) -> Unit): ConnectedShelves {
         val hidden = HomeLayout(app).hidden(section)
-        val calls = feeds(section).filter { it.slot !in hidden ||
+        val calls = feeds(section).filter { !personalOnly || it.spotlightPriority==0 }.filter { it.slot !in hidden ||
             (section=="tv" && it.slot=="In Progress Episodes" && "In Progress" !in hidden) ||
             (it.progress!=null && "Next Episodes" !in hidden) }
         val pool = Executors.newFixedThreadPool(3)
         val queue = ExecutorCompletionService<Triple<Feed,List<MediaItem>,TraktTvProgress?>>(pool)
         var progress=cached?.tvProgress ?: TraktTvProgress()
         val localStore=if (section=="tv") LocalProgress(app) else null
-        val finished=localStore?.latest(true).orEmpty().filter { it.progressPercent==null }.mapTo(hashSetOf()) { it.providerId }
+        val finished=localStore?.latest(true).orEmpty().filter { it.forTrakt && it.progressPercent==null && localStore?.finished(it)==true }.mapTo(hashSetOf()) { it.providerId }
         var localEpisodes=localStore?.upcoming().orEmpty().map(::progressCard)
         val byRow = cached?.rows.orEmpty().toMutableMap()
         byRow.entries.removeAll { (_,items) -> items.any { it.id.startsWith("provider/") } }
@@ -240,7 +264,7 @@ internal class ConnectedShelfLoader(context: Context) {
         var featured = cached?.spotlight
         var picks = cached?.featured.orEmpty()
         var source = cached?.source.orEmpty()
-        var rank = 0
+        var rank = if (personalOnly) Int.MAX_VALUE else 0
         var failed = false
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(24)
         fun snapshot(): ConnectedShelves {
@@ -345,7 +369,8 @@ internal class ConnectedShelfLoader(context: Context) {
         "anilist:${entry.id}", entry.title, entry.subtitle, entry.description, ItemKind.SHOW,
         tags = entry.genres, fromAccount = true, posterUrl = entry.posterUrl, backdropUrl = entry.backdropUrl,
         total=entry.total,next=entry.next,unaired=entry.unaired,romaji=entry.romaji,malId=entry.malId,
-        year=entry.year,airingAt=entry.airingAt,animeFormat=entry.format,animeStatus=entry.status,studios=entry.studios
+        year=entry.year,airingAt=entry.airingAt,animeFormat=entry.format,animeStatus=entry.status,studios=entry.studios,
+        progressTime=entry.progressAt
     )
 
     private companion object {

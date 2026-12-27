@@ -10,7 +10,7 @@ import androidx.media3.common.util.UnstableApi
 internal class PlaybackPreferences : ServiceScreen() {
     private val prefs by lazy { getSharedPreferences("track_defaults",MODE_PRIVATE) }
     private val audio by lazy { audioOrder(this,false).toMutableList() }
-    private val subtitles by lazy { languages(prefs.getString("text","").orEmpty()).toMutableList() }
+    private val subtitles by lazy { textOrder(this).toMutableList() }
     private val common = listOf("en","es","ja","fr","de","it","pt","pt-br","ko","zh","hi","ar")
     private var editing = false
     private var animeMode = ""
@@ -40,6 +40,23 @@ internal class PlaybackPreferences : ServiceScreen() {
         screen("Audio and subtitles","Choose up to five languages per track. Your first choice has priority.",restore) {
             action("Audio  ·  ${ordered(audio)}","audio") { editTracks(true) }
             action("Subtitles  ·  ${ordered(subtitles)}","text") { editTracks(false) }
+            val size=prefs.getInt("caption_size",1).coerceIn(0,3)
+            val shade=prefs.getInt("caption_shade",2).coerceIn(0,3)
+            action("Subtitle size  ·  "+listOf("Small","Medium","Large","Extra large")[size],"caption_size") {
+                prefs.edit().putInt("caption_size",(size+1)%4).apply()
+                home("caption_size")
+            }
+            action("Subtitle background  ·  "+listOf("Outline only","Dim","Dark","Black")[shade],"caption_shade") {
+                prefs.edit().putInt("caption_shade",(shade+1)%4).apply()
+                home("caption_shade")
+            }
+            action("Subtitle color  ·  "+if (prefs.getBoolean("warm_text",true)) "Warm white" else "White","color") {
+                prefs.edit().putBoolean("warm_text",!prefs.getBoolean("warm_text",true)).apply()
+                home("color")
+            }
+            action("OpenSubtitles.com  ·  "+if (OpenSubtitles(this@PlaybackPreferences).connected()) "Connected" else "Connect","external") {
+                subtitleAccount()
+            }
             action("Anime  ·  ${animeModes[animeMode]}","anime") {
                 android.app.AlertDialog.Builder(this@PlaybackPreferences).setTitle("Preferred anime audio")
                     .setOnKeyListener(RemoteGuard()).setItems(animeModes.values.toTypedArray()) { _,index ->
@@ -110,12 +127,42 @@ internal class PlaybackPreferences : ServiceScreen() {
             action(if (sound) "Save audio order" else "Save subtitle order") {
                 if (list.size>5 || list.any { !valid(it) }) return@action message("Remove invalid languages before saving.")
                 val edit=prefs.edit().putString(if (sound) "audio" else "text",list.joinToString(", "))
-                if (sound) edit.putBoolean("player_audio_default",list.isEmpty())
+                edit.putBoolean(if (sound) "player_audio_default" else "player_text_default",list.isEmpty())
                 edit.apply()
                 home(if (sound) "audio" else "text")
             }
         }
     }
+    private fun subtitleAccount() {
+        editing=true
+        val service=OpenSubtitles(applicationContext)
+        screen("OpenSubtitles.com","Use your own API key and account. Downloads count against the service quota.") {
+            note("Automatic downloads only run for movies and TV episodes without a matching embedded track. Only the IMDb ID, episode numbers and languages are searched.")
+            if (service.connected()) {
+                val on=prefs.getBoolean("external_auto",true)
+                action("Automatic subtitles  ·  "+if (on) "On" else "Off") {
+                    prefs.edit().putBoolean("external_auto",!on).apply()
+                    subtitleAccount()
+                }
+                action("Disconnect OpenSubtitles") { service.disconnect(); home("external") }
+            } else {
+                val key=field("API key",privateValue=true)
+                val user=field("Username")
+                val pass=field("Password",privateValue=true)
+                action("Connect and enable automatic downloads") {
+                    val api=key.text.toString().trim()
+                    val name=user.text.toString().trim()
+                    val password=pass.text.toString()
+                    load("Checking your account…",{ service.connect(api,name,password) }) {
+                        prefs.edit().putBoolean("external_auto",true).apply()
+                        home("external")
+                    }
+                }
+            }
+            action("Back") { home("external") }
+        }
+    }
+
     @Deprecated("Fire TV remote")
     override fun onBackPressed() { if (editing) home() else finish() }
 
@@ -128,6 +175,12 @@ internal class PlaybackPreferences : ServiceScreen() {
             .getString("anime_audio",null)?.takeIf { it=="ja" || it=="default" } ?: "en"
         fun requiredAudio(context: Context) = animeMode(context).takeUnless { it=="default" }
 
+        fun textOrder(context: Context): List<String> {
+            val saved=context.getSharedPreferences("track_defaults",Context.MODE_PRIVATE)
+            return languages(saved.getString("text","").orEmpty()).filter(::valid).ifEmpty {
+                if (saved.getBoolean("player_text_default",false)) emptyList() else listOf("en")
+            }
+        }
         fun audioOrder(context: Context,anime: Boolean): List<String> {
             val prefs = context.getSharedPreferences("track_defaults",Context.MODE_PRIVATE)
             val first = if (anime) requiredAudio(context) else null
@@ -142,7 +195,7 @@ internal class PlaybackPreferences : ServiceScreen() {
             val prefs = context.getSharedPreferences("track_defaults", Context.MODE_PRIVATE)
             val mode = prefs.getString("mode","preferred")
             val audio = audioOrder(context,anime)
-            val text = languages(prefs.getString("text","").orEmpty()).ifEmpty {
+            val text = textOrder(context).ifEmpty {
                 if (anime && prefs.getString("anime_audio","")=="ja") listOf("en") else emptyList()
             }
             return original.buildUpon().clearOverrides().apply {

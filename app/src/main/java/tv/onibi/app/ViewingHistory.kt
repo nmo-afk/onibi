@@ -13,6 +13,7 @@ internal fun Intent.withDiscovery(item: MediaItem) = apply {
     putExtra("seed_name", if (item.kind == ItemKind.EPISODE) item.subtitle.substringBefore("  ·") else item.title)
     putExtra("seed_tags", item.tags.take(12).toTypedArray())
     Artwork.address(item.backdropUrl)?.let { putExtra("series_backdrop",it.toString()) }
+    Artwork.address(item.posterUrl)?.let { putExtra("loading_poster",it.toString()) }
     Artwork.address(item.logoUrl)?.let { putExtra("series_logo",it.toString()) }
 }
 
@@ -21,29 +22,33 @@ internal fun Intent.carryDiscovery(from: Intent) = apply {
     if (from.getIntExtra("seed_id",0)>0) putExtra("seed_id", from.getIntExtra("seed_id", 0))
     putExtra("seed_name", from.getStringExtra("seed_name"))
     putExtra("seed_tags", from.getStringArrayExtra("seed_tags"))
+    for (key in listOf("series_backdrop","loading_poster"))
+        Artwork.address(from.getStringExtra(key))?.let { putExtra(key,it.toString()) }
 }
 
-internal class ViewingHistory(context: Context) {
+internal class ViewingHistory(private val context: Context) {
     private val prefs = context.getSharedPreferences(TraktClient(context).connectionKey()?.let { "viewing_seeds_$it" } ?: "viewing_seeds", Context.MODE_PRIVATE)
 
     fun recent(series: Boolean): List<Watched> = runCatching {
         val entries = JSONArray(prefs.getString(series.toString(), "[]"))
+        val anime=AnimeIdentities(context)
         (0 until entries.length()).map { i ->
             val obj = entries.getJSONObject(i)
             val tags = obj.getJSONArray("genres")
             Watched(obj.getInt("id"), obj.getString("name"), (0 until tags.length()).map(tags::getString).toSet())
-        }
+        }.filterNot { anime.matches(null,it.id,series) || it.tags.any { tag -> tag.equals("anime",true) } }
     }.getOrDefault(emptyList())
 
     fun record(series: Boolean, request: Intent) {
         val id = request.getIntExtra("seed_id", 0)
         val name = request.getStringExtra("seed_name") ?: return
         val tags = request.getStringArrayExtra("seed_tags").orEmpty().toSet()
-        if (id <= 0 || tags.isEmpty()) return
+        if (id <= 0 || tags.isEmpty() || tags.any { it.equals("anime",true) }) return
         val entries = listOf(Watched(id, name, tags)) + recent(series).filterNot { it.id == id }.take(7)
         val data = JSONArray()
         entries.forEach { data.put(JSONObject().put("id", it.id).put("name", it.name).put("genres", JSONArray(it.tags))) }
         prefs.edit().putString(series.toString(), data.toString()).apply()
+        ShelfChanges.changed(false)
     }
 }
 

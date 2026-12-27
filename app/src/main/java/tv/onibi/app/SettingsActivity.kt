@@ -51,7 +51,7 @@ internal class SettingsActivity : ServiceScreen() {
             action("Play test clip  ·  Offline", "preview") {
                 startActivity(Intent(this@SettingsActivity, PreviewActivity::class.java))
             }
-            toggle("Play movies automatically", "autoplay_movie")
+            toggle("Play movies automatically", "autoplay_movie",true)
             toggle("Play verified TV episodes automatically", "autoplay_episode",true)
             toggle("Play verified anime automatically", "autoplay_anime",settings.getBoolean("autoplay_episode",true))
             note("Anime episodes and films use the anime audio preference. Use Choose a source for manual selection.")
@@ -186,7 +186,7 @@ internal class SettingsActivity : ServiceScreen() {
             cycle("still_every","Ask if still watching after episodes",listOf(1,2,3,4,5,6,8,10,0),5)
             option("skip_controls","Show Skip Intro and Skip Outro",true)
             note("Onibi looks for named chapters in the current file. Skips only happen when you press Select.")
-            option("online_segments","Look up community timestamps",false)
+            option("online_segments","Look up community timestamps",true)
             note("For verified episodes, sends the IMDb ID, season and episode to IntroDB, or the MyAnimeList ID, episode and runtime to AniSkip. No account tokens or stream links are sent.")
             action("Back to settings") { inNextOptions=false; showSettings() }
         }

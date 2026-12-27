@@ -29,7 +29,7 @@ internal data class EpisodeOptions(
                 !manual && canStart && p.getBoolean("next_automatic",true),
                 p.getInt("next_seconds",30).coerceIn(10,90),
                 p.getInt("still_every",5).coerceIn(0,20),
-                p.getBoolean("skip_controls",true),p.getBoolean("online_segments",false))
+                p.getBoolean("skip_controls",true),p.getBoolean("online_segments",true))
         }
     }
 }

@@ -109,6 +109,33 @@ internal class LocalProgress(private val context: Context, private val owner: St
         write(title.copy(progressPercent=amount.takeIf { !done }?.toDouble(),updatedAt=System.currentTimeMillis()),done,position,duration)
     }
 
+    /** Null means there is no local decision, including on upgrades. Keep a timestamped
+     * unwatched record so a stale Trakt response cannot resurrect the old position. */
+    fun decision(t: PlaybackTitle): Boolean? = progress(t)?.let {
+        if (it.optBoolean("manual")) it.optBoolean("done") else null
+    }
+    fun mark(t: PlaybackTitle,watched: Boolean) {
+        require(t.forTrakt && t.released!=false)
+        write(t.copy(progressPercent=null,updatedAt=System.currentTimeMillis()),watched,manual=true)
+    }
+    fun markAll(rows: List<PlaybackTitle>,watched: Boolean) = synchronized(lock) {
+        if (TraktClient(context).connectionKey()!=owner) throw ServiceError("Account changed.")
+        val at=System.currentTimeMillis()
+        val editor=prefs.edit()
+        val recent=prefs.all.keys.filter { it.startsWith(prefix+"tt") }.associateWith {
+            data(it)?.optLong("time") ?: 0L
+        }.toMutableMap()
+        for (row in rows) {
+            require(row.forTrakt && row.released==true)
+            val k=key(row)
+            if ((recent[k] ?: 0L)>at) continue
+            recent[k]=at
+            val record=row.copy(progressPercent=null,updatedAt=at).encodeTitle().put("manual",true).put("done",watched)
+            editor.putString(k,record.toString())
+        }
+        if (recent.size>400) recent.entries.sortedBy { it.value }.take(recent.size-400).forEach { editor.remove(it.key) }
+        editor.apply()
+    }
     fun importRemote(t: PlaybackTitle, done: Boolean = false) {
         if (t.updatedAt != null && (done || t.progressPercent != null)) write(t,done)
     }
@@ -134,12 +161,12 @@ internal class LocalProgress(private val context: Context, private val owner: St
         editor.apply()
     }
 
-    private fun write(t: PlaybackTitle,done: Boolean,position: Long?=null,duration: Long?=null) = synchronized(lock) {
+    private fun write(t: PlaybackTitle,done: Boolean,position: Long?=null,duration: Long?=null,manual: Boolean=false) = synchronized(lock) {
         if (TraktClient(context).connectionKey() != owner) return@synchronized
         val key = key(t)
         val prior = point(t)?.updatedAt ?: 0L
-        if (prior > (t.updatedAt ?: 0L) || (position==null && prior==t.updatedAt)) return@synchronized
-        val record = t.encodeTitle().put("done",done).put("position",position).put("duration",duration)
+        if (prior > (t.updatedAt ?: 0L) || (!manual && position==null && prior==t.updatedAt)) return@synchronized
+        val record = t.encodeTitle().put("manual",manual).put("done",done).put("position",position).put("duration",duration)
         val editor = prefs.edit()
         if (!prefs.contains(key)) {
             val keys = prefs.all.keys.filter { it.startsWith(prefix) && !it.startsWith(prefix+"season/") }
@@ -178,7 +205,7 @@ internal class LocalProgress(private val context: Context, private val owner: St
         .filter { it.series == tv && it.season != 0 && it.released != false && AnimeBinding.permits(context,it) }
         .sortedByDescending { it.updatedAt }.toList()
 
-    fun continuing(tv: Boolean): List<PlaybackTitle> = latest(tv).filter { it.progressPercent != null }
+    fun continuing(tv: Boolean): List<PlaybackTitle> = latest(tv).filter { it.forTrakt && it.progressPercent != null }
         .distinctBy { it.providerId }
 
     // The end-of-episode card needs an exact neighbour before the current file is marked watched.
@@ -205,7 +232,7 @@ internal class LocalProgress(private val context: Context, private val owner: St
 
     fun upcoming(): List<PlaybackTitle> {
         val all = latest(true)
-        return all.distinctBy { it.imdbId to it.mapping }.filter { it.progressPercent == null && finished(it) }.mapNotNull { last ->
+        return all.filter { it.forTrakt }.distinctBy { it.imdbId to it.mapping }.filter { it.progressPercent == null && finished(it) }.mapNotNull { last ->
             val index = prefix+"season/"+last.imdbId+"/"+(last.mapping?.let { "$it/" } ?: "")
             val season = data(index+last.season) ?: return@mapNotNull null
             fun rows(o: JSONObject): List<PlaybackTitle> {

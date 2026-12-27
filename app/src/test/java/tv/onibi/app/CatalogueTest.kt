@@ -128,7 +128,7 @@ class CatalogueTest {
         assertTrue(urls.all { "page=2" in it })
         assertEquals("languages=es",traktFilter(category("language","Spanish")))
         assertEquals("certifications=tv-14",traktFilter(category("certificate","TV-14")))
-        assertEquals("studio_ids=456",traktFilter(category("studio","456")))
+        assertEquals("studios=456",traktFilter(category("studio","456")))
         assertEquals("genres=crime",traktFilter(category("genre","Crime")))
     }
 

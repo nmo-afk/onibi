@@ -264,3 +264,88 @@ internal fun GuideStore.replaceGuide(valid: ()->Boolean={true},now: Long=epochNo
             throw failure
         }
     }
+
+/** Only exact IDs known to exist in the supplementary feed are eligible. Never send a
+ * playlist, channel name or provider login. Skip stations with a manual or automatic
+ * remap, and stations already covered by the provider's XMLTV or short guide. */
+internal fun GuideStore.guideGaps(now: Long,known: Set<String>): Set<String> {
+    val ids=hashSetOf<String>()
+    val owner=guideOwner()
+    readableDatabase.rawQuery("""SELECT s.id,s.guide FROM stations s
+        WHERE s.owner=? AND s.enabled=1 AND s.guide!=''
+        AND NOT EXISTS (SELECT 1 FROM guide_map m WHERE m.owner=? AND m.station=s.id)
+        AND NOT EXISTS (SELECT 1 FROM programmes p WHERE p.owner=? AND p.feed='x'||s.guide
+            AND p.start<? AND p.end_time>?)
+        AND NOT EXISTS (SELECT 1 FROM programmes p WHERE p.owner=s.owner AND p.feed='s'||s.id
+            AND p.start<? AND p.end_time>?)""",arrayOf(scope,owner,owner,(now+86400).toString(),now.toString(),
+            (now+86400).toString(),now.toString())).use { c ->
+        while (c.moveToNext()) {
+            val id=c.getString(1)
+            if (id in known && rules.source(XtreamChannel(c.getString(0),"",null,id))==id) ids+=id
+        }
+    }
+    return ids
+}
+
+internal fun GuideStore.supplement(now: Long,valid: ()->Boolean,known: Set<String>,
+        download: (XmlBatch,Set<String>)->Unit): Int = importing("$scope:guide") {
+    val owner=guideOwner()
+    val pending="$scope:extra"
+    val ids=guideGaps(now,known)
+    if (ids.isEmpty()) return@importing 0
+    checkImport(valid)
+    fun discard() {
+        transaction { db ->
+            db.delete("programmes","owner=?",arrayOf(pending))
+            db.delete("feeds","owner=?",arrayOf(pending))
+        }
+    }
+    discard()
+    try {
+        val batch=XmlBatch(this,pending,now)
+        download(batch,ids)
+        batch.flush()
+        checkImport(valid)
+        transaction { db ->
+            checkImport(valid)
+            check(guideOwner()==owner)
+            // The provider can publish a short guide during the download.
+            val stillMissing=guideGaps(now,ids)
+            var added=0
+            for (id in stillMissing) {
+                db.execSQL("""INSERT OR IGNORE INTO programmes
+                    SELECT ?,feed,start,end_time,title FROM programmes e WHERE e.owner=? AND feed=?
+                    AND e.end_time>? AND e.start<? AND e.end_time-e.start<=43200
+                    AND NOT EXISTS (SELECT 1 FROM programmes p WHERE p.owner=? AND p.feed=e.feed
+                    AND p.start<e.end_time AND e.start<p.end_time)
+                    AND NOT EXISTS (SELECT 1 FROM programmes p WHERE p.owner=e.owner AND p.feed=e.feed
+                    AND p.start<e.start AND e.start<p.end_time)""",arrayOf<Any>(owner,pending,"x$id",now,now+172800,owner))
+                val n=android.database.DatabaseUtils.longForQuery(db,"SELECT changes()",null).toInt()
+                if (n==0) continue
+                added+=n
+                db.execSQL("INSERT OR IGNORE INTO feeds SELECT ?,id,name,logo FROM feeds WHERE owner=? AND id=?",arrayOf(owner,pending,id))
+                db.execSQL("""UPDATE feeds SET logo=(SELECT logo FROM feeds WHERE owner=? AND id=?)
+                    WHERE owner=? AND id=? AND COALESCE(logo,'')=''""",arrayOf(pending,id,owner,id))
+            }
+            checkImport(valid)
+            if (added>0) mark(db,"xml_rows",stamp("xml_rows")+added)
+            added
+        }
+    } finally { discard() }
+}
+
+internal fun GuideStore.fillGuideGaps(now: Long,valid: ()->Boolean): Int {
+    val last=stamp("epg6_check")
+    if (last>0 && now-last in 0L..86399 && last>=stamp("xml") && last>=stamp("channels:")) return 0
+    if (!valid()) return 0
+    val known=app.resources.openRawResource(R.raw.epg6_ids).bufferedReader().use { it.readLines().toSet() }
+    val url="https://raw.githubusercontent.com/ferteque/Curated-M3U-Repository/refs/heads/main/epg6.xml.gz"
+    val added=supplement(now,valid,known) { batch,ids ->
+        val attempt=stamp("epg6_attempt")
+        if (attempt>0 && now-attempt in 0L..71999) return@supplement
+        transaction { mark(it,"epg6_attempt",now) }
+        ProviderData.read(url,true) { batch.parse(it,java.time.ZoneOffset.UTC,url,ids) }
+    }
+    transaction { mark(it,"epg6_check",epochNow()) }
+    return added
+}

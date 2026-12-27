@@ -140,6 +140,7 @@ internal class IdleScreensaver(
         val slide=SlideView(host,picture)
         current=slide
         stage.addView(slide,MATCH_PARENT,MATCH_PARENT)
+        slide.startMotion()
         val fade=if (old==null) 0L else FADE
         if (old!=null) {
             slide.alpha=0f
@@ -168,6 +169,7 @@ internal class IdleScreensaver(
         request=null
         sourceSession=null
         ready=null
+        current?.stopMotion()
         current?.animate()?.cancel()
         current=null
         overlay?.let { stage ->
@@ -218,12 +220,32 @@ private class SlideView(context: Context,frame: ScreensaverFrame): FrameLayout(c
     private val tv=TvStyle(context)
     val plot=frame.story.plot
     val caption=tv.label(plot.first(),17,Color.WHITE)
+    private val length=plot.sumOf { TrendingTitle.readingMs(it) }.coerceAtLeast(1L)
+    private var startedAt=-1L
+    private val photo=object : ImageView(context) {
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            if (startedAt<0) return super.onDraw(canvas)
+            val fraction=((android.os.SystemClock.uptimeMillis()-startedAt).toFloat()/length).coerceIn(0f,1f)
+            val scale=1f+.032f*fraction*fraction*(3f-2f*fraction)
+            val saved=canvas.save()
+            canvas.scale(scale,scale,width*.5f,height*.5f)
+            super.onDraw(canvas)
+            canvas.restoreToCount(saved)
+            // One texture at a time, no bitmap copies or layout work.
+            if (fraction<1 && isAttachedToWindow) postInvalidateDelayed(40)
+        }
+    }
+    fun startMotion() {
+        if (android.animation.ValueAnimator.areAnimatorsEnabled()) startedAt=android.os.SystemClock.uptimeMillis()
+    }
+    fun stopMotion() { startedAt=-1L }
+    override fun onDetachedFromWindow() { stopMotion(); super.onDetachedFromWindow() }
     init {
         val story=frame.story
         val width=resources.configuration.screenWidthDp
         val height=resources.configuration.screenHeightDp
         val small=height<500
-        addView(ImageView(context).apply {
+        addView(photo.apply {
             scaleType=ImageView.ScaleType.CENTER_CROP
             setImageBitmap(frame.photo)
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -254,7 +276,7 @@ private class SlideView(context: Context,frame: ScreensaverFrame): FrameLayout(c
             textSize=if (small) 14f else 17f
             setLineSpacing(0f,1.16f)
             setShadowLayer(6f,0f,1f,Color.BLACK)
-            breakStrategy=android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+            breakStrategy=android.graphics.text.LineBreaker.BREAK_STRATEGY_HIGH_QUALITY
         }
         panel.addView(caption,LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT).apply { topMargin=tv.dp(10) })
         val panelWidth=(width*if (small) .82f else .69f).toInt().coerceAtMost(940)

@@ -29,7 +29,13 @@ internal fun traktFilter(category: MediaItem): String {
         }
         "certificate" -> "certifications="+OnibiHttp.encode(label.lowercase())
         "genre" -> "genres="+OnibiHttp.encode(searchText(label).replace(" ","-"))
-        "studio" -> "studio_ids="+requireNotNull(category.id.substringAfter('/').toIntOrNull()?.takeIf { it>0 })
+        "studio" -> {
+            require(category.id.substringAfter('/').toIntOrNull()?.let { it>0 }==true)
+            val slug=category.tags.firstOrNull()?.takeIf { it.matches(Regex("[a-z0-9-]+")) }
+                ?: searchText(label).replace(" ","-")
+            require(slug.isNotBlank())
+            "studios="+OnibiHttp.encode(slug)
+        }
         "year" -> "years="+label.toInt()
         "decade" -> label.removeSuffix("s").toInt().let { "years=$it-${it+9}" }
         else -> throw ServiceError("This filter requires a metadata connection.")
@@ -39,7 +45,6 @@ internal fun traktFilter(category: MediaItem): String {
 internal class NetworkUnavailable : ServiceError("Network catalogue unavailable.")
 
 internal class TraktClient(context: Context,private val publicRequest: ((String)->OnibiHttp.Response)?=null) {
-    @Volatile private var networkIds: Map<String,Int>?=null
 
     private fun catalogueRequest(path: String): OnibiHttp.Response {
         publicRequest?.let { return it(path) }
@@ -67,7 +72,7 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
     fun filterPage(show: Boolean,category: MediaItem,page: Int): Pair<List<TraktEntry>,Boolean> {
         val filter=traktFilter(category)
         val kind=if (show) "shows" else "movies"
-        return pageOf(catalogueRequest("$kind/popular?$filter&extended=full,images&page=$page&limit=49"),page,"filter",show)
+        return pageOf(catalogueRequest("$kind/watched/all?$filter&extended=full,images&page=$page&limit=49"),page,"filter",show)
     }
 
     fun studios(imdb: String,show: Boolean): List<MediaItem> {
@@ -79,28 +84,22 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
             val id=studio.optJSONObject("ids")?.optInt("trakt") ?: studio.optInt("id")
             val label=(studio.opt("name") as? String)?.trim().orEmpty()
             if (id<=0 || label.isEmpty()) return@mapNotNull null
-            MediaItem("studio/$id",label,"Studio","Browse $kind from $label",ItemKind.CATEGORY)
+            MediaItem("studio/$id",label,"Studio","Browse $kind from $label",ItemKind.CATEGORY,
+                tags=listOfNotNull(studio.optJSONObject("ids")?.opt("slug") as? String))
         }.distinctBy { it.id }
     }
 
     fun networkPage(name: String,page: Int): Pair<List<TraktEntry>,Boolean> {
         fun key(value: String)=searchText(CatalogueBrands.find(value)?.name ?: value)
-        val ids=networkIds ?: run {
-            val records=JSONArray(catalogueRequest("networks").body)
-            buildMap {
-                for (i in 0 until records.length()) {
-                    val item=records.optJSONObject(i) ?: continue
-                    val id=item.optJSONObject("ids")?.optInt("trakt") ?: item.optInt("id",item.optInt("trakt_id"))
-                    if (id>0) put(key(item.optString("name")),id)
-                }
-            }.also { networkIds=it }
-        }
-        val id=ids[key(name)] ?: throw NetworkUnavailable()
-        val reply=catalogueRequest("shows/popular?network_ids=$id&extended=full,images&page=$page&limit=49")
+        // Trakt silently ignores network_ids and returns an unfiltered popularity list.
+        // The all-time chart accepts the network's display name, including spaces.
+        if (name.isBlank() || name.length>160) throw NetworkUnavailable()
+        val network=if (name=="ITV1") "ITV" else name
+        val reply=catalogueRequest("shows/watched/all?networks=${OnibiHttp.encode(network)}&extended=full,images&page=$page&limit=49")
         if (reply.pageNumber!=null && reply.pageNumber!=page) throw NetworkUnavailable()
         val records=JSONArray(reply.body)
         val rows=titleRows(records,"network",true).filter { key(it.network.orEmpty())==key(name) }
-        if (page==1 && rows.isEmpty() && (reply.pageCount ?: 1)<=1) throw NetworkUnavailable()
+        if (page==1 && rows.isEmpty()) throw NetworkUnavailable()
         return rows to (reply.pageCount?.let { page<it } ?: (records.length()>=(reply.pageLimit ?: 49)))
     }
 
@@ -214,10 +213,18 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         }
     }
 
-    fun listPage(list: String,show: Boolean,page: Int,owner: String): Pair<List<TraktEntry>,Boolean> {
+    fun listPage(list: String,show: Boolean,page: Int,owner: String): Pair<List<TraktEntry>,Boolean> =
+        accountPage(list,show,page) { path -> response(path,expected=owner) }
+
+    internal fun accountPage(list: String,show: Boolean,page: Int,fetch: (String)->OnibiHttp.Response): Pair<List<TraktEntry>,Boolean> {
         val path=titlePath(list,show).substringBefore('?')
-        val result=response("$path?extended=full,images&limit=49&page=$page",expected=owner)
-        return pageOf(result,page,list,show)
+        // Recommendations can be returned as a limit-only list without page headers.
+        // Request the larger batch once and let the wall split it into groups of 49.
+        val size=if (list=="recommended") 100 else CataloguePager.SIZE
+        val result=fetch("$path?extended=full,images&limit=$size&page=$page")
+        val batch=pageOf(result,page,list,show)
+        return if (list=="recommended" && result.pageCount==null && result.pageNumber==null)
+            batch.first to (JSONArray(result.body).length()>=(result.pageLimit ?: size)) else batch
     }
 
     private fun titles(list: String, show: Boolean): List<TraktEntry> {
@@ -232,9 +239,11 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
     }
 
     private fun titleRows(records: JSONArray,list: String,show: Boolean): List<TraktEntry> {
+        val separate=if (list in setOf("history","progress","recommended")) AnimeIdentities(app) else null
         return (0 until records.length()).mapNotNull { index ->
             val entry = records.optJSONObject(index) ?: return@mapNotNull null
             val media = entry.optJSONObject(if (show) "show" else "movie") ?: entry
+            if (separate?.matches(media,show)==true) return@mapNotNull null
             val series = if (show) entry.optJSONObject("episode") else null
             val ids = media.optJSONObject("ids")
             val imdb = ids?.optString("imdb").orEmpty()
@@ -272,19 +281,34 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         }
     }
 
+    fun allowed(title: PlaybackTitle,show: Boolean=false)=title.forTrakt &&
+        !AnimeIdentities(app).matches(title.imdbId,title.tmdbId,show || title.series)
+
+    // Explicit read-only review. No item IDs, removal controls or queued changes.
+    fun reviewAnime(owner: String): List<String> {
+        val activities=JSONArray(get("sync/history?extended=full&page=1&limit=100",expected=owner))
+        if (connectionKey()!=owner) throw ServiceError("Trakt account changed.")
+        return AnimeIdentities(app).review(activities)
+    }
+
     fun pausedEpisodes(owner: String) = traktPages("sync/playback/episodes?extended=full",
         { url -> response(url,expected=owner) }) { page ->
         parseTvPage(page,TvFeed.PAUSED).mapNotNull { it.next }
+    }.let { rows ->
+        val anime=AnimeIdentities(app)
+        rows.filterNot { anime.matches(it.imdbId,it.tmdbId,true) }
     }.sortedByDescending { it.progressTime }.distinctBy { it.id }
 
     fun tvProgress(owner: String): TraktTvProgress {
+        val anime=AnimeIdentities(app)
+        fun List<TraktSeriesProgress>.regular()=filterNot { anime.matches(it.show.imdbId,it.show.tmdbId,true) }
         fun read(path: String, kind: TvFeed) = traktPages(path,
-            { url -> response(url,expected=owner,optional=true) }) { parseTvPage(it,kind) }
+            { url -> response(url,expected=owner,optional=true) }) { parseTvPage(it,kind).regular() }
         val watched = try {
             read("sync/progress/watched?hide_completed=true&extended=full",TvFeed.WATCHED)
         } catch (_: TraktEndpointUnavailable) {
             // Older servers can return a single unpaged watched snapshot.
-            parseTvPage(JSONArray(get("sync/watched/shows?extended=full",expected=owner)),TvFeed.LEGACY)
+            parseTvPage(JSONArray(get("sync/watched/shows?extended=full",expected=owner)),TvFeed.LEGACY).regular()
         }
         val next = try {
             read("sync/progress/up_next?extended=full",TvFeed.UP_NEXT)
@@ -329,10 +353,26 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         }
     }
 
+    fun markSeason(title: PlaybackTitle,episodes: List<PlaybackTitle>,watched: Boolean,key: String) {
+        require(allowed(title,true) && episodes.isNotEmpty() && episodes.all {
+            it.forTrakt && it.imdbId==title.imdbId && it.series && it.season==episodes.first().season && it.released==true
+        })
+        val season=JSONObject().put("number",episodes.first().season).put("episodes",
+            JSONArray(episodes.map { JSONObject().put("number",it.episode) }))
+        val show=JSONObject().put("ids",JSONObject().put("imdb",title.imdbId)).put("seasons",JSONArray().put(season))
+        val endpoint=if (watched) "sync/history" else "sync/history/remove"
+        val result=JSONObject(get(endpoint,JSONObject().put("shows",JSONArray().put(show)).toString(),key))
+        val missed=result.optJSONObject("not_found")
+        if (listOf("shows","seasons","episodes").any { (missed?.optJSONArray(it)?.length() ?: 0)>0 } ||
+            !result.has(if (watched) "added" else "deleted")) throw ServiceError("Trakt did not confirm the season.")
+    }
+
     fun change(action: String,title: PlaybackTitle,at: Long,key: String,show: Boolean=false) {
-        val watched = action == "watched" || action == "stop"
+        if (!allowed(title,show)) throw ServiceError("Anime progress belongs to AniList.")
+        val watched = action in setOf("watched","unwatched","stop")
         val endpoint = when(action) {
             "watched", "stop" -> "history"
+            "unwatched" -> "history/remove"
             "add" -> "watchlist"
             "remove" -> "watchlist/remove"
             else -> throw ServiceError("Unknown Trakt action.")
@@ -341,17 +381,21 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         val kind = if (title.series || show) "shows" else "movies"
         val stamp = java.time.Instant.ofEpochMilli(at).toString()
         if (title.series && watched) {
-            val ep = JSONObject().put("number",title.episode).put("watched_at",stamp)
+            val ep = JSONObject().put("number",title.episode)
+            if (action!="unwatched") ep.put("watched_at",stamp)
             val season = JSONObject().put("number",title.season).put("episodes",JSONArray().put(ep))
             item.put("seasons",JSONArray().put(season))
-        } else if (watched) item.put("watched_at",stamp)
+        } else if (watched && action!="unwatched") item.put("watched_at",stamp)
         val result = JSONObject(get("sync/$endpoint",JSONObject().put(kind,JSONArray().put(item)).toString(),key))
+        if (watched && !result.has(if (action=="unwatched") "deleted" else "added"))
+            throw ServiceError("Trakt did not confirm the history update.")
         val missed = result.optJSONObject("not_found")
         if (listOf("shows","movies","episodes","seasons").any { (missed?.optJSONArray(it)?.length() ?: 0)>0 })
             throw ServiceError("Trakt couldn’t match this title. Review it before trying again.")
     }
 
     fun reconciled(title: PlaybackTitle,action: String,at: Long,key: String): Boolean {
+        if (!allowed(title)) throw ServiceError("Anime progress belongs to AniList.")
         if (action in listOf("add","remove")) return false
         val type = if (title.series) "shows" else "movies"
         val records = JSONArray(get("sync/history/$type/${title.imdbId}?limit=100",expected=key))
@@ -377,6 +421,7 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
     }
 
     fun scrobble(action: String, title: PlaybackTitle, percent: Double, key: String? = connectionKey()) {
+        if (!allowed(title)) throw ServiceError("Anime progress belongs to AniList.")
         if (key == null || action !in setOf("start", "pause", "stop") || !percent.isFinite()) throw ServiceError("Invalid Trakt playback update.")
         val ids = JSONObject().put("ids", JSONObject().put("imdb", title.imdbId))
         val payload = JSONObject().put("progress", percent.coerceIn(0.0, 100.0))

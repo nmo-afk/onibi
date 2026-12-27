@@ -65,6 +65,18 @@ internal object AnimeAudio {
         fun allows(required: String?) = required==null || required in spoken
     }
 
+    // Ambiguous audio can use the existing muted pre-playback track check. Never
+    // treat subtitle names or the word Dual as proof of the spoken language.
+    fun canCheckTrack(s: StreamChoice,required: String?): Boolean {
+        if (required==null || !s.verified || s.pending) return false
+        val text=(s.fileName+" "+s.label).lowercase().replace('_',' ')
+        if (restricted.containsMatchIn(text) || commentary.containsMatchIn(text)) return false
+        if (s.audioLanguages.isNotEmpty()) return required in s.audioLanguages
+        val evidence=read(s)
+        return required in evidence.spoken || multi.containsMatchIn(text) ||
+            evidence.spoken.isEmpty() && s.language.isNullOrBlank() && !sub.containsMatchIn(text)
+    }
+
     fun packAudio(parent: String,file: String): Set<String> {
         val name = file.lowercase().replace('_',' ')
         if (sub.containsMatchIn(name) || restricted.containsMatchIn(name) || commentary.containsMatchIn(name) ||

@@ -42,6 +42,54 @@ internal class CatalogueUiTest {
         bitmap.recycle()
     }
 
+    @Test fun loadingScreenKeepsOneBackdropAndOneBarAsStagesChange() {
+        val c=Robolectric.buildActivity(MainActivity::class.java).create()
+        val host=c.get()
+        try {
+            host.intent.putExtra("series_backdrop","https://image.tmdb.org/t/p/original/sample.jpg")
+            val layout=PreparingVideo(host,"A series","Episode 4","Checking your library…")
+            assertTrue(layout.getChildAt(0) is TmdbArtworkView)
+            // Local artwork only for the native render.
+            val photo=android.widget.ImageView(host).apply {
+                setImageResource(R.drawable.hero_tv)
+                scaleType=android.widget.ImageView.ScaleType.CENTER_CROP
+            }
+            layout.removeViewAt(0)
+            layout.addView(photo,0,android.widget.FrameLayout.LayoutParams(-1,-1))
+            host.setContentView(layout)
+            c.start().resume().visible().windowFocusChanged(true)
+            loop.idleFor(160,TimeUnit.MILLISECONDS)
+            val panel=layout.getChildAt(1) as android.widget.LinearLayout
+            val bar=panel.getChildAt(panel.childCount-2) as android.widget.ProgressBar
+            assertTrue(bar.isIndeterminate)
+            layout.stage("Opening video…")
+            assertEquals("Opening video…",(panel.getChildAt(panel.childCount-1) as TextView).text)
+            assertSame(photo,layout.getChildAt(0))
+            assertSame(bar,panel.getChildAt(panel.childCount-2))
+            snap(host,"Autoplay")
+        } finally { c.pause().stop().destroy() }
+    }
+
+    @Test fun watchedMenuKeepsOpenAndLibraryForAnApplicableCard() {
+        val c=Robolectric.buildActivity(MainActivity::class.java).create().start().resume().visible()
+        try {
+            val host=c.get()
+            val card=android.widget.FrameLayout(host)
+            val film=MediaItem("film","Movie","","",ItemKind.MOVIE,imdbId="tt0086765",released=true)
+            for (done in listOf(false,true)) {
+                WatchActions.bind(host,card,film,done)
+                assertTrue(WatchActions.menu(card,KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MENU)))
+                loop.idle()
+                val dialog=ShadowAlertDialog.getLatestAlertDialog()
+                val list=dialog.listView
+                assertEquals(if (done) "Mark unwatched" else "Mark watched",list.getItemAtPosition(0))
+                assertEquals("Open",list.getItemAtPosition(1))
+                assertEquals("Library",list.getItemAtPosition(2))
+                dialog.dismiss()
+            }
+        } finally { c.pause().stop().destroy() }
+    }
+
     @Test fun defaultOrderAndGenreListsKeepEachSectionDistinct() {
         val home=HomeLayout(app)
         val data=ConnectedShelves(rows=mapOf("Anime Trending" to listOf(items[0])))
@@ -93,14 +141,15 @@ internal class CatalogueUiTest {
         }
         try {
             // Seed a fresh session before onResume. No live catalogue or account calls.
-            val data=ConnectedShelves(items.first(),mapOf("TV Shows Recommended" to items),
+            val data=ConnectedShelves(items.first(),mapOf("TV Shows Recommended" to items,
+                "TV Shows Watchlist" to items.take(7)),
                 source="Trending",featured=items.take(3))
             val cache=field("shelves").get(host) as MutableMap<String,Any>
             val entry=type.declaredClasses.single { it.simpleName=="ShelfSnapshot" }.declaredConstructors.first()
             entry.isAccessible=true
             val key=field("currentConnection").get(host) ?: "offline"
             field("currentConnection").set(host,key)
-            cache["tv"]=entry.newInstance(key,SystemClock.elapsedRealtime(),data)
+            cache["tv"]=entry.newInstance(key,SystemClock.elapsedRealtime(),data,ShelfChanges.version("tv"))
             (field("updateHome").get(host) as ()->Unit).invoke()
             controller.start().resume().visible().windowFocusChanged(true)
             settle()
@@ -115,6 +164,45 @@ internal class CatalogueUiTest {
             val hero=(featured.parent as View).parent as View
             assertTrue("Spotlight height ${hero.height}",hero.height>=TvStyle(host).dp(390))
             snap(host,"Spotlight")
+            fun cards()=(field("homeCards").get(host) as List<List<View>>).filter { it.isNotEmpty() }
+            val list=cards()
+            val index=list.indexOfFirst { row -> row.any { (it.tag as? String)?.endsWith(":show1")==true } }
+            assertTrue(list.map { it.first().tag }.toString(),index>=0 && list.size>=2)
+            val step=if (index<list.lastIndex) 1 else -1
+            val other=index+step
+            fun focus()=cards().flatten().firstOrNull { it.isFocused }
+            fun key(code: Int) {
+                val from=requireNotNull(focus())
+                for (type in listOf(KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP)) {
+                    val event=KeyEvent(type,code)
+                    if (code==KeyEvent.KEYCODE_DPAD_RIGHT) from.dispatchKeyEvent(event)
+                    else host.dispatchKeyEvent(event)
+                }
+                val before=focus()?.tag
+                settle()
+                assertEquals("Key $code should keep its target after layout",before,focus()?.tag)
+            }
+            assertTrue(cards()[index].last().requestFocus())
+            settle()
+            assertTrue("Focus at row end ${cards()[index].last().tag} attached=${cards()[index].last().isAttachedToWindow}",
+                cards()[index].last().isFocused)
+            key(if (step==1) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP)
+            assertTrue("Vertical move expected ${cards()[other].first().tag}, got ${focus()?.tag}",cards()[other].first().hasFocus())
+            assertTrue(cards()[other].last().requestFocus())
+            key(if (step==1) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN)
+            assertTrue("Return expected ${cards()[index].first().tag}, got ${focus()?.tag}",cards()[index].first().hasFocus())
+            repeat(8) {
+                val end=cards()[index].last()
+                if ((end.tag as String).endsWith(":show108") || (end.tag as String).contains(":trakt/")) return@repeat
+                assertTrue(end.requestFocus())
+                key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            }
+            val end=cards()[index].last()
+            assertTrue(end.requestFocus())
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            assertTrue("Wrap from ${end.tag} to ${host.currentFocus?.tag}",cards()[index].first().hasFocus())
+            assertTrue((cards()[index].first().tag as String).endsWith(":show1"))
+            featured.requestFocus()
             val category=MediaItem("saved/Drama","Drama","Collection","Your shows",ItemKind.CATEGORY,listOf("Drama"))
             type.getDeclaredMethod("select",MediaItem::class.java).apply { isAccessible=true }.invoke(host,category)
             settle()

@@ -20,6 +20,13 @@ internal object StationLogos {
     // Only try the HTTPS equivalent and apply the same static-image restrictions.
     fun candidate(origin: String,raw: String?,vararg secrets: String): String? {
         val value=raw?.trim()?.replace("&amp;","&") ?: return null
+        // A GitHub blob URL returns HTML even when it ends in .png. Accept only
+        // ordinary public file paths, and run the normalized URL through the same checks.
+        if (value.startsWith("https://github.com/",true)) {
+            val hit=Regex("""https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:blob|raw)/(?:refs/heads/)?([^?#]+)(?:\?raw=(?:true|1))?""")
+                .matchEntire(value) ?: return null
+            return address(origin,"https://raw.githubusercontent.com/"+hit.groupValues[1]+"/"+hit.groupValues[2],*secrets)
+        }
         address(origin,value,*secrets)?.let { return it }
         val secure=when {
             value.startsWith("http://",true) -> "https://"+value.drop(7)

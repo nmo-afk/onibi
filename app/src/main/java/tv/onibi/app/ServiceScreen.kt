@@ -194,6 +194,17 @@ internal abstract class ServiceScreen : BrowsingActivity() {
     }
 
     protected fun LinearLayout.categoryManager(scope: String) {
+        action("Guide coverage by group","live_coverage") {
+            load("Checking saved guide and logo links…",{
+                GuideStore(applicationContext,scope).use { it.coverage() }
+            }) { report ->
+                if (report.isEmpty()) message("Download the channel list first.")
+                else android.app.AlertDialog.Builder(this@ServiceScreen)
+                    .setTitle("Saved guide · now and next 24 hours")
+                    .setItems(report.map { it.label() }.toTypedArray(),null)
+                    .setPositiveButton("Close",null).setOnKeyListener(RemoteGuard()).show()
+            }
+        }
         action("Manage categories","live_categories") {
             load("Reading categories…",{
                 GuideStore(applicationContext,scope).use { it.savedGroups() }

@@ -73,6 +73,8 @@ internal fun MediaRow.withCatalogue(section: String,slot: String,label: String?)
         label=="Popular Movies" || label=="Popular TV Shows" -> "chart/popular"
         slot.endsWith("Recommended") -> "trakt/recommended"
         slot.endsWith("Watchlist") -> "trakt/watchlist"
+        slot=="In Progress" && section=="movies" -> "trakt/progress"
+        slot in setOf("In Progress Episodes","In Progress","Next Episodes") && section=="tv" -> "trakt/$slot"
         slot=="Trending Recent" -> "trakt/trending"
         slot.startsWith("list:") -> "trakt/$slot"
         else -> "shelf/$slot"
@@ -120,9 +122,12 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
     val genre=if (kind=="genre") CatalogueBrands.genre(tag,tv) else null
     val metadata=metadataConnection
     val owner=connectionKey(section)
+    if (kind=="trakt" && category?.id?.substringAfter('/') in setOf("In Progress Episodes","In Progress","Next Episodes","progress") && local.isNotEmpty())
+        return CataloguePager.local(local)
     if (kind=="trakt") return traktList(requireNotNull(category).id.substringAfter('/'),tv,
         trakt.connectionKey() ?: return CataloguePager.local(local))
-    if (query==null && kind !in setOf("genre","chart","calendar","network","provider","decade","year","studio","sort","language","certificate"))
+    if (kind=="related" && (anime || metadata==null || category?.tmdbId==null)) return CataloguePager.local(local)
+    if (query==null && kind !in setOf("related","genre","chart","calendar","network","provider","decade","year","studio","sort","language","certificate"))
         return CataloguePager.local(local)
     if (query!=null && !anime && metadata==null) return CataloguePager.local(local)
     val decade=if (kind=="decade" && !anime && metadata!=null) DecadePages(tag.removeSuffix("s").toInt()) else null

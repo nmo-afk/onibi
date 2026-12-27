@@ -210,6 +210,25 @@ internal class TraktActivity : ServiceScreen() {
                 showTitle(entry)
             }
             browser=ui
+            ui.seasonMenu={ n ->
+                if (season!=n || visibleEpisodes.isEmpty()) ui.open(n,false)
+                else {
+                    val rows=visibleEpisodes.filter { it.season==n && it.released==true }
+                    val done=rows.isNotEmpty() && ui.seasonDone()
+                    val label="Season $n"
+                    android.app.AlertDialog.Builder(this).setTitle(label).setOnKeyListener(RemoteGuard())
+                        .setItems(arrayOf(WatchActions.label(done),"View episodes")) { _,index ->
+                            if (index==1) ui.open(n,true)
+                            else WatchActions.confirm(this,label,done,false,true) {
+                                WatchActions.execute(this,{
+                                    WatchActions.saveTv(applicationContext,t,data.owner,rows,!done,true) {
+                                        runOnUiThread { if (!isDestroyed && season==n && catalogue===data) readSeason(n) }
+                                    }
+                                }) {}
+                            }
+                        }.setNegativeButton("Cancel",null).show()
+                }
+            }
             val restored=restoreSeason?.takeIf { n -> data.seasons.any { it.number==n } }
             ui.display(restored ?: initial,restoreKey.takeIf { restored!=null })
             restoreSeason=null
@@ -261,6 +280,19 @@ internal class TraktActivity : ServiceScreen() {
         val t=episode(line) ?: return
         val options=linkedMapOf<String,()->Unit>()
         if (!line.upcoming) {
+            val owner=catalogue?.owner
+            options[WatchActions.label(line.watched)]={
+                WatchActions.confirm(this,line.code,line.watched,false,false) {
+                    if (episode(line)!=null) WatchActions.execute(this,{
+                        WatchActions.saveTv(applicationContext,t,owner,listOf(t),!line.watched,false) {
+                            runOnUiThread {
+                                if (!isDestroyed && season==t.season && catalogue?.current()==true)
+                                    readSeason(requireNotNull(t.season))
+                            }
+                        }
+                    }) {}
+                }
+            }
             options["Play"]={ openEpisode(line,false) }
             options["Choose a source"]={ openEpisode(line,true) }
         }
@@ -270,9 +302,6 @@ internal class TraktActivity : ServiceScreen() {
             if (info!=null) android.app.AlertDialog.Builder(this).setTitle(info.label)
                 .setMessage(info.overview?.takeIf { it.isNotBlank() } ?: "No season synopsis available.")
                 .setPositiveButton("Close",null).show()
-        }
-        if (client.connected && !line.upcoming && !line.watched) options["Mark watched"]={
-            if (episode(line)!=null) sendChange("watched",t,false)
         }
         android.app.AlertDialog.Builder(this).setTitle(line.code).setOnKeyListener(RemoteGuard())
             .setItems(options.keys.toTypedArray()) { _,i -> options.values.elementAt(i).invoke() }
@@ -286,8 +315,15 @@ internal class TraktActivity : ServiceScreen() {
             selected?.let { showTitle(it) }
             message(result)
         }
-        if (!client.connected) return
-        if (!show) action("Mark watched") { sendChange("watched",t,false) }
+        if (!client.connected || !client.allowed(t,show)) return
+        if (!show) {
+            val done=LocalProgress(this@TraktActivity).finished(t)
+            action(WatchActions.label(done)) {
+                WatchActions.confirm(this@TraktActivity,t.title,done,false,false) {
+                    sendChange(if (done) "unwatched" else "watched",t,false)
+                }
+            }
+        }
         if (!t.series) {
             action("Add to watchlist") { sendChange("add",t,show) }
             action("Remove from watchlist") { sendChange("remove",t,show) }
@@ -297,10 +333,12 @@ internal class TraktActivity : ServiceScreen() {
     private fun sendChange(action: String,t: PlaybackTitle,show: Boolean) {
         val key = client.connectionKey() ?: return
         load("Saving change…",{
-            if (action == "watched") LocalProgress(applicationContext,key).save(t,100,100)
+            if (action=="watched" || action=="unwatched")
+                LocalProgress(applicationContext,key).mark(t,action=="watched")
             SyncQueue(applicationContext,key).submit(action,t,show=show)
         }) { sent ->
             season?.let(::readSeason)
+            if (browser==null && action in setOf("watched","unwatched")) selected?.let(::showTitle)
             if (browser!=null) android.widget.Toast.makeText(this,
                 if (sent) "Saved to Trakt." else "Saved locally. Check pending Trakt changes.",android.widget.Toast.LENGTH_SHORT).show()
             message(if (sent) "Saved to Trakt." else "Saved locally. Review Pending Trakt changes in Settings.")

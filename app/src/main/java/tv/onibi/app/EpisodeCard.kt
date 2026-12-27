@@ -68,6 +68,11 @@ internal fun animeStill(raw: String?): URI? {
     Artwork.address(raw)?.let { return it }
     if (raw==null || raw.length !in 12..512) return null
     val uri=runCatching { URI(raw) }.getOrNull() ?: return null
+    if (uri.host=="artworks.thetvdb.com") return uri.takeIf {
+        it.scheme=="https" && it.port in listOf(-1,443) && it.rawUserInfo==null &&
+            it.rawFragment==null && it.rawQuery==null && it.rawPath==it.normalize().rawPath &&
+            Regex("""/banners/(?:episodes|v4/episode)/[A-Za-z0-9_./-]+\.(?:jpg|jpeg|png|webp)""").matches(it.rawPath)
+    }
     return uri.takeIf {
         it.scheme=="https" && it.host in setOf("img1.ak.crunchyroll.com","img1.crunchyroll.com","imgsrv.crunchyroll.com") &&
             it.port in listOf(-1,443) && it.rawUserInfo==null && it.rawQuery==null && it.rawFragment==null &&

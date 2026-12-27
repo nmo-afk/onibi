@@ -15,6 +15,7 @@ import android.widget.ProgressBar
 internal class CardMarks(context: Context) {
     private val app=context.applicationContext
     private val local=LocalProgress(app)
+    private val decisions=WatchDecisions(app)
     private val display=EpisodeDisplay(app)
     private val films by lazy { index(local.latest(false)) }
     private val episodes by lazy { index(local.latest(true)) }
@@ -53,15 +54,17 @@ internal class CardMarks(context: Context) {
         var percent=m.progressPercent ?: saved?.progressPercent
         var watched=false
         var current=keys.any { it in next }
-        val id=m.id.substringAfter("anilist:","").toIntOrNull()
+        val id=m.anime ?: m.id.substringAfter("anilist:","").toIntOrNull()
+        var freshness=maxOf(m.progressTime ?: 0L,saved?.progressTime ?: 0L)
         if (id!=null) {
-            val entries=anime[id].orEmpty()
+            val entries=anime[id].orEmpty().filter { it.at>=freshness }
             val latest=entries.filter { m.absolute==null || it.number==m.absolute }.maxByOrNull { it.at }
+            freshness=maxOf(freshness,latest?.at ?: 0L)
             val at=m.next ?: saved?.next
             val total=m.total ?: saved?.total
             watched=when {
-                m.absolute!=null -> latest!=null && latest.percent==null
-                m.animeFormat=="MOVIE" -> latest!=null && latest.percent==null
+                m.absolute!=null -> latest?.let { it.percent==null } ?: (at!=null && at>m.absolute)
+                m.animeFormat=="MOVIE" -> latest?.let { it.percent==null } ?: (at!=null && at>1)
                 total!=null && total>0 -> (at!=null && at>total) ||
                     entries.count { it.percent==null && it.number<=total }==total
                 else -> false
@@ -73,10 +76,12 @@ internal class CardMarks(context: Context) {
             val point=keys.firstNotNullOfOrNull { map[it] }
             if (point!=null && (m.imdbId==null || m.imdbId==point.imdbId) &&
                 (m.progressTime ?: 0L)<=(point.updatedAt ?: 0L)) {
+                freshness=maxOf(freshness,point.updatedAt ?: 0L)
                 watched=m.kind!=ItemKind.SHOW && local.finished(point)
                 percent=point.progressPercent
             }
         }
+        decisions[m.copy(progressTime=freshness)]?.let { watched=it; percent=null; current=false }
         return EpisodeLine(m.id,m.episode ?: 1,m.title,m.season,percent=if (watched) null else percent,
             watched=watched,upcoming=m.released==false || m.animeStatus=="NOT_YET_RELEASED",current=current)
             .takeIf { it.state.isNotEmpty() }
@@ -84,6 +89,9 @@ internal class CardMarks(context: Context) {
 
     fun draw(tv: TvStyle,shell: FrameLayout,m: MediaItem) {
         val state=state(m)
+        if (tv.context is BrowsingActivity && m.kind in setOf(ItemKind.MOVIE,ItemKind.EPISODE,ItemKind.SHOW)) {
+            WatchActions.bind(tv.context,shell,m,state?.watched==true)
+        }
         val marker=shell.findViewWithTag<EpisodeMarker>("card:marker")
         val bar=shell.findViewWithTag<ProgressBar>("card:progress")
         if (state==null || !display.markers) marker?.visibility=View.GONE

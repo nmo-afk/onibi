@@ -118,7 +118,7 @@ internal object CloudIndex {
 
 internal object PlayDefaults {
     fun autoplay(series: Boolean,configured: Boolean?,manual: Boolean,released: Boolean?,verified: Boolean): Boolean =
-        !manual && verified && released!=false && (!series || released==true) && (configured ?: series)
+        !manual && verified && released!=false && (!series || released==true) && (configured ?: true)
 }
 
 /** Project only the provider request. The player and tracking always retain the original coordinates. */

@@ -66,7 +66,7 @@ internal class SourceAttempt(fallback: Boolean, limit: Int=4) {
     val canAdvance get() = count<maximum && (count==0 || direct.isNotEmpty())
 
     fun available(choice: StreamChoice, connected: Boolean) =
-        !choice.pending && choice.releasePage==null && choice.animePage==null && choice.verified &&
+        !choice.theatrical && !choice.pending && choice.releasePage==null && choice.animePage==null && choice.verified &&
             (!choice.needsCloud || connected) && choice.resultKey !in tried
 
     fun canFollow(choice: StreamChoice) = canAdvance && direct.isNotEmpty() &&

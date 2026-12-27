@@ -14,16 +14,35 @@ import android.widget.ListView
 
 /** ListView recycles the visible rows. Jumping directly to 1,100 never builds 1,099 buttons. */
 internal class AnimeEpisodeBrowser(
-    private val host: Activity,private val tv: TvStyle,private val guide: AnimeGuide,
+    private val host: Activity,private val tv: TvStyle,private var guide: AnimeGuide,
     private val marks: Map<Int,AnimeMark>,private val focus: Int,
     private val select: (Int)->Unit,private val jump: ()->Unit
 ) {
+    var change: ((Int,Boolean)->Unit)?=null
+    private fun menu(n: Int) {
+        val mark=marks[n]
+        val watched=mark?.done ?: (n<=guide.watched)
+        if (change==null || n>guide.last) return jump()
+        android.app.AlertDialog.Builder(host).setTitle("Episode $n").setOnKeyListener(RemoteGuard())
+            .setItems(arrayOf(WatchActions.label(watched),"Play","Jump to episode")) { _,index ->
+                when(index) {
+                    0 -> WatchActions.confirm(host,"Episode $n",watched,true,false) { change?.invoke(n,!watched) }
+                    1 -> select(n)
+                    else -> jump()
+                }
+            }.setNegativeButton("Cancel",null).show()
+    }
     private val options=EpisodeDisplay(host)
     private val current = guide.focus(marks)
     private val count = guide.rows(marks,focus)
     private val list = ListView(host)
     val selected get() = (list.selectedItemPosition+1).takeIf { it in 1..count } ?: focus
 
+    fun details(updated: AnimeGuide) {
+        if (updated.entry.id!=guide.entry.id || !list.isAttachedToWindow) return
+        guide=updated
+        (list.adapter as? BaseAdapter)?.notifyDataSetChanged()
+    }
     fun display() {
         val root = tv.column().apply {
             setBackgroundColor(tv.background)
@@ -71,23 +90,24 @@ internal class AnimeEpisodeBrowser(
                     val mark=marks[n]
                     val percent=mark?.percent
                     val title=guide.names[n] ?: "Episode $n"
-                    val watched=percent==null && n<=guide.last && (mark?.done==true || n<=guide.watched)
-                    row.bind(EpisodeLine("anilist/${item.id}/$n",n,title,still=guide.pictures[n],
+                    val watched=percent==null && n<=guide.last && (mark?.done ?: (n<=guide.watched))
+                    row.bind(EpisodeLine("anilist/${item.id}/$n",n,title,plot=guide.plots[n],still=guide.pictures[n],
                         fallback=item.backdropUrl ?: item.posterUrl,percent=percent,watched=watched,
                         current=n==current && n<=guide.last && !watched,upcoming=n>guide.last))
                     return row
                 }
             }
             setOnItemClickListener { _,_,pos,_ -> select(pos+1) }
+            setOnItemLongClickListener { _,_,pos,_ -> menu(pos+1); true }
             setOnKeyListener { _,code,event ->
                 if (code==KeyEvent.KEYCODE_MENU) {
-                    if (event.action==KeyEvent.ACTION_UP) jump()
+                    if (event.action==KeyEvent.ACTION_UP) menu(selected)
                     true
                 } else false
             }
         }
         root.addView(list,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
-        root.addView(tv.label("Select to open   ·   Menu to jump   ·   Back to return",13,tv.muted),
+        root.addView(tv.label("Select to open   ·   Menu for options   ·   Back to return",13,tv.muted),
             tv.wrap().apply { topMargin=tv.dp(8) })
         host.setContentView(root)
         center(focus)

@@ -150,7 +150,7 @@ internal class TvEpisodes(
         val lines=rows.map { t ->
             val number=requireNotNull(t.episode)
             val percent=progress.read(t)
-            val watched=t.released!=false && percent==null && (progress.finished(t) || (n to number) in history.watched)
+            val watched=t.released!=false && percent==null && (progress.decision(t) ?: (progress.finished(t) || (n to number) in history.watched))
             EpisodeLine(t.providerId,number,t.title,n,t.overview,t.still,poster,
                 percent=percent,watched=watched,upcoming=t.released==false)
         }

@@ -80,7 +80,11 @@ class MainActivity : BrowsingActivity() {
         }
     }
     private var liveGroup = Guide.ALL
-    private data class ShelfSnapshot(val connection: String, val fetchedAt: Long, val contents: ConnectedShelves)
+    private data class ShelfSnapshot(val connection: String, val fetchedAt: Long, val contents: ConnectedShelves,val activity: Long)
+    private val onActivityChanged: (Boolean)->Unit = { anime ->
+        if (hasWindowFocus() && page==Page.Home && anime==(section.id=="anime-otaku"))
+            window.decorView.post { if (!isDestroyed && hasWindowFocus()) refreshShelves() }
+    }
     private val shelfLoader by lazy { ConnectedShelfLoader(applicationContext) }
     private val shelfThread = Executors.newSingleThreadExecutor()
     private val metadataThread = Executors.newSingleThreadExecutor()
@@ -93,7 +97,7 @@ class MainActivity : BrowsingActivity() {
     private var homeSpotlight: HomeSpotlight? = null
     private var updateHome: (() -> Unit)? = null
     private var homeCards: List<List<View>> = emptyList()
-    private var preferredColumn: Int? = null
+    private var restartRow = -1
     private var direction = 1
     private var remoteGeneration = 0
     private var currentConnection: String? = null
@@ -133,6 +137,7 @@ class MainActivity : BrowsingActivity() {
     override fun onResume() {
         super.onResume()
         BrowsePerformance.observe(window)
+        ShelfChanges.listener=onActivityChanged
         marks=CardMarks(this).also { it.update(accountShelves()) }
         reminderHandler.post(due)
         val revision = HomeLayout(this).revision
@@ -162,6 +167,7 @@ class MainActivity : BrowsingActivity() {
     }
 
     override fun onPause() {
+        if (ShelfChanges.listener===onActivityChanged) ShelfChanges.listener=null
         reminderHandler.removeCallbacks(due)
         BrowsePerformance.stop(window)
         TmdbArtworkView.cancelPrefetch()
@@ -195,7 +201,6 @@ class MainActivity : BrowsingActivity() {
         val previous = backStack.removeLastOrNull()
         if (previous == null) {
             if (page==Page.Home && shelfFocus()!=null) {
-                preferredColumn=null
                 focusViews["nav:${section.id}"]?.requestFocus()
                 return
             }
@@ -274,7 +279,6 @@ class MainActivity : BrowsingActivity() {
         }
         section = next
         currentConnection = shelfLoader.connectionKey(section.id)
-        preferredColumn = null
         clearArtworkRequests()
         pageRequest?.cancel(true)
         backStack.clear()
@@ -304,7 +308,11 @@ class MainActivity : BrowsingActivity() {
         }
         val snapshot = shelves[id]?.takeIf { it.connection == connection }
         val refreshAfter = if (id in loadFailures) 20_000L else 120_000L
-        if (!force && snapshot != null && SystemClock.elapsedRealtime() - snapshot.fetchedAt < refreshAfter) return
+        val activity=ShelfChanges.version(id)
+        val fresh=snapshot!=null && SystemClock.elapsedRealtime()-snapshot.fetchedAt<refreshAfter
+        val personalOnly=!force && snapshot!=null && id !in loadFailures &&
+            snapshot.activity!=activity && SystemClock.elapsedRealtime()-snapshot.fetchedAt<1_800_000L
+        if (!force && fresh && !personalOnly) return
         if (requestedSection == (id to connection) && shelfRequest?.isDone == false) return
         shelfRequest?.cancel(true)
         requestedSection = id to connection
@@ -335,15 +343,16 @@ class MainActivity : BrowsingActivity() {
                         if (result.incomplete || result.spotlight==null) loadFailures.add(id) else loadFailures.remove(id)
                     }
                     if (result.spotlight != null) {
-                        val stamp = if (complete) SystemClock.elapsedRealtime() else -120_000L
-                        shelves[id] = ShelfSnapshot(connection, stamp, result)
+                        val stamp = if (!complete) -120_000L else if (personalOnly) requireNotNull(snapshot).fetchedAt else SystemClock.elapsedRealtime()
+                        shelves[id] = ShelfSnapshot(connection, stamp, result,activity)
+                        if (complete && activity!=ShelfChanges.version(id) && section.id==id) screen.post { refreshShelves() }
                     }
                     if (page == Page.Home && section.id == id && connection == currentConnection) updateHome?.invoke()
                 }
             }
             try {
-                val data = shelfLoader.fetch(id, snapshot?.contents) { deliver(it, false) }
-                deliver(data, true)
+                val data = shelfLoader.fetch(id, snapshot?.contents,personalOnly) { if (!personalOnly) deliver(it, false) }
+                deliver(shelfLoader.local(id,data), true)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } catch (_: Exception) {
@@ -352,8 +361,11 @@ class MainActivity : BrowsingActivity() {
         }
     }
 
+    private fun focusedCard(): View? = currentFocus ?: screen.findFocus()
+        ?: homeCards.firstNotNullOfOrNull { row -> row.firstOrNull { it.isFocused } }
+
     private fun shelfFocus(): ShelfFocus? {
-        val focused = currentFocus ?: return null
+        val focused = focusedCard() ?: return null
         val row = homeCards.indexOfFirst { focused in it }
         if (row < 0) return null
         return ShelfFocus(focused.tag as String, row, homeCards[row].indexOf(focused))
@@ -365,7 +377,7 @@ class MainActivity : BrowsingActivity() {
         return focusViews[key]
     }
 
-    private fun library(page: String = "") {
+    internal fun library(page: String = "") {
         startActivity(Intent(this,MediaHubActivity::class.java).putExtra("page",page)
             .putExtra("section",section.id.takeIf { page in listOf("continue","later","next","history") }))
     }
@@ -417,30 +429,26 @@ class MainActivity : BrowsingActivity() {
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                         BrowsePerformance.frames.press(SystemClock.uptimeMillis())
                         direction = if (event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1
-                        preferredColumn = null
                     }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                         BrowsePerformance.frames.press(SystemClock.uptimeMillis())
                         val focus = shelfFocus()
                         if (focus != null) {
                             val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
-                            val column = preferredColumn ?: focus.column
                             var dest = focus.row + step
                             while (dest in homeCards.indices && homeCards[dest].isEmpty()) dest += step
-                            val next = homeCards.getOrNull(dest)
-                            if (next != null) {
-                                preferredColumn = column
-                                next[minOf(column, next.lastIndex)].requestFocus()
+                            if (dest in homeCards.indices) {
+                                restartRow=dest
+                                try { updateHome?.invoke() } finally { restartRow=-1 }
+                                homeCards.getOrNull(dest)?.firstOrNull()?.requestFocus()
                                 return true
                             }
-                            preferredColumn = null
                             if (step < 0) {
                                 val button = currentFocus?.nextFocusUpId
                                 if (button != null) screen.findViewById<View>(button)?.requestFocus()
                             }
                             return true
                         }
-                        preferredColumn = null
                     }
                 }
             }
@@ -703,11 +711,13 @@ class MainActivity : BrowsingActivity() {
             }
         }
 
+        var seedKey: Pair<String?,Long>?=null
+        var seeds=emptyList<Watched>()
         updateHome = {
             val data = accountShelves()
             marks.update(data)
             val saved = shelfFocus()
-            val focus = currentFocus
+            val focus = focusedCard()
             val waiting = loading()
             hero.action.text = if (waiting) "Loading…" else if (data?.spotlight == null) "Connections" else "Details"
             status.text = when {
@@ -728,7 +738,12 @@ class MainActivity : BrowsingActivity() {
                     else -> data.homeRow(widget,section.id)?.let { row ->
                         if (widget.title.startsWith("Random Because You Watched")) {
                             val active = data.rows[if (section.id=="tv") "In Progress Episodes" else "In Progress"].orEmpty()
-                            personalised(row,ViewingHistory(this).recent(section.id=="tv"),active.mapNotNull { it.tmdbId }.toSet())
+                            val version=currentConnection to ShelfChanges.version(section.id)
+                            if (seedKey!=version) {
+                                seeds=ViewingHistory(this).recent(section.id=="tv")
+                                seedKey=version
+                            }
+                            personalised(row,seeds,active.mapNotNull { it.tmdbId }.toSet())
                         } else row
                     }
                 }
@@ -738,7 +753,7 @@ class MainActivity : BrowsingActivity() {
                 fullRows[index]=all
                 val anchor=if (saved?.row==index) moveTo ?: media[focus]?.let { "$key:${it.id}" } else null
                 val target=if (anchor==null) -1 else all.indexOfFirst { "$key:${it.id}"==anchor }
-                val start=shelfWindowStart(all.size,offsets[index],target)
+                val start=if (restartRow==index) 0 else shelfWindowStart(all.size,offsets[index],target)
                 val next=if (all.size<=SHELF_WINDOW) full else full?.copy(items=all.subList(start,minOf(all.size,start+SHELF_WINDOW)))
                 if (next==boundRows[index] && totals[index]==all.size && start==offsets[index]) continue
                 offsets[index]=start
@@ -755,10 +770,10 @@ class MainActivity : BrowsingActivity() {
                         newCards.forEachIndexed { column, card ->
                             val entry = next.items[column]
                             media[card] = entry
-                            if (all.size>SHELF_WINDOW) card.setOnKeyListener { _,code,event ->
+                            if (all.isNotEmpty()) card.setOnKeyListener { _,code,event ->
                                 if (event.action!=KeyEvent.ACTION_DOWN || homeSpotlight!==hero) return@setOnKeyListener false
                                 val destination=when {
-                                    code==KeyEvent.KEYCODE_DPAD_RIGHT && column==next.items.lastIndex -> start+column+1
+                                    code==KeyEvent.KEYCODE_DPAD_RIGHT && column==next.items.lastIndex -> (start+column+1)%all.size
                                     code==KeyEvent.KEYCODE_DPAD_LEFT && column==0 -> start-1
                                     else -> return@setOnKeyListener false
                                 }
@@ -834,7 +849,6 @@ class MainActivity : BrowsingActivity() {
                 val row=available.getOrNull(i)
                 if (row==null) startActivity(Intent(this,HomeRowsActivity::class.java))
                 else {
-                    preferredColumn=null
                     homeCards.getOrNull(row)?.firstOrNull()?.requestFocus()
                 }
             }.setNegativeButton("Back",null).show()
@@ -1081,7 +1095,8 @@ class MainActivity : BrowsingActivity() {
             content.addView(save,tv.wrap().apply { topMargin=tv.dp(8) })
             rows += listOf(save)
         }
-        if (item.fromAccount && playable!=null && TraktClient(this).connected) {
+        if (item.fromAccount && playable!=null && !anime && TraktClient(this).connected &&
+            TraktClient(this).allowed(playable,item.kind==ItemKind.SHOW)) {
             val bar = tv.row()
             val actions = mutableListOf<View>()
             fun trakt(label: String,change: String) {
@@ -1137,7 +1152,7 @@ class MainActivity : BrowsingActivity() {
             .filter { related -> related.id != item.id && related.tags.any(item.tags::contains) }
         if (related.isNotEmpty()) {
             val more=MediaItem("related/${item.id}","View all","Related titles","Browse titles with similar genres",
-                ItemKind.CATEGORY,item.tags)
+                ItemKind.CATEGORY,item.tags,tmdbId=item.tmdbId)
             rows += mediaRow(content, "Related titles", related+more, RowStyle.LANDSCAPE, "related")
         }
         return feature.action
@@ -1147,8 +1162,8 @@ class MainActivity : BrowsingActivity() {
         val item=current.item
         heading(content,if (item.title=="View all") item.subtitle else item.title,item.description)
         return wall(content,rows,current,current.wall) {
-            val local=if (item.id.startsWith("shelf/")) {
-                val name=item.id.substringAfter('/')
+            val local=if (item.id.startsWith("shelf/") || item.id.startsWith("trakt/")) {
+                val name=item.tags.firstOrNull() ?: item.id.substringAfter('/')
                 val data=accountShelves()
                 data?.homeRow(MediaRow(name,RowStyle.POSTER,emptyList()),section.id)?.items.orEmpty()
             } else if (item.id.startsWith("related/")) {
@@ -1503,6 +1518,10 @@ class MainActivity : BrowsingActivity() {
             addRow(navigation)
             rows.forEach(::addRow)
             apply()
+            if (page !is Page.Category && page !is Page.Search) for (row in rows) {
+                if (row.size>1 && row.first().parent?.parent is PosterShelf)
+                    row.last().nextFocusRightId=row.first().id
+            }
         }
         val activeNav = focusViews[if (page == Page.Live) "nav:live" else "nav:${section.id}"]
         if (activeNav != null && rows.isNotEmpty()) {

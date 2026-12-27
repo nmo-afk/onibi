@@ -33,7 +33,7 @@ abstract class BrowsingActivity : Activity() {
     }
 
     final override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        saver.key(event) || dispatchBrowseKey(event)
+        saver.key(event) || WatchActions.menu(currentFocus,event) || dispatchBrowseKey(event)
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
         saver.pointer(event) || super.dispatchTouchEvent(event)

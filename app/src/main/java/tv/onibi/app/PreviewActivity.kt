@@ -196,7 +196,7 @@ class PreviewActivity : Activity() {
                     else null
                 intent.getStringExtra("source_hash")?.let { SourceMemory(this@PreviewActivity).remember(title,it,
                     intent.getStringExtra("winning_provider"),working) }
-                ViewingHistory(this@PreviewActivity).record(title.series,intent)
+                if (!animeSession && tracker.allowed(title)) ViewingHistory(this@PreviewActivity).record(title.series,intent)
             }
             if (nativeAnime!=null && !remembered && viewingMs>=10_000 && animeProgress.current() &&
                 intent.getStringExtra("anime_scope")==animeProgress.scope && intent.getBooleanExtra("learn_pack",false)) {
@@ -213,16 +213,49 @@ class PreviewActivity : Activity() {
             panel.postDelayed(this,1000)
         }
     }
+    private val animeSession get()=animeId!=null || intent.getBooleanExtra("anime_playback",false)
+    private var sentStart=false
+    private var sentFinish=false
+    private fun syncAnime(active: Player) {
+        val id=animeId ?: return
+        val n=animeNumber ?: if (trackedTitle?.series==false) 1 else return
+        if (n !in 1..10000 || !animeProgress.current() || nativeAnime!=null &&
+            intent.getStringExtra("anime_scope")!=animeProgress.scope) return
+        if (trackedTitle?.let { !AnimeBinding.permits(this,it) || !progressStore.sameViewer() }==true) return
+        val movie=!isEpisode
+        animeProgress.save(id,n,active.currentPosition,active.duration,
+            intent.getStringExtra("anime_heading") ?: sourceOptions.getString("title"),movie)
+        val viewer=episodeViewer
+        val finished=active.currentPosition.toDouble()/active.duration>=0.95
+        if (sentFinish || !finished && (sentStart || viewingMs<10_000)) return
+        sentStart=true
+        sentFinish=finished
+        // Publish the first position and completion even when the network is offline.
+        ShelfChanges.changed(true)
+        if (viewer==null) return
+        val app=applicationContext
+        val profile=animeProgress
+        trackerQueue.execute {
+            if (!profile.current()) return@execute
+            try {
+                AniListClient(app).syncEpisode(id,n,viewer,if (finished) "finish" else "start")
+                ShelfChanges.changed(true)
+            } catch (e: Exception) {
+                if (profile.current()) android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (profile.current()) android.widget.Toast.makeText(app,
+                        "Saved locally. "+(if (e is ServiceError) e.message else "Check AniList before retrying."),
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun checkpoint(active: Player) {
         if (!rendered || active.duration <= 0 || viewingMs < 1_000) return
         if (lastSavedPosition==active.currentPosition) return
         lastSavedPosition=active.currentPosition
         trackedTitle?.let { progressStore.save(it,active.currentPosition,active.duration) }
-        nativeAnime?.let { id ->
-            if (intent.getStringExtra("anime_scope")==animeProgress.scope)
-                animeProgress.save(id,nativeNumber,active.currentPosition,active.duration,
-                    sourceOptions.getString("title"),sourceOptions.getInt("anime_number",0)==0)
-        }
+        if (animeSession) syncAnime(active)
     }
 
     private fun observePlaying() {
@@ -327,7 +360,7 @@ class PreviewActivity : Activity() {
         accountKey
         if (intent.hasExtra("anime_number")) progressStore.captureAnimeViewer()
         episodeState=retained?.episodeState ?: EpisodeState()
-        if (isEpisode && animeId!=null) episodeViewer=AniListClient(applicationContext).connectionKey()
+        if (animeId!=null) episodeViewer=AniListClient(applicationContext).connectionKey()
         savedInstanceState?.getString("next_choice")?.let { saved ->
             episodeState.choice=EndChoice.values().firstOrNull { it.name==saved } ?: EndChoice.DEFAULT
         }
@@ -377,6 +410,20 @@ class PreviewActivity : Activity() {
             isFocusableInTouchMode=true
         }
         root.addView(playerView, FrameLayout.LayoutParams(-1, -1))
+        val captions=getSharedPreferences("track_defaults",MODE_PRIVATE)
+        fun style(view: androidx.media3.ui.SubtitleView) {
+            val size=listOf(.029f,.035f,.042f,.05f)[captions.getInt("caption_size",1).coerceIn(0,3)]
+            val shade=listOf(0,125,204,255)[captions.getInt("caption_shade",2).coerceIn(0,3)]
+            val ink=if (captions.getBoolean("warm_text",true)) 0xfffff2d7.toInt() else Color.WHITE
+            view.setApplyEmbeddedStyles(false)
+            view.setFractionalTextSize(size)
+            view.setBottomPaddingFraction(.055f)
+            view.setStyle(androidx.media3.ui.CaptionStyleCompat(ink,Color.argb(shade,0,0,0),
+                Color.TRANSPARENT,androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,Color.BLACK,Typeface.DEFAULT))
+        }
+        playerView.subtitleView?.let(::style)
+        extraCaptions=androidx.media3.ui.SubtitleView(this).apply { style(this) }
+        root.addView(extraCaptions,FrameLayout.LayoutParams(-1,-1))
         val tv=TvStyle(this)
         panel=tv.column().apply {
             setPadding(dp(36),dp(55),dp(36),dp(16))
@@ -691,6 +738,7 @@ class PreviewActivity : Activity() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (session !== player) return
+                if (playbackState==Player.STATE_READY) checkCaptions(session)
                 if (playbackState==Player.STATE_READY && preparedMs==null) preparedMs=(SystemClock.elapsedRealtime()-openedAt).coerceAtLeast(0)
                 if (playbackState == Player.STATE_ENDED) {
                     pauseTracking(session)
@@ -848,6 +896,8 @@ class PreviewActivity : Activity() {
             streamToken?.let { PlaySession.release(it) }
             intent.getStringExtra("lineup")?.let { LiveLineups.forget(it) }
         }
+        captionWork?.cancel(true)
+        if (::extraCaptions.isInitialized) extraCaptions.removeCallbacks(captionTick)
         guideWorker.shutdownNow()
         super.onDestroy()
     }
@@ -855,6 +905,8 @@ class PreviewActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground=true
+        if (downloaded.isNotEmpty()) captionTick.run()
+        player?.takeIf { it.playbackState==Player.STATE_READY }?.let(::checkCaptions)
         scheduleEpisode()
     }
 
@@ -948,7 +1000,8 @@ class PreviewActivity : Activity() {
         val viewer=episodeViewer
         val account=accountKey
         val label=heading.text.toString()
-        val mal=sourceOptions.getInt("search_mal",0).takeIf { it>0 }
+        val mal=intent.getIntExtra("timing_mal",0).takeIf { it>0 }
+            ?: sourceOptions.getInt("search_mal",0).takeIf { it>0 }
         val nextNumber=sourceOptions.getInt("anilist_next",0).takeIf { sourceOptions.containsKey("anilist_next") }
         val episodeName=sourceOptions.getString("next_name")
         episodeJob=guideWorker.submit {
@@ -1108,12 +1161,7 @@ class PreviewActivity : Activity() {
         val entry = trackedTitle ?: return false
         val client = tracker
         val key = accountKey ?: return false
-        if (!AnimeBinding.permits(this,entry) || (entry.absolute!=null && !progressStore.sameViewer())) return false
-        // Retain the canonical TV route for explicitly confirmed seasons. Automatic
-        // mappings still require corroborating TVDB coordinates before scrobbling.
-        if (entry.series && entry.absolute!=null &&
-            (entry.tvdbSeason!=entry.season || entry.tvdbEpisode!=entry.episode) &&
-            entry.anime?.let { AnimeBinding.get(this,it)?.token }!=entry.mapping) return false
+        if (animeSession || !entry.forTrakt) return false
         val duration = session.duration
         if (duration <= 0) return false
         val progress = session.currentPosition * 100.0 / duration.toDouble()
@@ -1360,7 +1408,9 @@ class PreviewActivity : Activity() {
                 if (code==KeyEvent.KEYCODE_MEDIA_PAUSE) playWhenReady=false
                 if (code==KeyEvent.KEYCODE_MEDIA_PLAY) playWhenReady=true
             }
-            code==KeyEvent.KEYCODE_DPAD_DOWN || (live && code==KeyEvent.KEYCODE_MENU && !controlsOpen) -> openControls(active)
+            code in setOf(KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_BUTTON_A,KeyEvent.KEYCODE_DPAD_DOWN) ||
+                (live && code==KeyEvent.KEYCODE_MENU && !controlsOpen) -> openControls(active)
             code==KeyEvent.KEYCODE_MENU -> chooseTracks(active)
             forward || rewind -> jump(active,forward,event.eventTime,event.repeatCount>0)
             code==KeyEvent.KEYCODE_MEDIA_PAUSE -> pauseForControls(active)
@@ -1550,6 +1600,52 @@ class PreviewActivity : Activity() {
         }
     }
 
+    private lateinit var extraCaptions: androidx.media3.ui.SubtitleView
+    private var captionsRequested=false
+    private var captionWork: java.util.concurrent.Future<*>?=null
+    private var downloaded=emptyList<SubLine>()
+    private var captionDisabled=false
+    private var lastLine: SubLine?=null
+    private val captionTick=object : Runnable {
+        override fun run() {
+            extraCaptions.removeCallbacks(this)
+            val session=player
+            val position=session?.currentPosition ?: -1L
+            val match=downloaded.binarySearchBy(position) { it.start }
+            val line=downloaded.getOrNull(if (match<0) -match-2 else match)
+                ?.takeIf { !captionDisabled && position<it.end && session!=null && externalText==null &&
+                    !session.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT) }
+            if (lastLine!=line) {
+                lastLine=line
+                extraCaptions.setCues(if (line==null) emptyList() else
+                    listOf(androidx.media3.common.text.Cue.Builder().setText(line.text).build()))
+            }
+            if (!captionDisabled && downloaded.isNotEmpty() && foreground && session!=null)
+                extraCaptions.postDelayed(this,if (session.isPlaying) 125L else 500L)
+        }
+    }
+    private fun checkCaptions(session: Player) {
+        val t=trackedTitle ?: return
+        if (live || captionsRequested || animeSession || !t.forTrakt || externalText!=null || captionDisabled ||
+            session.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT)) return
+        val prefs=getSharedPreferences("track_defaults",MODE_PRIVATE)
+        val languages=PlaybackPreferences.textOrder(this)
+        if (prefs.getString("mode","preferred")!="preferred" || !prefs.getBoolean("external_auto",true) ||
+            languages.isEmpty() || C.TRACK_TYPE_TEXT in session.trackSelectionParameters.disabledTrackTypes) return
+        val service=OpenSubtitles(applicationContext)
+        if (!service.connected()) return
+        captionsRequested=true
+        // No extra prepare, seek, file probe or second media connection, including on TorBox.
+        captionWork=captionWorker.submit {
+            val lines=runCatching { service.fetch(t,languages) }.getOrDefault(emptyList())
+            if (lines.isNotEmpty() && !Thread.currentThread().isInterrupted) runOnUiThread {
+                if (isDestroyed || isFinishing || externalText!=null || !service.connected()) return@runOnUiThread
+                downloaded=lines
+                captionTick.run()
+            }
+        }
+    }
+
     private fun enableText(active: Player) {
         active.trackSelectionParameters = active.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,false)
@@ -1614,6 +1710,7 @@ class PreviewActivity : Activity() {
                     .clearOverridesOfType(type)
                     .setTrackTypeDisabled(type, disabled)
                 if (type==C.TRACK_TYPE_AUDIO) manualAudio=override!=null
+                else { captionDisabled=disabled || override!=null; captionTick.run() }
                 if (override != null) parameters.setOverrideForType(override)
                 active.trackSelectionParameters = parameters.build()
                 if (type==C.TRACK_TYPE_AUDIO && override==null) PreferredAudio.select(active,spokenOrder)
@@ -1643,7 +1740,7 @@ class PreviewActivity : Activity() {
             val label = if (audio) "Audio" else "Subtitles"
             if (section!=null && section!=label) continue
             val groups = active.currentTracks.groups.filter { it.type == type }
-            if (groups.none { it.isSupported }) continue
+            if (groups.none { it.isSupported } && (audio || downloaded.isEmpty())) continue
             add(type, "$label  ·  Automatic")
             if (!audio) add(type, "$label  ·  Off", disabled = true)
             var count = 0
@@ -1719,6 +1816,7 @@ class PreviewActivity : Activity() {
         private val retryKeys = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_A,
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        private val captionWorker=Executors.newSingleThreadExecutor()
         private val trackerQueue = Executors.newSingleThreadExecutor()
         private val playbackKeys = setOf(
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,

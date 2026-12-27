@@ -8,7 +8,7 @@ import java.time.LocalDate
 
 internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String,
     val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null, val romaji: String?=null, val malId: Int?=null,
-    val year: Int?=null,val airingAt: Long?=null,val format: String?=null,val status: String?=null,val studios: Map<Int,String> = emptyMap())
+    val year: Int?=null,val airingAt: Long?=null,val format: String?=null,val status: String?=null,val studios: Map<Int,String> = emptyMap(),val progressAt: Long?=null)
 
 internal class AniListClient(context: Context,private val publicQuery: ((String,JSONObject)->JSONObject)?=null) {
     private val secrets = OnibiSecrets(context)
@@ -38,7 +38,7 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
         val profile = secrets.read(CONNECTION)?.let(::JSONObject)
         if (profile?.getInt("id")?.toString()!=viewer) throw ServiceError("AniList account changed.")
         val account = if (viewer==null) "" else "Viewer { id }"
-        val progress = if (viewer==null) "" else "mediaListEntry { progress }"
+        val progress = if (viewer==null) "" else "mediaListEntry { progress updatedAt }"
         val document = """
             query (${'$'}id: Int!) {
                 $account
@@ -61,32 +61,20 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
             ?.takeIf { it in 0..10000 } else null
         val episodes=media.optJSONArray("streamingEpisodes")
         val names=AnimeGuide.labels(episodes)
-        return AnimeGuide(title.copy(next=watched?.plus(1)),names,true,AnimeGuide.thumbnails(episodes,names))
+        val at=media.optJSONObject("mediaListEntry")?.optLong("updatedAt")?.takeIf { it>0 }?.times(1000L)
+        return AnimeGuide(title.copy(next=watched?.plus(1),progressAt=at),names,true,AnimeGuide.thumbnails(episodes,names))
     }
 
-    /** Explicit action only. Re-read progress and numbering before writing to an existing list. */
     fun markThrough(id: Int,episode: Int,owner: String) {
-        val profile = secrets.read(CONNECTION)?.let(::JSONObject) ?: throw ServiceError("Connect AniList first.")
-        if (owner != profile.getInt("id").toString() || id<=0 || episode<=0) throw ServiceError("Review the AniList account and title.")
-        val token = profile.getString("token")
-        val document = "query(\$id:Int!){Viewer{id} Media(id:\$id,type:ANIME){id episodes nextAiringEpisode{episode} mediaListEntry{id status progress}}}"
-        val data = query(document,JSONObject().put("id",id),token)
-        val media = data.optJSONObject("Media") ?: throw ServiceError("AniList could not confirm the series.")
-        val entry = media.optJSONObject("mediaListEntry") ?: throw ServiceError("Add this anime to your AniList list first.")
-        val count = media.optInt("episodes")
-        val next = media.optJSONObject("nextAiringEpisode")?.optInt("episode") ?: 0
-        if (data.optJSONObject("Viewer")?.optInt("id")?.toString()!=owner || media.optInt("id")!=id ||
-            (count>0 && episode>count) || (next>0 && episode>=next) || entry.optInt("id")<=0 || !entry.has("progress"))
-            throw ServiceError("AniList could not confirm the account or episode.")
-        if (entry.optInt("progress") >= episode) throw ServiceError("AniList is already at or beyond this episode.")
-        if (entry.optString("status") in listOf("COMPLETED","DROPPED"))
-            throw ServiceError("Review this list status on AniList before updating.")
-        if (Thread.currentThread().isInterrupted || connectionKey()!=owner) throw ServiceError("Update cancelled.")
-        val args = JSONObject().put("entry",entry.getInt("id")).put("n",episode)
-        val mutation = "mutation(\$entry:Int!,\$n:Int!){SaveMediaListEntry(id:\$entry,progress:\$n){id progress}}"
-        val saved = query(mutation,args,token).optJSONObject("SaveMediaListEntry")
-        if (saved?.optInt("id")!=entry.getInt("id") || saved.optInt("progress")!=episode)
-            throw ServiceError("Update unconfirmed. Check AniList before retrying.")
+        syncEpisode(id,episode,owner,"watched")
+        ShelfChanges.changed(true)
+    }
+
+    fun syncEpisode(id: Int,episode: Int,owner: String,operation: String): Int {
+        val profile=secrets.read(CONNECTION)?.let(::JSONObject) ?: throw ServiceError("Connect AniList first.")
+        if (profile.getInt("id").toString()!=owner) throw ServiceError("AniList account changed.")
+        val token=profile.getString("token")
+        return AnimeTracking(::connectionKey) { doc,args -> query(doc,args,token) }.sync(owner,id,episode,operation)
     }
 
     fun list(row: String,page: Int=1,limit: Int=20,more: (Boolean)->Unit={}): List<AnimeTitle> {
@@ -116,7 +104,7 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
               Page(page: $page, perPage: $limit) {
                 pageInfo { hasNextPage }
                 mediaList(userId: ${'$'}id, type: ANIME, status: ${'$'}status, sort: UPDATED_TIME_DESC) {
-                  progress media {
+                  progress updatedAt media {
                     id idMal format status title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult studios(isMain: true) { nodes { id name } }
                     nextAiringEpisode { episode airingAt }
                   }
@@ -138,7 +126,8 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
             ) return@mapNotNull null
             val detail = if (row == "Next Up") "Next episode ${progress + 1}"
                 else if (total > 0) "$progress / $total episodes" else "$progress episodes watched"
-            entry(media, detail)?.copy(next=progress+1)
+            entry(media, detail)?.copy(next=progress+1,
+                progressAt=record.optLong("updatedAt").takeIf { it>0 }?.times(1000L))
         }
     }
 
@@ -325,7 +314,10 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
             JSONObject().put("query", source).put("variables", variables).toString()
         )
         if (response.code !in 200..299) throw ServiceError("AniList couldn’t complete the request.")
-        return JSONObject(response.body).optJSONObject("data")
+        val result=JSONObject(response.body)
+        if ((result.optJSONArray("errors")?.length() ?: 0)>0)
+            throw ServiceError("AniList rejected the request. Check your connection and access token.")
+        return result.optJSONObject("data")
             ?: throw ServiceError("AniList didn’t return the requested list.")
     }
 

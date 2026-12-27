@@ -249,6 +249,8 @@ internal class TmdbClient(
             require(query.isNotBlank() && query.length<=200)
             params+="query="+OnibiHttp.encode(query.trim())
             if (token==null) "/search/multi" else "/search/$type"
+        } else if (category?.id?.startsWith("related/")==true && category.tmdbId!=null) {
+            "/$type/${category.tmdbId}/recommendations"
         } else if (category?.id=="chart/trending") {
             "/trending/$type/week"
         } else {

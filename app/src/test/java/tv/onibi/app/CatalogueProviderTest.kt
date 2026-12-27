@@ -16,6 +16,7 @@ internal class CatalogueProviderTest {
 
     @Test fun eachNetworkAndStudioUsesItsOwnTraktIdAndPaginationHeaders() {
         val names=CatalogueBrands.networks(emptySequence()).map { it.title }
+        fun networkKey(name: String)=OnibiHttp.encode(if (name=="ITV1") "ITV" else name)
         val directory=names.mapIndexed { i,name -> """{"name":"$name","ids":{"trakt":${i+10}}}""" }.joinToString(",","[","]")
         val paths=mutableListOf<String>()
         val client=TraktClient(app) { request ->
@@ -24,32 +25,58 @@ internal class CatalogueProviderTest {
                 request=="networks" -> OnibiHttp.Response(200,directory)
                 request.endsWith("/studios") -> OnibiHttp.Response(200,"""[{"name":"Fixture","ids":{"trakt":117}}]""")
                 else -> {
-                    val network=request.substringAfter("network_ids=","").substringBefore('&').toIntOrNull()
-                    val name=network?.let { names[it-10] }.orEmpty()
+                    val name=names.firstOrNull { "networks=${networkKey(it)}&" in request }.orEmpty()
                     OnibiHttp.Response(200,"""[{"title":"Title","network":"$name","ids":{"imdb":"tt1234567","tmdb":28},
                         "images":{"poster":["image.tmdb.org/t/p/w500/test.jpg"]}}]""",
                         pageNumber=2,pageCount=3,pageLimit=49)
                 }
             }
         }
-        for ((i,name) in names.withIndex()) {
+        for (name in names) {
             val (items,more)=client.networkPage(name,2)
-            assertTrue("network_ids=${i+10}&" in paths.last())
+            assertTrue(paths.last().startsWith("shows/watched/all?networks=${networkKey(name)}&"))
             assertTrue("page=2&limit=49" in paths.last())
             assertEquals(name,items.single().network)
             assertEquals("https://image.tmdb.org/t/p/w500/test.jpg",items.single().poster)
             assertTrue(more)
         }
-        assertEquals(1,paths.count { it=="networks" })
+        assertEquals(0,paths.count { it=="networks" })
         for (show in listOf(true,false)) {
             val type=if (show) "shows" else "movies"
             val studio=client.studios("tt1234567",show).single()
             assertEquals("$type/tt1234567/studios",paths.last())
             val (items,more)=client.filterPage(show,studio,2)
             assertEquals(show,items.single().isShow)
-            assertTrue(paths.last().startsWith("$type/popular?studio_ids=117&"))
+            assertTrue(paths.last().startsWith("$type/watched/all?studios=fixture&"))
             assertTrue(more)
             assertTrue(runCatching { client.filterPage(show,studio,1) }.isFailure)
+        }
+    }
+
+    @Test fun recommendedViewsCrossTheScreenAndProviderPageBoundaries() {
+        for (tv in listOf(true,false)) for (headers in listOf(true,false)) {
+            val service=TraktClient(app)
+            val loader=ConnectedShelfLoader(app)
+            val calls=mutableListOf<String>()
+            val pager=CataloguePager { page ->
+                val (items,more)=service.accountPage("recommended",tv,page) { request ->
+                    calls+=request
+                    val type=if (tv) "shows" else "movies"
+                    assertTrue(request,request.startsWith("recommendations/$type?"))
+                    assertTrue(request,"limit=100&page=$page" in request)
+                    val start=if (!headers) 1 else (page-1)*100+1
+                    val data=(start..minOf(151,start+99)).joinToString(",","[","]") { i ->
+                        """{"title":"Title $i","ids":{"imdb":"tt${1000000+i}"}}"""
+                    }
+                    OnibiHttp.Response(200,data,pageNumber=page.takeIf { headers },pageCount=2.takeIf { headers })
+                }
+                CatalogueBatch(items.map(loader::media),more,"Trakt")
+            }
+            val pages=generateSequence(pager.page(0)) { if (it.more) pager.page(it.index+1) else null }.take(5).toList()
+            assertEquals(if (headers) listOf(49,49,49,4) else listOf(49,49,2),pages.map { it.items.size })
+            assertEquals(2,calls.size)
+            assertEquals(if (headers) 151 else 100,pages.flatMap { it.items }.map { it.id }.toSet().size)
+            assertFalse(pages.last().more)
         }
     }
 

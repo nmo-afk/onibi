@@ -1,5 +1,18 @@
 # Fire TV test plan
 
+## 1.0.7 RC2 · Device checks
+
+Install the same variant you already use. For Onibi Playback choose [Onibi-Playback-1.0.7-RC2.apk](../dist/Onibi-Playback-1.0.7-RC2.apk). For the original Onibi choose [Onibi-1.0.7-RC2.apk](../dist/Onibi-1.0.7-RC2.apk). Keep app data and check that connected accounts, favorites and personal settings remain available. Stop if Android requests an uninstall.
+
+1. **Check anime isolation first.** In Pending Trakt changes, open Review anime in recent Trakt history. It checks 100 plays and does not delete anything. Note any previous matches. Leave old queued anime changes alone.
+2. **Start an anime episode you intend to watch.** Try *You and I Are Polar Opposites*. Check thumbnails and descriptions. Confirm English speech on a source without a dub label, then return to Currently Watching after at least 15 seconds. Check the same title directly on AniList and check that Trakt received no new play.
+3. **Finish an episode.** Check Skip Intro and Up Next against the real credits. If timings are missing, expect the fallback countdown. Let playback finish, verify the exact new count on AniList, then reopen Onibi to check for duplicate advances. A change made directly in AniList should be reflected after a refresh. Confirm that an anime film also stays out of Trakt.
+4. **Play a show and a movie.** Compare a verified TorBox hit with a movie absent from the library. Check the artwork, loading status, automatic discovery, direct handoff, manual picker and no-source message. Check for CAM, TS and telesync tags. Avoid repeated attempts on a rate limit. Confirm regular progress and history on Trakt.
+5. **Use the remote.** During playback press Select, Play/Pause, the on-screen Pause button, and Stop. Use Menu or a long press on a suitable card, season and episode. Check the first watched action, badges and personal rows. To protect real history, cancel any unwatched confirmation unless you actually want to remove those plays.
+6. **Check subtitles.** Compare preferred embedded English with a video missing that track. To try automatic downloads, connect OpenSubtitles.com in Audio and subtitles using your own API key and login. Confirm the result suits the edition, follows seeks and stops when switched off. Check size, contrast and saved language order.
+7. **Browse a few lists.** Try ABC, TV Horror and Recommended, plus a provider, studio, genre and search in each applicable section. Turn through more than 49 results where available. Check Back, row looping, vertical reset, the 7 × 7 grid and the idle artwork zoom.
+8. **Check live coverage.** Open Guide coverage by group in Live TV. Compare a working and a sparse group after refresh. Check a US, UK, Colombian and unprefixed group, Favourites and one manually mapped channel. The logo figure counts available links. Compare with the images actually shown. For remaining gaps record the group, channel display name, time, and whether the channel has a guide ID. Leave credentials and playlist URLs out of screenshots.
+
 ## 1.0.7-RC1 · Step 12 integration review
 
 - Open Favourites on a large playlist. Check the order, a disabled group and a channel that was renamed by the provider.

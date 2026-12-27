@@ -74,6 +74,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
             putExtra("next_name",guide.names[next])
         }
         putExtra("from_anime_browser",true)
+        putExtra("series_backdrop",guide.entry.backdropUrl)
+        putExtra("loading_poster",guide.entry.posterUrl)
     }
 
     private fun beginNext(n: Int,request: Intent) {
@@ -121,6 +123,11 @@ internal class AnimeMappingActivity : ServiceScreen() {
         readGuide(saved ?: requested,reopen || requested!=null)
     }
 
+    private val descriptions=java.util.concurrent.Executors.newSingleThreadExecutor()
+    override fun onDestroy() {
+        descriptions.shutdownNow()
+        super.onDestroy()
+    }
     private fun readGuide(saved: Int?,reopen: Boolean=false) {
         screen(name,"AniList  ·  Checking episode numbers and your progress…") { note("Back cancels.") }
         load("Opening AniList…",{
@@ -129,10 +136,20 @@ internal class AnimeMappingActivity : ServiceScreen() {
             fresh to local.read(anime)
         }) { (fresh,marks) ->
             if (!sameViewer()) return@load finish()
-            if (fresh!=null) guide=fresh
+            if (fresh!=null) {
+                guide=fresh
+                if (!fresh.film && (fresh.pictures.isEmpty() || fresh.plots.isEmpty())) descriptions.execute {
+                    val result=runCatching { AnimeDetails.enrich(fresh) }.getOrNull() ?: return@execute
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing || guide!==fresh || !sameViewer()) return@runOnUiThread
+                        guide=result
+                        browser?.details(result)
+                    }
+                }
+            }
             next=guide.next ?: 0
-            progress=marks
-            val start=if (saved==null && !EpisodeDisplay(this).autoFocus) 1 else guide.focus(marks,saved)
+            progress=guide.reconcile(marks)
+            val start=if (saved==null && !EpisodeDisplay(this).autoFocus) 1 else guide.focus(progress,saved)
             when {
                 last==0 -> {
                     number=1
@@ -164,7 +181,23 @@ internal class AnimeMappingActivity : ServiceScreen() {
         browser=AnimeEpisodeBrowser(this,tv,guide,progress,number,{ n ->
             if (n<=last) find(n)
             else android.widget.Toast.makeText(this,"AniList lists episode $n as upcoming.",android.widget.Toast.LENGTH_SHORT).show()
-        },{ jump(browser?.selected ?: number) }).also { it.display() }
+        },{ jump(browser?.selected ?: number) }).also { ui ->
+            ui.change={ n,done ->
+                if (sameViewer() && n<=last) {
+                    val api=AniListClient(applicationContext)
+                    val viewer=api.connectionKey()
+                    local.mark(anime,n,done,name,guide.film)
+                    progress=guide.reconcile(local.read(anime))
+                    browse(n)
+                    ShelfChanges.changed(true)
+                    if (viewer!=null) WatchActions.execute(this,{
+                        api.syncEpisode(anime,n,viewer,if (done) "watched" else "unwatched")
+                        ShelfChanges.changed(true)
+                    }) {}
+                }
+            }
+            ui.display()
+        }
     }
 
     private fun returnToList(keep: Int?=null) {
@@ -176,7 +209,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         load("Reading saved progress…",{ local.read(anime) }) {
             if (!sameViewer()) return@load finish()
             val advanced = it[selected]?.done==true && progress[selected]?.done!=true
-            progress=it
+            progress=guide.reconcile(it)
             browse(if (advanced && keep==null) null else selected)
         }
     }

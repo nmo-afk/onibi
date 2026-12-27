@@ -105,7 +105,19 @@ internal object LiveRefresh {
             GuideStore(app,scope).use { store ->
                 val listDue=due(store.stamp("channels:"),now,store.stamp("selection"),choice)
                 val guideDue=hasGuide() && due(store.stamp("xml"),now,store.stamp("xml_selection"),choice)
+                fun supplement() {
+                    if (active() && prefs(app).getBoolean("supplement_epg",true)) {
+                        val added=try { store.fillGuideGaps(now,active) }
+                            catch (e: InterruptedException) { throw e }
+                            catch (_: Exception) { 0 }
+                        if (added>0 && active()) {
+                            flags.edit().putString("refresh_status","${store.channelCount()} channels  ·  ${store.stamp("xml_rows")} listings  ·  $added supplementary").apply()
+                            publish(scope)
+                        }
+                    }
+                }
                 if (!listDue && !guideDue) {
+                    supplement()
                     if (requested) {
                         flags.edit().putString("refresh_status","Selected channels are up to date.").apply()
                         publish(scope)
@@ -134,6 +146,7 @@ internal object LiveRefresh {
                 flags.edit().putString("refresh_status","$saved channels"+if (hasGuide()) "  ·  $listings listings" else "").apply()
                 publish(scope)
                 if (flags.getBoolean("logos",true)) prefetch(app,scope,origin,active)
+                supplement()
             }
         } catch (_: InterruptedException) {
             // A stopped job or account change must never publish into another profile.
@@ -166,9 +179,15 @@ internal object LiveRefresh {
     }
     fun options(activity: Activity,changed: ()->Unit) {
         val automatic=enabled(activity)
+        val supplement=prefs(activity).getBoolean("supplement_epg",true)
         AlertDialog.Builder(activity).setTitle("Daily Live TV refresh")
             .setMessage("Automatically update selected live channels and their guide each day. Choose Manage categories in your playlist to change the selection.")
             .setOnKeyListener(RemoteGuard()).setNegativeButton("Cancel",null)
+            .setNeutralButton("Extra guide  ·  "+if (supplement) "On" else "Off") { _,_ ->
+                prefs(activity).edit().putBoolean("supplement_epg",!supplement).apply()
+                if (!supplement) check(activity,true)
+                changed()
+            }
             .setPositiveButton(if (automatic) "Turn off" else "Turn on") { _,_ ->
                 prefs(activity).edit().putBoolean("daily_tv_guide",!automatic).apply()
                 check(activity,true)

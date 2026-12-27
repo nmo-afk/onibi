@@ -26,6 +26,46 @@ internal class LiveImportTest {
         it.parse(body.byteInputStream(),ZoneOffset.UTC,account.base,ids)
     }
 
+    @Test fun backupGuideRequiresAnExactGapAndNeverReplacesAManualOrProviderListing() {
+        GuideStore(app,"extra-test").use { db ->
+            db.clear()
+            val groups=listOf("US","UK","LA Colombia","8K","4K","CS","Unknown")
+            val stations=groups.mapIndexed { i,g -> first.copy(id="$i",groupId=g,guideId="test$i.us") }
+            db.replaceChannels { batch -> stations.forEach { batch.add(it) } }
+            db.update("<tv>"+guide("Original","test0.us")+"</tv>")
+            db.rules.setSource(stations[1],"manual.uk")
+            val known=stations.mapTo(mutableSetOf()) { it.guideId }
+            known.remove("test2.us")
+            known.add("TEST2.us")
+            val expected=stations.drop(3).map { it.guideId }.toSet()
+            assertEquals(expected,db.guideGaps(time,known))
+            val xml="<tv>"+stations.joinToString("") { guide("Extra",it.guideId) }+"</tv>"
+            val added=db.supplement(time,{ true },known) { batch,ids ->
+                batch.parse(xml.byteInputStream(),ZoneOffset.UTC,account.base,ids)
+            }
+            assertEquals(4,added)
+            val audit=db.coverage(time)
+            assertEquals(groups.size,audit.size)
+            assertEquals(5,audit.sumOf { it.now })
+            assertEquals(setOf("UK","LA Colombia"),audit.filter { it.day==0 }.map { it.group }.toSet())
+            db.rules.shift(stations[0],120)
+            assertEquals(0,db.coverage(time).first { it.group=="US" }.now)
+            assertEquals(1,db.coverage(time).first { it.group=="US" }.day)
+            assertEquals("Original",db.window(stations[0],time,time+100).single().title)
+            assertTrue(db.window(stations[1],time,time+100).isEmpty())
+            for (c in stations.drop(3)) assertEquals("Extra",db.window(c,time,time+100).single().title)
+            assertEquals(0,db.supplement(time,{ true },known) { _,_ -> error("duplicate download") })
+            db.clear()
+        }
+    }
+
+    @Test fun githubLogosUsePublicImageContentAndRejectUnrelatedParameters() {
+        val address="https://github.com/abc/live-images/blob/main/Icons/National%20TV.png"
+        assertEquals("https://raw.githubusercontent.com/abc/live-images/main/Icons/National%20TV.png",
+            StationLogos.candidate(account.base,"$address?raw=true"))
+        assertNull(StationLogos.candidate(account.base,"$address?token=sensitive"))
+    }
+
     @Test fun missingIdsUseUnambiguousNamesForListingsAndArtworkAndRespectCorrections() {
         GuideStore(app,"matching").use { db ->
             db.replaceChannels {

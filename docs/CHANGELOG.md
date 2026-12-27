@@ -1,5 +1,16 @@
 # Onibi — Changelog
 
+## 1.0.7 RC2 · 27 December 2026
+
+- Corrected network and genre discovery, expanded Recommended paging, and reset horizontal focus on vertical movement. The 7 × 7 grid and detail return position stay intact.
+- Added watched actions and personal row refreshes, separated mapped anime from Trakt, and added AniList write confirmation and a read-only history review.
+- Added episode artwork and plots, a track check for ambiguous dub labels, earlier credit prompts, and a small screensaver zoom.
+- Restored automatic movie discovery when appropriate, hid automatic source selection behind artwork, filtered theatrical recordings and kept Select separate from Pause.
+- Adjusted caption styling and preferred languages. Added optional OpenSubtitles.com matching for movies and regular TV.
+- Added a guide coverage readout, exact-ID supplemental XMLTV for missing schedules, and support for public GitHub logo links.
+
+[Build and verification](BUILD_1.0.7-RC2.md) · [Anime review](OTAKU_AUDIT_RC2.md) · [Device checks](FIRE_TV_TEST.md)
+
 ## 1.0.7-RC1 · 27 December 2026 · Step 12 integration review
 
 Favourites now query the saved channel IDs directly on typical playlists. Very large sets still preserve playlist order and avoid allocating channel objects for unrelated stations. Android memory pressure now releases decoded channel artwork along with poster caches. Saved logos, settings and the guide stay on disk.

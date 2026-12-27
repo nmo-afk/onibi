@@ -36,7 +36,21 @@ internal class TitleSourcesActivity : ServiceScreen() {
     private var resolveTask: java.util.concurrent.Future<*>? = null
     private var detailRequests: RequestGroup? = null
     private var generation = 0
+    private var preparing: PreparingVideo?=null
+    private fun loading(stage: String) {
+        val panel=preparing
+        if (panel!=null) panel.stage(stage) else {
+            preparing=PreparingVideo(this,heading,caption,stage).also { setContentView(it) }
+        }
+    }
     private var attempt: SourceAttempt? = null
+        set(value) {
+            field=value
+            if (value==null && preparing!=null) {
+                preparing=null
+                if (!isFinishing && !isDestroyed && foreground && !inPlayer) showChoices()
+            }
+        }
     private var fallbackOnly = false
     private var inPlayer = false
     private var foreground = false
@@ -117,10 +131,11 @@ internal class TitleSourcesActivity : ServiceScreen() {
     }
 
     override fun dispatchBrowseKey(event: android.view.KeyEvent): Boolean {
-        if (event.action == android.view.KeyEvent.ACTION_DOWN &&
-            event.keyCode in listOf(android.view.KeyEvent.KEYCODE_DPAD_DOWN,android.view.KeyEvent.KEYCODE_DPAD_UP,
-                android.view.KeyEvent.KEYCODE_DPAD_CENTER,android.view.KeyEvent.KEYCODE_ENTER) && resolveTask == null)
-            attempt = null
+        if (preparing!=null && event.keyCode!=android.view.KeyEvent.KEYCODE_BACK) {
+            if (event.action==android.view.KeyEvent.ACTION_DOWN && event.repeatCount==0 &&
+                event.keyCode==android.view.KeyEvent.KEYCODE_MENU && resolveTask==null) attempt=null
+            return true
+        }
         return super.dispatchBrowseKey(event)
     }
 
@@ -475,6 +490,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
         if (result.offers.isNotEmpty()) timings.offer()
         if (result.offers.isEmpty()) return
         for (entry in result.offers) {
+            if (entry.theatrical) { rejected++; continue }
             val identity = entry.resultKey
             val old = positions[identity]
             if (old==null) {
@@ -558,7 +574,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                 if (!foreground || !currentViewer() || !stillValid()) return@runOnUiThread
                 val cap = settings.getInt("max_resolution",0)
                 val raw = result.getOrNull().orEmpty()
-                val releases = raw.filter { !it.match.blocked && (cap==0 || (it.resolution ?: 0)<=cap) }
+                val releases = raw.filter { !it.theatrical && !it.match.blocked && (cap==0 || (it.resolution ?: 0)<=cap) }
                 if (releases.isEmpty()) {
                     showChoices()
                     val error = result.exceptionOrNull()
@@ -661,6 +677,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
     }
 
     private fun manual(choice: StreamChoice) {
+        if (choice.theatrical) return message("Theatrical recordings are excluded.")
         if (resolveTask != null || catalogBusy || libraryBusy || choice.pending) return
         attempt = null
         if (choice.animePage!=null) return inspectAnime(choice.animePage,choice.label)
@@ -796,6 +813,13 @@ internal class TitleSourcesActivity : ServiceScreen() {
 
     private fun showChoices() {
         if (catalogBusy || libraryBusy) return
+        if (attempt!=null && !inPlayer) return loading(when {
+            resolveTask!=null -> "Opening video…"
+            pendingScrapers!=null && searching -> "Checking your TorBox library…"
+            searching -> "Finding the best available source…"
+            else -> "Checking quality and language…"
+        })
+        preparing=null
         val ranks = providerOrder.withIndex().associate { it.value to it.index }
         val policy=limits
         val filtered = ranking.order(streams,ranks,sort,failures.keys,hasTorBox).filter {
@@ -934,13 +958,17 @@ internal class TitleSourcesActivity : ServiceScreen() {
             if (!searching && active.isNotEmpty()) action("Search again") { search(false) }
             action("Back") { finish() }
         }
-        if (searching) message("Finding more sources…   ·   ${streams.size} so far   ·   ${limits.seconds}s limit")
+        if (!searching && filtered.isEmpty() && streams.none { !it.theatrical && !it.pending && policy.visible(it) } && origins.any { it.enabled })
+            message("No suitable sources are available right now. Try again later.")
+        else if (searching) message("Finding more sources…   ·   ${streams.size} so far   ·   ${limits.seconds}s limit")
         else if (title.series && title.released==null) message("Air date unconfirmed. Select a source manually.")
     }
 
     private fun canPlayAutomatically(entry: StreamChoice,cap: Int) =
         (title.anime==null || AnimeSources.autoplay(title,enabled=true,manual=false)) &&
-            ranking.audioAllowed(entry) && limits.meetsMinimum(entry.resolution) &&
+            !entry.theatrical && (ranking.audioAllowed(entry) ||
+                title.anime!=null && AnimeAudio.canCheckTrack(entry,ranking.requiredAudio)) &&
+            limits.meetsMinimum(entry.resolution) &&
             (cap==0 || entry.resolution?.let { it<=cap }==true) &&
             entry.verified && !entry.pending && entry.releasePage==null && entry.animePage==null &&
             !ranking.incompatible(entry) &&
@@ -976,7 +1004,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
             runScrapers(automatic=true)
         } else if (!searching || !plan.canAdvance) {
             attempt = null
-            message(if (ranking.requiredAudio!=null && streams.none { it.verified && ranking.audioAllowed(it) })
+            message(if (streams.none { !it.pending && limits.visible(it) }) "No suitable sources are available right now. Try again later."
+                else if (ranking.requiredAudio!=null && streams.none { it.verified && ranking.audioAllowed(it) })
                 "No verified $audioName found. Select a source manually."
                 else if (streams.any { it.match == Match.UNKNOWN }) "Check the edition and select a file manually."
                 else "Autoplay found no working source. Choose a source or check TorBox.")
@@ -985,6 +1014,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
 
     private fun open(entry: StreamChoice,bestMatch: Boolean=false) {
         if (inPlayer || resolveTask != null || !foreground || !stillValid()) return
+        if (entry.theatrical) { attempt=null; return message("Theatrical recordings are excluded.") }
         if (!currentViewer() || entry.match.blocked || entry.pending || entry.releasePage!=null || entry.animePage!=null) {
             message("Account or match changed. Reopen this title.")
             return
@@ -1045,7 +1075,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
         if (!automatic) started = android.os.SystemClock.elapsedRealtime()
         val attemptNumber = attempt?.count ?: 1
         val opening = if (attemptNumber>1) "Trying direct link $attemptNumber" else "Opening ${entry.provider}"
-        message("$opening…  ·  Back to cancel")
+        if (automatic) loading("Opening video…") else message("$opening…  ·  Back to cancel")
         val token = generation
         resolveTask = workers.submit {
             var pack = if (entry.verified && title.animeEpisode && entry.magnet==null)
@@ -1139,6 +1169,7 @@ internal class TitleSourcesActivity : ServiceScreen() {
                     .putExtra("source_hash", memory.fingerprint(entry).takeIf { entry.match==Match.CHECKED || entry.match==Match.PACK })
                     .putExtra("started_at", started)
                 if (title.anime!=null) {
+                    request.putExtra("timing_mal",title.malId ?: aniListMal ?: 0)
                     request.putExtra("anime_playback",true).putExtra("anime_heading",heading)
                         .putExtra("anime_caption",caption)
                     if (automatic || bestMatch) request.putExtra("required_anime_audio",ranking.requiredAudio)

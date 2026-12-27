@@ -34,6 +34,8 @@ internal class SeasonBrowser(
     private val actions: ((EpisodeLine)->Unit)?=null,
     private val back: ()->Unit
 ) {
+    fun seasonDone()=lines.any { !it.upcoming } && lines.all { it.upcoming || it.watched }
+    var seasonMenu: ((Int)->Unit)?=null
     private val root=tv.column()
     private val rail=ListView(host)
     private val episodes=ListView(host)
@@ -159,8 +161,10 @@ internal class SeasonBrowser(
             }
         }
         rail.setOnItemClickListener { _,_,p,_ -> open(seasons[p].number,true) }
+        rail.setOnItemLongClickListener { _,_,p,_ -> seasonMenu?.invoke(seasons[p].number); true }
         rail.setOnKeyListener { _,code,event ->
             when {
+                code==KeyEvent.KEYCODE_MENU && seasonMenu!=null -> pressed(event) { seasonMenu?.invoke(highlighted) }
                 code==KeyEvent.KEYCODE_DPAD_RIGHT -> pressed(event) { open(highlighted,true) }
                 code==KeyEvent.KEYCODE_DPAD_UP && rail.selectedItemPosition==0 -> pressed(event) { top() }
                 code==KeyEvent.KEYCODE_DPAD_LEFT -> true
@@ -176,6 +180,10 @@ internal class SeasonBrowser(
                 if (row.upcoming) Toast.makeText(host,"This episode hasn’t aired yet.",Toast.LENGTH_SHORT).show()
                 else select(row)
             }
+        }
+        episodes.setOnItemLongClickListener { _,_,p,_ ->
+            lines.getOrNull(p)?.let { actions?.invoke(it) }
+            true
         }
         episodes.setOnKeyListener { _,code,event ->
             when {

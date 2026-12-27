@@ -12,7 +12,8 @@ class ProviderAndMappingTest {
 
     @Test fun defaultsRespectAnExplicitChoiceAndNeverForceUnverifiedEpisodes() {
         assertTrue(PlayDefaults.autoplay(true,null,false,true,true))
-        assertFalse(PlayDefaults.autoplay(false,null,false,true,true))
+        assertTrue(PlayDefaults.autoplay(false,null,false,true,true))
+        assertFalse(PlayDefaults.autoplay(false,false,false,true,true))
         assertFalse(PlayDefaults.autoplay(true,false,false,true,true))
         assertTrue(PlayDefaults.autoplay(false,true,false,true,true))
         assertFalse(PlayDefaults.autoplay(true,true,true,true,true))

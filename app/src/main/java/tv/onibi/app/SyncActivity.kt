@@ -23,7 +23,7 @@ internal class SyncQueue(private val context: Context,private val key: String) {
 
     fun submit(action: String,title: PlaybackTitle,percent: Double=0.0,show: Boolean=false): Boolean {
         val pending = synchronized(lock) {
-            if (client.connectionKey()!=key || !AnimeBinding.permits(context,title)) return false
+            if (!client.allowed(title,show) || client.connectionKey()!=key || !AnimeBinding.permits(context,title)) return false
             val family = if (action in listOf("add","remove")) "list" else "playback"
             val id = "$family/${title.providerId}"
             if (!prefs.contains(id) && prefs.all.size >= 120) throw ServiceError("Review pending Trakt changes in Settings. Your position is saved locally.")
@@ -40,9 +40,11 @@ internal class SyncQueue(private val context: Context,private val key: String) {
     }
 
     fun send(item: Pending,retry: Boolean=true): Boolean = synchronized(sender) {
-        if (client.connectionKey()!=key || prefs.getString(item.id,null)!=item.raw || !AnimeBinding.permits(context,item.title))
+        if (!client.allowed(item.title,item.show) || client.connectionKey()!=key || prefs.getString(item.id,null)!=item.raw || !AnimeBinding.permits(context,item.title))
             throw ServiceError("This update is out of date. Review your saved changes.")
         val t = item.title
+        if (retry && item.action=="unwatched")
+            throw ServiceError("Reopen this title to confirm removing its history.")
         val superseded = retry && item.action in listOf("pause","stop") &&
             LocalProgress(context,key).latest(t.series).any { it.providerId==t.providerId && (it.updatedAt ?: 0L)>item.at+2_000 }
         if (!superseded && !(retry && client.reconciled(t,item.action,item.at,key))) {
@@ -50,6 +52,7 @@ internal class SyncQueue(private val context: Context,private val key: String) {
             else client.change(item.action,t,item.at,key,item.show)
         }
         discard(item)
+        ShelfChanges.changed(false)
         true
     }
     companion object {
@@ -96,6 +99,14 @@ internal class SyncActivity : ServiceScreen() {
             entries.isEmpty() -> "There are no pending changes."
             else -> "${entries.size} saved changes · Retry checks for newer playback first. Disconnecting removes unsent changes."
         }) {
+            if (key!=null) action("Review anime in recent Trakt history") {
+                load("Checking the last 100 Trakt plays…",{ TraktClient(applicationContext).reviewAnime(key) }) { rows ->
+                    val note="Matches known anime IDs or tags. These plays could be from any app. History is unchanged."
+                    android.app.AlertDialog.Builder(this@SyncActivity).setTitle("Recent Trakt history")
+                        .setMessage(note+"\n\n"+if (rows.isEmpty()) "No matches found in the last 100 plays." else rows.joinToString("\n"))
+                        .setPositiveButton("Close",null).show()
+                }
+            }
             if (queue != null) for (item in entries) {
                 action(item.label,item.id) {
                     android.app.AlertDialog.Builder(this@SyncActivity).setTitle(item.label)

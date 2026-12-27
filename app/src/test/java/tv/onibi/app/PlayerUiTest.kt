@@ -218,6 +218,19 @@ internal class PlayerUiTest {
     }
 
 
+    @Test fun selectOpensTransportWithoutPausingOrRestartingPlayback() {
+        start()
+        val before=plays
+        send(KEYCODE_DPAD_CENTER)
+        assertTrue(playing)
+        assertEquals(0,pauses)
+        assertEquals(before,plays)
+        assertEquals("Pause",focused)
+        send(KEYCODE_DPAD_CENTER)
+        assertFalse(playing)
+        assertEquals(1,pauses)
+    }
+
     @Test fun stripToggleAndStop() {
         start()
         send(KEYCODE_DPAD_DOWN)
@@ -409,6 +422,22 @@ internal class PlayerUiTest {
         assertNull(f("player").get(a))
         assertTrue(a.isFinishing)
         assertEquals(PreviewActivity.RETURN_TO_BROWSE,shadowOf(a).resultCode)
+    }
+
+    @Test fun actualSegmentStartDrivesBothSkipAndTheEarlyCreditsPrompt() {
+        episode(preload=true)
+        ep.readOnline=true
+        ep.community=EpisodeSegments(Segment(10_000,100_000),Segment(duration-105_000,duration-15_000))
+        pos=12_000
+        tick()
+        assertTrue(texts().toString(),"Skip Intro" in texts())
+        send(KEYCODE_DPAD_CENTER)
+        assertEquals(100_000L,playhead)
+        at(106)
+        assertFalse(overlay.hasNext)
+        at(105)
+        assertTrue("Next should appear 105 seconds before the end",overlay.hasNext)
+        assertTrue(playing)
     }
 
     @Test fun scheduledPromptFreezesOnPauseAndAdvancesAtEnd() {

@@ -102,7 +102,7 @@ internal class GuideStore(context: Context, val scope: String = "device") :
     fun clear() {
         transaction { db ->
             for (table in listOf("programmes","feeds","guide_map","freshness","stations","channel_groups"))
-                db.delete(table,"owner IN (?,?,?)",arrayOf(scope,otherGuide,pendingStations))
+                db.delete(table,"owner IN (?,?,?,?)",arrayOf(scope,otherGuide,pendingStations,"$scope:extra"))
         }
         rules.clear()
         StationLogos.clear(app,scope)
@@ -252,6 +252,50 @@ internal class GuideStore(context: Context, val scope: String = "device") :
             arrayOf(if (feed.startsWith("x")) guideOwner() else scope,feed,to.toString(),from.toString())).use { c ->
             while (c.moveToNext()) add(XtreamProgramme(c.getString(0),c.getLong(1),c.getLong(2)))
         }
+    }
+
+    internal data class Coverage(val group: String,var total: Int=0,var now: Int=0,
+        var day: Int=0,var noId: Int=0,var logo: Int=0) {
+        fun label()="$group  ·  $total channels  ·  $now now  ·  $day today  ·  $noId missing ID  ·  $logo logo links"
+    }
+
+    /** Explicit local audit. Check the active XMLTV slot and the short-guide cache
+     * using the same channel overrides as the timeline, without fetching a stream. */
+    fun coverage(at: Long=epochNow()): List<Coverage> {
+        val groups=linkedMapOf<String,Coverage>()
+        val owner=guideOwner()
+        val query="SELECT EXISTS(SELECT 1 FROM programmes WHERE owner=? AND feed=? AND start<? AND end_time>?)"
+        readableDatabase.compileStatement(query).use { statement ->
+            var offset=0
+            while (true) {
+                val page=channels(offset=offset,limit=256)
+                for (c in page) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                    val row=groups.getOrPut(c.groupId) { Coverage(c.groupName.ifBlank { c.groupId.ifBlank { "Other" } }) }
+                    val start=at-rules.offset(c)
+                    val id=rules.source(c)
+                    fun has(key: String,feed: String,seconds: Long): Boolean {
+                        statement.bindString(1,key)
+                        statement.bindString(2,feed)
+                        statement.bindLong(3,start+seconds)
+                        statement.bindLong(4,start)
+                        return statement.simpleQueryForLong()!=0L
+                    }
+                    fun covered(seconds: Long)=(id.isNotBlank() && has(owner,"x$id",seconds)) ||
+                        (id==c.guideId && has(scope,"s${c.id}",seconds))
+                    row.total++
+                    if (id.isBlank()) row.noId++
+                    if (!c.logo.isNullOrBlank() || !c.guideLogo.isNullOrBlank()) row.logo++
+                    val active=covered(1)
+                    if (active) row.now++
+                    if (active || covered(86400)) row.day++
+                }
+                if (page.size<256) break
+                offset+=page.size
+            }
+        }
+        if (guideOwner()!=owner) throw XtreamError("The guide updated. Check coverage again.")
+        return groups.values.sortedBy { it.now.toDouble()/it.total }
     }
 
     fun window(c: XtreamChannel, from: Long, to: Long): List<XtreamProgramme> {
