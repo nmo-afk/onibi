@@ -1,5 +1,11 @@
 # Fire TV test plan
 
+## 1.0.7-RC1 · Step 12 integration review
+
+- Open Favourites on a large playlist. Check the order, a disabled group and a channel that was renamed by the provider.
+- Return from the player after browsing a long guide. Confirm the saved channel and player shortcut remain accessible.
+- Use the subsequent tracking fix before testing signed-in anime playback.
+
 ## 1.0.7 Step 11.1 · Live TV and catalogue fixes
 
 These checks require a Fire TV and the relevant accounts.

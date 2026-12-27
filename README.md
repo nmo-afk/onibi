@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Offline_tests_passed-blue)
-![Version](https://img.shields.io/badge/Version-1.0.7--step11.1-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--RC1-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,9 +16,9 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with configurable horizontal shelves across TV Shows, Movies and Anime. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.7-step11.1](dist/Onibi-Playback-1.0.7-step11.1.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. Both packages are signed. Offline tests passed. Fire TV and live service checks are still pending.
+**[Onibi Playback 1.0.7-RC1](dist/Onibi-Playback-1.0.7-RC1.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. Both packages are signed. Offline tests passed. Fire TV and live service checks are still pending.
 
-[Standard APK](dist/Onibi-1.0.7-step11.1.apk) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-RC1.apk) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 

@@ -60,6 +60,10 @@ internal object StationLogos {
     }
     fun cached(c: XtreamChannel)=c.logo?.let { images.get(it) }
         ?: c.guideLogo?.let { images.get(it) } ?: fallback(c)?.let { images.get(it) }
+    fun trimMemory() {
+        images.evictAll()
+        known.evictAll()
+    }
     fun clear(app: Context,scope: String) {
         directory(app,scope).deleteRecursively()
         images.evictAll()

@@ -931,6 +931,7 @@ class MainActivity : BrowsingActivity() {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             savedHome = null
             TmdbArtworkView.trimCache()
+            StationLogos.trimMemory()
         }
     }
 

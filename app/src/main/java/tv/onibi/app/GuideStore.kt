@@ -163,15 +163,28 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         if (!scope.startsWith("m3u_")) {
             val saved=LiveFavourites.read(app).filter { group==null || it.groupId==group }
             if (saved.isEmpty()) return emptyList()
-            val current=channels(group,includeHidden=true).associateBy { it.id }
+            val current=starred(group,saved.mapTo(hashSetOf()) { it.id }).associateBy { it.id }
             return saved.map { current[it.id] ?: it }
         }
         val ids=LiveFavourites.ids(app,scope)
-        return if (ids.isEmpty()) emptyList() else channels(group,includeHidden=true).filter { it.id in ids }
+        return starred(group,ids)
     }
 
-    fun channels(group: String? = null, offset: Int=0, limit: Int=-1,includeHidden: Boolean=false): List<XtreamChannel> = buildList {
-        val filter = (if (includeHidden) "" else " AND s.enabled=1") + if (group == null) "" else " AND s.category=?"
+    private fun starred(group: String?, ids: Set<String>): List<XtreamChannel> {
+        if (ids.isEmpty()) return emptyList()
+        // Preserve playlist order. Bind only saved IDs on ordinary lists. For very large
+        // sets stay under Fire OS SQLite's argument limit and filter before creating objects.
+        return selectChannels(group,0,-1,true,ids)
+    }
+
+    fun channels(group: String? = null, offset: Int=0, limit: Int=-1,includeHidden: Boolean=false) =
+        selectChannels(group,offset,limit,includeHidden,null)
+
+    private fun selectChannels(group: String?,offset: Int,limit: Int,includeHidden: Boolean,ids: Set<String>?): List<XtreamChannel> = buildList {
+        val bound=ids?.takeIf { it.size<=900 }.orEmpty()
+        val filter = (if (includeHidden) "" else " AND s.enabled=1") +
+            (if (group == null) "" else " AND s.category=?") +
+            (if (bound.isEmpty()) "" else " AND s.id IN ("+bound.joinToString(",") { "?" }+")")
         val owner=guideOwner()
         val sql="""SELECT s.id,s.name,s.num,COALESCE(m.source,s.guide),s.archive,s.category,
             COALESCE(NULLIF(s.logo,''),f.logo), f.logo,g.name FROM stations s
@@ -179,10 +192,13 @@ internal class GuideStore(context: Context, val scope: String = "device") :
             LEFT JOIN guide_map m ON m.owner=? AND m.station=s.id
             LEFT JOIN feeds f ON f.owner=? AND f.id=COALESCE(m.source,s.guide)
             WHERE s.owner=?$filter ORDER BY s.rowid LIMIT ? OFFSET ?"""
-        readableDatabase.rawQuery(sql,listOfNotNull(owner,owner,scope,group,limit.toString(),offset.toString()).toTypedArray()).use { c ->
+        val args=listOfNotNull(owner,owner,scope,group)+bound+listOf(limit.toString(),offset.toString())
+        readableDatabase.rawQuery(sql,args.toTypedArray()).use { c ->
             while (c.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                add(XtreamChannel(c.getString(0),c.getString(1),c.getString(2).ifEmpty { null },
+                val id=c.getString(0)
+                if (ids!=null && id !in ids) continue
+                add(XtreamChannel(id,c.getString(1),c.getString(2).ifEmpty { null },
                     c.getString(3),c.getInt(4),c.getString(5),c.getString(6)?.ifEmpty { null },
                     c.getString(7)?.takeIf { it.isNotEmpty() && it!=c.getString(6) },c.getString(8).orEmpty()))
             }

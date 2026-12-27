@@ -1,5 +1,9 @@
 # Onibi — Changelog
 
+## 1.0.7-RC1 · 27 December 2026 · Step 12 integration review
+
+Favourites now query the saved channel IDs directly on typical playlists. Very large sets still preserve playlist order and avoid allocating channel objects for unrelated stations. Android memory pressure now releases decoded channel artwork along with poster caches. Saved logos, settings and the guide stay on disk.
+
 ## 1.0.7-step11.1 · 27 December 2026 · Live TV and catalogue fixes
 
 - Pin list navigation and return to the same channel after using the controls.

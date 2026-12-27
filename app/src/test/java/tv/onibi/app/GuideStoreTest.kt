@@ -30,6 +30,25 @@ class GuideStoreTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun favouritesKeepOrderGroupAndHiddenChannelsBeyondSqlParameterLimit() {
+        val app: android.content.Context=RuntimeEnvironment.getApplication()
+        val scope="m3u_starred"
+        val saved=app.getSharedPreferences("favourites_$scope",0)
+        saved.edit().clear().apply()
+        GuideStore(app,scope).use { db ->
+            db.replaceChannels { batch ->
+                repeat(1050) { i -> batch.add(first.copy(id="$i",groupId="${i%2}"),enabled=i%2==0) }
+            }
+            saved.edit().putBoolean("1001",true).putBoolean("3",true).putBoolean("6",true).apply()
+            assertEquals(listOf("3","1001"),db.favouriteChannels("1").map { it.id })
+            assertEquals(listOf("3","6","1001"),db.favouriteChannels().map { it.id })
+            saved.edit().apply { repeat(1050) { putBoolean("$it",true) } }.apply()
+            assertEquals((0 until 1050).toList(),db.favouriteChannels().map { it.id.toInt() })
+            saved.edit().clear().apply()
+            db.clear()
+        }
+    }
+
     @Test fun cachesByChannelAndExpiresOldListings() {
         GuideStore(RuntimeEnvironment.getApplication()).use { store ->
             store.clear()
