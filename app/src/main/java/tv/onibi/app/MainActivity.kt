@@ -405,7 +405,7 @@ class MainActivity : BrowsingActivity() {
         return MediaRow(HomeCollections.SHORTCUTS,RowStyle.TILE,tiles)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    override fun dispatchBrowseKey(event: KeyEvent): Boolean {
         if (event.keyCode == KeyEvent.KEYCODE_MENU && page == Page.Home) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) library()
             return true
@@ -445,7 +445,7 @@ class MainActivity : BrowsingActivity() {
                 }
             }
         }
-        return super.dispatchKeyEvent(event)
+        return super.dispatchBrowseKey(event)
     }
 
     private fun render(restoreFocus: String? = null, restoreShelf: ShelfFocus? = null) {

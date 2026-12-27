@@ -116,12 +116,12 @@ internal class TitleSourcesActivity : ServiceScreen() {
             }.setNegativeButton("Cancel",null).show()
     }
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    override fun dispatchBrowseKey(event: android.view.KeyEvent): Boolean {
         if (event.action == android.view.KeyEvent.ACTION_DOWN &&
             event.keyCode in listOf(android.view.KeyEvent.KEYCODE_DPAD_DOWN,android.view.KeyEvent.KEYCODE_DPAD_UP,
                 android.view.KeyEvent.KEYCODE_DPAD_CENTER,android.view.KeyEvent.KEYCODE_ENTER) && resolveTask == null)
             attempt = null
-        return super.dispatchKeyEvent(event)
+        return super.dispatchBrowseKey(event)
     }
 
     @Deprecated("Fire TV Back")

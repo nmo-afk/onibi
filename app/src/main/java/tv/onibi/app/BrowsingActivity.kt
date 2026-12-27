@@ -5,6 +5,7 @@ import android.content.Intent
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -12,6 +13,34 @@ import android.widget.LinearLayout
 
 /** Keep the shortcut outside the page's ScrollView, grid or recycled episode list. */
 abstract class BrowsingActivity : Activity() {
+    // The player has its own Activity. Never put an idle overlay over playback,
+    // pairing, provider resolution or credential entry.
+    internal open fun screensaverAllowed()=currentFocus !is android.widget.EditText && when (this) {
+        is MainActivity,is TimelineActivity,is SearchActivity,is TraktActivity,is AniListActivity,
+        is AnimeMappingActivity,is LivePlaylistActivity,is XtreamActivity,is MediaHubActivity,is LocalFilesActivity -> true
+        else -> false
+    }
+    internal open val saver by lazy {
+        IdleScreensaver(this,::screensaverAllowed,{
+            TrendingSlides(applicationContext,resources.displayMetrics.widthPixels>=1920 && BrowsePerformance.sharp)
+        })
+    }
+    protected fun previewScreensaver()=saver.preview()
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        saver.focus(hasFocus)
+    }
+
+    final override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        saver.key(event) || dispatchBrowseKey(event)
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        saver.pointer(event) || super.dispatchTouchEvent(event)
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        saver.motion() || super.dispatchGenericMotionEvent(event)
+
     private var pageView: View? = null
     private var bar: LinearLayout? = null
     private var returnFocus: View? = null
@@ -30,6 +59,7 @@ abstract class BrowsingActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        saver.resume()
         opening=false
         NowPlaying.onRemoved=refreshBar
         NowPlaying.current(this)
@@ -37,11 +67,13 @@ abstract class BrowsingActivity : Activity() {
     }
 
     override fun onPause() {
+        saver.pause()
         if (NowPlaying.onRemoved===refreshBar) NowPlaying.onRemoved=null
         super.onPause()
     }
 
     override fun onDestroy() {
+        saver.pause()
         if (isFinishing && isTaskRoot) NowPlaying.stop()
         super.onDestroy()
     }
@@ -111,7 +143,7 @@ abstract class BrowsingActivity : Activity() {
         startActivity(Intent(this,PreviewActivity::class.java).putExtra(NowPlaying.SESSION,id))
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    protected open fun dispatchBrowseKey(event: KeyEvent): Boolean {
         val row=bar ?: return super.dispatchKeyEvent(event)
         val key=event.keyCode
         // Rewind seeks inside PreviewActivity. While browsing it jumps to the pinned

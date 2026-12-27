@@ -2,9 +2,9 @@
 
 ## 1.0.7 progress
 
-The current checkpoint is [1.0.7-step08](BUILD_1.0.7-step08.md), version code 10018. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Offline automated tests passed at Step 8. Live service and device checks are pending.
+The current checkpoint is [1.0.7-step11](BUILD_1.0.7-step11.md), version code 10019. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Offline automated tests passed at Step 11. Live service and device checks are pending.
 
-Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step 8 follows Step 7. The idle screensaver is next. Use the Android version code for upgrades.
+Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step 11 follows Step 8. The next step is the integration and performance review. Use the Android version code for upgrades.
 
 1. **Built, testing pending.** TorBox first for manual source selection and autoplay. Keep the separate direct library route.
 2. **Built, testing pending.** Season pack continuity, consistent quality and size ordering, compact provider rows and bounded fallback. Prefer an exact working pack, then TorBox, then other providers. Prefer compatible 4K within each tier. Never warm streams or retry a paused account.
@@ -16,7 +16,7 @@ Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step
 8. **Built, offline search and guide checks passed.** Browse 49 posters per page in categories and online title searches. Use Left and Right for Spotlight. Pause displays the player controls. Open provider groups directly into the saved timeline. Improve search by channel number, channel name and programme title across both providers, within a group and in Favourites. Keep focus and the current time visible when moving from a result to the guide and back.
 9. **Built, testing pending.** TV Shows, Movies, Anime, Live TV, Search and Settings. Use cinematic horizontal shelves and category tiles. Merge duplicate Anime Lists rows and move My Library shortcuts to their relevant sections.
 10. **Built, offline UI checks passed.** Narrow season selector on the left, scrolling episode thumbnails and synopses, progress indicators and customization in Settings. Includes Step 9 feedback on Torrentio priority, the scraper deadline, resolution and spoken language.
-11. In-app idle screensaver with trending movie, TV and anime posters, cached art and instant return to browsing.
+11. **Built, offline screensaver checks passed.** Show trending movies and TV shows with HD landscape artwork, timed plot overlays, adjustable idle delay, preview and a single press to resume browsing.
 12. Integration review, performance work and consolidated release candidate.
 13. Owner verification, corrections and final release.
 

@@ -27,6 +27,8 @@ internal abstract class ServiceScreen : BrowsingActivity() {
     private var foregroundRows = false
     private var pendingRequest: java.util.concurrent.Future<*>? = null
     private var busy = false
+    private var enteringAccount=false
+    override fun screensaverAllowed() = !busy && !enteringAccount && super.screensaverAllowed()
     private var requestGeneration = 0
     private var status: TextView? = null
 
@@ -42,6 +44,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         channelRows?.close()
         channelRows=null
         rowFeed=null
+        enteringAccount=false
         focusable.clear()
         horizontalRows.clear()
         val page = tv.column().apply {
@@ -212,6 +215,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
     }
 
     protected fun LinearLayout.pairing(grant: DeviceGrant) {
+        enteringAccount=true
         val row = tv.row()
         val size = tv.dp(157).coerceIn(144, 480)
         val qr = PairingQr.bitmap(grant.url, size)
@@ -235,6 +239,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
     protected fun LinearLayout.field(
         label: String, value: String = "", privateValue: Boolean = false, url: Boolean = false
     ): EditText {
+        if (privateValue || url) enteringAccount=true
         addView(tv.label(label, 15, bold = true), full(top = 12))
         return EditText(this@ServiceScreen).apply {
             setSingleLine()

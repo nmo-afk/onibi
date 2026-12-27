@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 1.0.7-step11 · 26 December 2026 · Trending screensaver
+
+- Alternate full-screen HD images from trending movies and TV series after two minutes of inactivity.
+- Keep the image and synopsis together. Allow longer passages more reading time and crossfade when the next image is ready.
+- Add a preview and an adjustable idle timer in Settings. The first remote press returns to the same browsing screen.
+
+[Step 11 changes, tests and packages](BUILD_1.0.7-step11.md)
+
 ## 1.0.7-step08 · 26 December 2026 · Poster pages, pause controls and guide navigation
 
 - Browse TV series, movies and anime in seven columns. Turn pages after 49 results and return to the selected title after reading its full description.

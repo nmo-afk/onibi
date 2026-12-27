@@ -1,5 +1,13 @@
 # Fire TV test plan
 
+## 1.0.7 Step 11 · Trending screensaver
+
+1. Install the matching variant over Step 8. Open **Settings → Screensaver → Preview now**. Watch at least two movies and two shows. Check image sharpness, title and synopsis matching, safe margins, reading time and the transition between scenes.
+2. Press Select to leave the preview. Set the delay to one minute. On a second page of posters move focus just before the minute expires and confirm the timer restarts. When the screensaver appears, hold Select and release. Check the same poster remains selected. A second press should open it.
+3. Repeat with Back in a guide group. Confirm it wakes the page without leaving the guide. Try a parked Now Playing session and return to the same playback position.
+4. Leave playing and paused video, Live TV playback, a sign-in prompt and an account form idle for longer than the delay. Check the Onibi overlay never covers them. Verify the Fire OS sleep policy still works.
+5. Check any cached images with the connection unavailable. If no slides are available the original screen should remain usable. Set the timer to Off and verify Preview now still works. Restore the preferred delay.
+
 ## 1.0.7 Step 8 · Catalogue pages and guides
 
 1. Install the matching Step 8 package over Step 7. Confirm saved accounts and category selections survive.

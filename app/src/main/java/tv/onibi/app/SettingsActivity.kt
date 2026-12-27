@@ -12,7 +12,12 @@ internal class SettingsActivity : ServiceScreen() {
         // on the TV and anime switches are independent.
         if (!settings.contains("autoplay_anime"))
             settings.edit().putBoolean("autoplay_anime",settings.getBoolean("autoplay_episode",true)).apply()
-        if (editingEpisodes) episodeDisplay() else if (inNextOptions) nextOptions() else showSettings()
+        when {
+            editingScreensaver -> screensaverSettings()
+            editingEpisodes -> episodeDisplay()
+            inNextOptions -> nextOptions()
+            else -> showSettings()
+        }
     }
 
     private fun showSettings() {
@@ -21,6 +26,10 @@ internal class SettingsActivity : ServiceScreen() {
                 startActivity(Intent(this@SettingsActivity,MediaHubActivity::class.java).putExtra("page","setup"))
             }
             destination("Home rows and order","home_rows",HomeRowsActivity::class.java)
+            action("Screensaver  ·  ${IdleScreensaver.label(IdleScreensaver.minutes(this@SettingsActivity))}","screensaver") {
+                editingScreensaver=true
+                screensaverSettings()
+            }
             destination("Saved titles and TV app shortcuts", "hub", MediaHubActivity::class.java)
             destination("Video files and folders", "files", LocalFilesActivity::class.java)
             destination("Live playlists and guide", "m3u", LivePlaylistActivity::class.java)
@@ -134,6 +143,25 @@ internal class SettingsActivity : ServiceScreen() {
     }
 
     private var inNextOptions=false
+    private var editingScreensaver=false
+    private fun screensaverSettings() {
+        val minutes=IdleScreensaver.minutes(this)
+        screen("Screensaver","Full-screen scenes from trending movies and TV shows.") {
+            action("Preview now","saver:preview") {
+                android.widget.Toast.makeText(this@SettingsActivity,"Loading trending scenes…",android.widget.Toast.LENGTH_SHORT).show()
+                previewScreensaver()
+            }
+            action("Start when idle  ·  ${IdleScreensaver.label(minutes)}","saver:delay") {
+                val options=IdleScreensaver.delays
+                settings.edit().putInt(IdleScreensaver.KEY,options[(options.indexOf(minutes)+1)%options.size]).apply()
+                screensaverSettings()
+            }
+            note("Select the delay to cycle through 1, 2, 5 or 10 minutes and Off. Longer plots stay on screen longer.")
+            note("Press a remote button to return to browsing. Video playback and device sleep follow their usual settings.")
+            action("Back to settings") { editingScreensaver=false; showSettings() }
+        }
+    }
+
     private fun nextOptions() {
         inNextOptions=true
         screen("Next episode and skipping","These settings apply to episodes with a confirmed match.") {
@@ -166,7 +194,10 @@ internal class SettingsActivity : ServiceScreen() {
 
     @Deprecated("Fire TV remote")
     override fun onBackPressed() {
-        if (editingEpisodes) {
+        if (editingScreensaver) {
+            editingScreensaver=false
+            showSettings()
+        } else if (editingEpisodes) {
             editingEpisodes=false
             showSettings()
         } else if (inNextOptions) {

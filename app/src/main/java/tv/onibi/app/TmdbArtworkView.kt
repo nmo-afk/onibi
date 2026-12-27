@@ -275,13 +275,32 @@ internal class TmdbArtworkView @JvmOverloads constructor(
         private fun loadBitmap(uri: URI, app: Context): Bitmap? = try {
             val disk = PublicMediaCache(app.cacheDir)
             val key = uri.toString()
-            disk.read(key, MAX_DOWNLOAD, 7)?.let(::decode) ?: fetch(uri)?.let { bytes ->
+            disk.read(key, MAX_DOWNLOAD, 7)?.let { decode(it) } ?: fetch(uri)?.let { bytes ->
                 decode(bytes)?.also { disk.write(key, bytes, MAX_DOWNLOAD) }
             }
         } catch (_: IOException) {
             null
         } catch (_: RuntimeException) {
             null
+        }
+
+        /** Only the two screensaver frames hold decoded photos. The shared, bounded disk
+         * cache still works offline and these images never evict the in-memory poster shelf. */
+        internal fun backdrop(app: Context,uri: URI,cacheOnly: Boolean): Bitmap? {
+            if (uri.host!="image.tmdb.org" || Artwork.address(uri.toString())!=uri) return null
+            val key=uri.toString()
+            val disk=PublicMediaCache(app.cacheDir)
+            return try {
+                disk.read(key,MAX_DOWNLOAD,7)?.let { decode(it,fullscreen=true) }
+                    ?: if (cacheOnly || Thread.currentThread().isInterrupted) null
+                    else fetch(uri)?.let { bytes ->
+                        decode(bytes,fullscreen=true)?.also { disk.write(key,bytes,MAX_DOWNLOAD) }
+                    }
+            } catch (_: IOException) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
         }
 
         private fun fetch(uri: URI): ByteArray? {
@@ -309,7 +328,7 @@ internal class TmdbArtworkView @JvmOverloads constructor(
             }
         }
 
-        private fun decode(bytes: ByteArray): Bitmap? {
+        internal fun decode(bytes: ByteArray,fullscreen: Boolean=false): Bitmap? {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
             val width = options.outWidth
@@ -317,13 +336,15 @@ internal class TmdbArtworkView @JvmOverloads constructor(
             if (width !in 1..16_384 || height !in 1..16_384) return null
             var sample = 1
             val compact=light && !BrowsePerformance.sharp
-            val side = if (compact) 960 else 1280
-            val pixels = if (compact) 560_000L else 960_000L
+            if (fullscreen && (width<1280 || height<720 || width<=height)) return null
+            val side = if (fullscreen) 2048 else if (compact) 960 else 1280
+            val pixels = if (fullscreen) 2_200_000L else if (compact) 560_000L else 960_000L
             while (maxOf(width, height) > side * sample ||
                 width.toLong() * height > pixels * sample * sample
             ) {
                 sample *= 2
             }
+            if (fullscreen && (width/sample<1280 || height/sample<720)) return null
             options.inJustDecodeBounds = false
             options.inSampleSize = sample
             // Preserve smooth gradients and transparent title art. Use the smaller pixel format for
