@@ -29,9 +29,8 @@ internal class TimelineActivity : ServiceScreen() {
     private val showLogos get() = guidePrefs.getBoolean("logos",true)
     private var pictures: Future<*>? = null
     private var logoPage = -1
-    @Volatile private var pausedLogos = false
     private fun updatePictures(page: List<XtreamChannel>) {
-        if (!showLogos || pausedLogos || logoPage==start) return
+        if (!showLogos || logoPage==start) return
         pictures?.cancel(true)
         logoPage = start
         pictures = logoWorker.submit {
@@ -39,9 +38,6 @@ internal class TimelineActivity : ServiceScreen() {
                 if (Thread.currentThread().isInterrupted) break
                 try {
                     if (StationLogos.load(applicationContext,feed.scope,c,feed.imageOrigin)) grid.postInvalidate()
-                } catch (_: ProviderPause) {
-                    pausedLogos = true
-                    break
                 } catch (_: InterruptedException) { break }
                 catch (_: Exception) { /* Keep the channel name. */ }
             }
@@ -101,6 +97,7 @@ internal class TimelineActivity : ServiceScreen() {
     private val refreshed: (String)->Unit = { scope ->
         if (::feed.isInitialized && feed.scope==scope && !isFinishing) {
             channelId=stations.getOrNull(index)?.id ?: channelId
+            LiveFeed.open(this,intent)?.takeIf { it.scope==scope }?.let { feed=it }
             loadStations()
         }
     }
@@ -180,7 +177,11 @@ internal class TimelineActivity : ServiceScreen() {
         task = worker.submit {
             try {
                 GuideStore(applicationContext,feed.scope).use { store ->
-                    if (force) feed.download(store)
+                    if (force) {
+                        feed.download(store)
+                        runOnUiThread { if (generation==token && !isFinishing) refreshed(feed.scope) }
+                        return@submit
+                    }
                     val savedAt = store.stamp("xml")
                     val data = linkedMapOf<String,List<XtreamProgramme>>()
                     val now = epochNow()
@@ -199,14 +200,16 @@ internal class TimelineActivity : ServiceScreen() {
                     for (c in page) {
                         val base = from-rules.offset(c)
                         data[c.id] = store.window(c,base-3600,base+10800)
-                        if (!savedOnly && feed.account != null && data[c.id].isNullOrEmpty() && now in (base-7200)..(base+7200)) fallback.add(c)
+                        if (!savedOnly && feed.account != null && data[c.id].orEmpty().none { now in it.start until it.end } && now in (base-7200)..(base+7200)) fallback.add(c)
                     }
                     publish(if (fallback.isEmpty()) "" else "Checking missing listings…")
                     for (c in fallback) {
                         if (Thread.currentThread().isInterrupted) return@submit
                         try {
-                            data[c.id] = store.listings(c,now) { XtreamClient().guide(requireNotNull(feed.account),c) }
-                        } catch (_: XtreamError) { break }
+                            store.listings(c,now) { XtreamClient().guide(requireNotNull(feed.account),c) }
+                            val base=from-rules.offset(c)
+                            data[c.id]=store.window(c,base-3600,base+10800)
+                        } catch (e: XtreamError) { if (e.rateLimited) break }
                         publish("Updating…")
                     }
                     publish(when {

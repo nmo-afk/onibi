@@ -102,6 +102,8 @@ abstract class BrowsingActivity : Activity() {
         fun action(label: String,primary: Boolean=false,select: () -> Unit) {
             val button = style.control(label,primary=primary).apply {
                 isFocusable=true
+                // Rewind is consumed before Android can exit touch mode. Match the list buttons.
+                isFocusableInTouchMode=true
                 id=View.generateViewId()
                 setSingleLine()
                 setOnClickListener { select() }

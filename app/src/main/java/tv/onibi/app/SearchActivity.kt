@@ -54,7 +54,7 @@ internal fun android.content.Context.liveSearch(feed: String?=null,group: String
         .putExtra("group",group).putExtra("group_name",label).putExtra("favourites",ids)
 
 internal class SearchActivity : ServiceScreen() {
-    private data class Hit(val key: String,val title: String,val label: String,val open: () -> Unit)
+    private data class Hit(val key: String,val title: String,val label: String,val item: MediaItem?=null,val open: () -> Unit)
     private val workerPool = Executors.newFixedThreadPool(3)
     private val jobs = mutableListOf<Future<*>>()
     private var version = 0
@@ -170,7 +170,7 @@ internal class SearchActivity : ServiceScreen() {
         posters.clear()
         loading.clear()
         selected=""
-        marks=if (online) CardMarks(this) else null
+        marks=if (!liveOnly) CardMarks(this) else null
         pages.clear()
         errors.clear()
         val generation = version
@@ -179,7 +179,7 @@ internal class SearchActivity : ServiceScreen() {
             jobs += workerPool.submit {
                 val found = runCatching {
                     val hits=lookup().distinctBy { it.key }
-                    (if (ranked) hits else hits.sortedBy { searchRank(query,it.title) }).take(300)
+                    if (ranked) hits else hits.sortedBy { searchRank(query,it.title) }
                 }
                 runOnUiThread {
                     if (generation!=version || isFinishing) return@runOnUiThread
@@ -209,7 +209,7 @@ internal class SearchActivity : ServiceScreen() {
                 val t = row.title
                 val label = Edition.label(t) + if (t.series) "   ·   S${t.season} E${t.episode}   ·   ${t.title}" else ""
                 if (searchRank(query,label)>=4) return@mapNotNull null
-                Hit("recent/${t.providerId}",label,label) {
+                Hit("recent/${t.providerId}",label,label,loader.media(TraktEntry(t,row.show,label,t.tmdbId))) {
                     if (owner == TraktClient(this).connectionKey() && AnimeBinding.permits(this,t)) {
                         val target = if (row.show) TraktActivity.showIntent(this,t,t.tmdbId)
                             else TitleSourcesActivity.intent(this,t,manual=t.anime!=null && t.absolute==null)
@@ -408,10 +408,20 @@ internal class SearchActivity : ServiceScreen() {
                 else if (list != null) {
                     note(name+if (list.isEmpty()) " · No matches" else "")
                     val start=pages[name] ?: 0
-                    if (start>0) action("Previous results  ·  $name","before/$name") { pages[name]=start-24; display(name) }
-                    list.drop(start).take(24).forEach { hit -> action(hit.label,hit.key,hit.open) }
-                    if (start+24<list.size) action("More results  ·  ${list.size-start-24} left","more/$name") {
-                        pages[name]=start+24
+                    val useWall=list.firstOrNull()?.item!=null
+                    val size=if (useWall) CataloguePager.SIZE else 24
+                    if (start>0) action("Previous results  ·  $name","before/$name") { pages[name]=start-size; display(name) }
+                    val visible=list.drop(start).take(size)
+                    if (useWall) {
+                        val cards=visible.associateBy { requireNotNull(it.item).id }
+                        posterWall(this,tv,requireNotNull(marks),visible.mapNotNull { it.item }) { card,item ->
+                            val hit=cards.getValue(item.id)
+                            register(card,hit.key)
+                            card.setOnClickListener { if (!choosing) hit.open() }
+                        }.forEach(::registerRow)
+                    } else visible.forEach { hit -> action(hit.label,hit.key,hit.open) }
+                    if (start+size<list.size) action(if (useWall) "Next page" else "More results  ·  ${list.size-start-size} left","more/$name") {
+                        pages[name]=start+size
                         display(name)
                     }
                 }

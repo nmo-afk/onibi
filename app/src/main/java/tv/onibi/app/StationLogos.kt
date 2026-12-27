@@ -12,10 +12,22 @@ import java.net.HttpURLConnection
 
 /** Never send provider cookies, user credentials or private stream links to an artwork service. */
 internal object StationLogos {
-    private val path=Regex("""(?i)/(?:[a-z0-9._/()+~-]|%20|%2b|%26|%27){1,320}\.(?:png|jpe?g|webp|gif)""")
-    private val sizeParameter=Regex("""(?i)(?:w|h|width|height|v|ver|version|size|quality|q)=[0-9.]{1,14}|(?:format|fm)=(?:png|jpg|jpeg|webp)""")
+    private val path=Regex("""(?i)/(?:[\p{L}\p{N}._/()+~@&!,-]|%20|%2b|%26|%27|%40|%[89a-f][0-9a-f]){1,320}\.(?:png|jpe?g|webp|gif)""")
+    private val sizeParameter=Regex("""(?i)(?:w|h|width|height|v|ver|version|size|quality|q|dpr)=[0-9.]{1,14}|(?:format|fm)=(?:png|jpg|jpeg|webp)|fit=(?:contain|cover|crop|scale|fill)|auto=(?:format|compress)""")
     private val restricted=Regex("""(?i)/(?:movie|series|live|timeshift|token|auth|stream|play|download)/""")
     private val publicHost=Regex("""(?i)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}""")
+    // Many channel lists still advertise a third-party artwork CDN over HTTP.
+    // Only try the HTTPS equivalent and apply the same static-image restrictions.
+    fun candidate(origin: String,raw: String?,vararg secrets: String): String? {
+        val value=raw?.trim()?.replace("&amp;","&") ?: return null
+        address(origin,value,*secrets)?.let { return it }
+        val secure=when {
+            value.startsWith("http://",true) -> "https://"+value.drop(7)
+            value.startsWith("//") -> "https:$value"
+            else -> return null
+        }
+        return address(origin,secure,*secrets)
+    }
     fun address(origin: String,raw: String?,vararg secrets: String): String? {
         if (raw.isNullOrBlank() || raw.length>384) return null
         val base=runCatching { OnibiHttp.parseUrl(origin) }.getOrNull() ?: return null
@@ -65,19 +77,28 @@ internal object StationLogos {
         return BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
     }
 
-    private fun download(url: String,origin: String): ByteArray? {
+    private fun download(url: String,origin: String): ByteArray? = download(url,origin,0)
+    private fun download(url: String,origin: String,hops: Int): ByteArray? {
         val uri=URI(url)
         if (!uri.host.equals(URI(origin).host,true)) {
             if (InetAddress.getAllByName(uri.host).any { it.isAnyLocalAddress || it.isLoopbackAddress ||
                     it.isLinkLocalAddress || it.isSiteLocalAddress || it.isMulticastAddress ||
                     (it.address.size==16 && (it.address[0].toInt() and 254)==252) }) return null
         }
+        if ((paused.get(uri.host) ?: 0L)>epochNow()) throw ProviderPause()
         val connection=uri.toURL().openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects=false
             connection.connectTimeout=3500
             connection.readTimeout=3500
             val status=connection.responseCode
+            if (status in setOf(301,302,303,307,308) && hops<3) {
+                val target=connection.getHeaderField("Location") ?: return null
+                val next=address(origin,runCatching { uri.resolve(target).toString() }.getOrNull()) ?: return null
+                if (next==url || !next.startsWith("https://")) return null
+                connection.disconnect()
+                return download(next,origin,hops+1)
+            }
             if (status==429) {
                 val delay=OnibiHttp.retryAfterSeconds(connection.getHeaderField("Retry-After")) ?: 600L
                 paused.put(uri.host,epochNow()+delay.coerceIn(120L,86400L))
@@ -128,8 +149,9 @@ internal object StationLogos {
             val url=address(origin,raw) ?: continue
             try {
                 if (loadOne(context,scope,url,origin,read)) return true
-            } catch (pause: ProviderPause) {
-                throw pause
+            } catch (_: ProviderPause) {
+                // A cooldown only applies to this host. Other hosts and cached icons still work.
+                continue
             } catch (_: java.io.IOException) {
                 // The guide or the station index can still have a working icon.
             }

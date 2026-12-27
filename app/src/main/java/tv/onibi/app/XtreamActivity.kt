@@ -82,7 +82,20 @@ internal class XtreamActivity : ServiceScreen() {
     }
 
     private val refreshed: (String)->Unit = { owner ->
-        if (owner==account?.scope && !configuring && group==null && !isFinishing) {
+        val current=group
+        if (owner==account?.scope && !configuring && current!=null && channel==null && guideStart==null && !isFinishing) {
+            load("Reading saved channels…",{
+                GuideStore(applicationContext,owner).use {
+                    if (current.id==FAVOURITE_GROUP) it.favouriteChannels() else it.channels(current.id)
+                }
+            }) { saved ->
+                if (group==current && channel==null && guideStart==null && saved!=channels) {
+                    channels=saved
+                    paged=minOf(paged,(saved.size-1).coerceAtLeast(0)/PAGE_SIZE)
+                    showChannels(currentFocus?.tag as? String)
+                }
+            }
+        } else if (owner==account?.scope && !configuring && current==null && !isFinishing) {
             load("Reading saved groups…",{
                 GuideStore(applicationContext,owner).use { it.savedGroups(enabledOnly=true) }
             }) { if (group==null && it.isNotEmpty()) displayGroups(it) }
@@ -100,7 +113,7 @@ internal class XtreamActivity : ServiceScreen() {
         guideStart = null
         group = null
         channel = null
-        screen("Live TV", "Select a group for the guide   ·   Menu for the channel list", restore) {
+        screen("Live TV", "Select a group for the guide   ·   Menu for the channel list   ·   Left for controls", restore, pinned=2) {
             action("Search channels and programmes") { startActivity(liveSearch("Xtream")) }
             action("TV guide   ·   All channels") { timeline(null) }
             action("Download guide and channel list") { importAll() }
@@ -154,10 +167,13 @@ internal class XtreamActivity : ServiceScreen() {
 
     private fun loadChannels(selected: XtreamGroup) {
         if (selected.id == FAVOURITE_GROUP) {
-            group = selected
-            channels = favourites
-            paged = 0
-            showChannels()
+            val owner=account?.scope ?: return signIn()
+            load("Reading favourites…", { GuideStore(applicationContext,owner).use { it.favouriteChannels() } }) {
+                group=selected
+                channels=it
+                paged=0
+                showChannels()
+            }
             return
         }
         val connected = account ?: return signIn()
@@ -276,7 +292,7 @@ internal class XtreamActivity : ServiceScreen() {
         val start = paged * PAGE_SIZE
         val connection=account ?: return signIn()
         val saved=favourites.map { it.id }.toSet()
-        screen(selected.name, "${channels.size} channels", restore) {
+        screen(selected.name, "${channels.size} channels   ·   Left for controls", restore, pinned=if (channels.isEmpty()) 0 else 2) {
             if (channels.isEmpty()) note("Star a channel to keep it in Favourites.")
             if (channels.isNotEmpty()) {
                 action("Search this group and its programmes") {

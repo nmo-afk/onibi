@@ -74,6 +74,89 @@ class CatalogueTest {
         assertEquals(21,search.items.single().tmdbId)
     }
 
+    @Test fun sparseResultsKeepTheSamePageUntilFullAndStillReachTheEnd() {
+        val pager=CataloguePager { n -> CatalogueBatch(if (n<=13) emptyList() else (1..55).map(::title),n<=13,"Multi") }
+        assertTrue(pager.page(0).retry)
+        assertEquals((1..49).map(::title),pager.page(0).items)
+        assertEquals((50..55).map(::title),pager.page(1).items)
+        assertFalse(pager.page(1).more)
+    }
+
+    @Test fun decadesPageAcrossYearsAndResumeAtTheExactYearAfterFailure() {
+        val years=DecadePages(2020,2022)
+        var failed=false
+        val pager=CataloguePager {
+            years.read { year,page ->
+                if (year==2021 && !failed) { failed=true; throw java.io.IOException() }
+                CatalogueBatch((1..15).map { title(year*100+(page-1)*15+it) },page<2,"Year")
+            }
+        }
+        val first=pager.page(0)
+        assertTrue(first.retry)
+        assertEquals(30,first.items.size)
+        val complete=pager.page(0)
+        assertEquals(49,complete.items.size)
+        assertEquals((2022 downTo 2020).flatMap { year -> (1..30).map { title(year*100+it) } },
+            complete.items+pager.page(1).items)
+    }
+
+    @Test fun everyCatalogueFilterUsesItsOwnParametersAndKeepsThePage() {
+        val urls=mutableListOf<String>()
+        val client=TmdbClient({null},{},{ url,_ ->
+            urls+=url
+            OnibiHttp.Response(200,"""{"page":2,"total_pages":22,"results":[]}""")
+        },"https://metadata.example.org/api/tmdb")
+        fun category(key: String,label: String)=title(1).copy(id="$key/$label",title=label,kind=ItemKind.CATEGORY)
+        for (tv in listOf(true,false)) {
+            client.browse(tv,2,category=category("year","1999"))
+            assertTrue((if (tv) "first_air_date_year=1999" else "primary_release_year=1999") in urls.last())
+            for (name in CatalogueBrands.genres(tv)) {
+                val id=requireNotNull(CatalogueBrands.genre(name,tv)) { name }
+                client.browse(tv,2,category=category("genre",name),genre=id)
+                assertTrue("with_genres=$id" in urls.last())
+            }
+            for (tile in CatalogueBrands.providers) {
+                val brand=requireNotNull(CatalogueBrands.find(tile.title))
+                client.browse(tv,2,category=tile,provider=brand)
+                assertTrue("with_watch_providers=${brand.provider}" in urls.last())
+            }
+            for (list in listOf("name","year","rating")) {
+                client.browse(tv,2,category=category("sort",list))
+                assertTrue("sort_by=" in urls.last())
+            }
+        }
+        assertTrue(urls.all { "page=2" in it })
+        assertEquals("languages=es",traktFilter(category("language","Spanish")))
+        assertEquals("certifications=tv-14",traktFilter(category("certificate","TV-14")))
+        assertEquals("studio_ids=456",traktFilter(category("studio","456")))
+        assertEquals("genres=crime",traktFilter(category("genre","Crime")))
+    }
+
+    @Test fun catalogueRetainsEveryTitleWhenTheBackendReturnsLargerBatches() {
+        val rows=(1..60).joinToString(",") { """{"id":$it,"title":"Film $it"}""" }
+        val client=TmdbClient({null},{},{ _,_ ->
+            OnibiHttp.Response(200,"""{"page":1,"total_pages":1,"results":[$rows]}""")
+        },"https://metadata.example.org/api/tmdb")
+        val pager=CataloguePager { n -> client.browse(false,n,category=title(1),genre=28) }
+        assertEquals((1..49).toList(),pager.page(0).items.map { it.tmdbId })
+        assertEquals((50..60).toList(),pager.page(1).items.map { it.tmdbId })
+        assertFalse(pager.page(1).more)
+    }
+
+    @Test fun viewAllUsesOriginalSlotAndCorrectCatalogueEvenIfLabelChanges() {
+        val row=MediaRow("Title",RowStyle.POSTER,listOf(title(1)))
+        fun open(section: String,slot: String,label: String?=null)=row.withCatalogue(section,slot,label).items.last().id
+        assertEquals("trakt/watchlist",open("tv","TV Shows Watchlist"))
+        assertEquals("trakt/list:12",open("movies","list:12","Custom"))
+        assertEquals("chart/trending",open("tv","TV Shows Recommended","Trending This Week"))
+        assertEquals("chart/Top Rated",open("anime-otaku","Current","Top Rated"))
+        assertEquals("chart/Trending",open("anime-otaku","Anime Trending"))
+        val items=listOf(title(1).copy(studios=mapOf(37 to "Studio")))
+        assertEquals("studio/37",HomeCollections.row(HomeCollections.STUDIOS,items)!!.single().id)
+        assertTrue(HomeCollections.row(HomeCollections.YEARS,items)!!.any { it.title=="1990" })
+        assertTrue(HomeCollections.row(HomeCollections.DECADES,items)!!.any { it.title=="1940s" })
+    }
+
     @Test fun channelNamesKeepRegionAndOnlyKnownIconsAreRequested() {
         val bbc=XtreamChannel("1","UK | BBC One FHD","1","BBC1.uk")
         assertTrue(ChannelBrand.lookup(bbc)!!.endsWith("/united-kingdom/bbc-one-uk.png"))

@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Bookmark-only fixtures. Never open a media source or contact a service. */
 @RunWith(RobolectricTestRunner::class)
@@ -63,6 +64,7 @@ class NowPlayingTest {
     }
 
     @Config(sdk=[35],qualifiers="w960dp-h540dp-land-television-xhdpi-dpad")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun liveTvShortcutKeepsTheChannelDeepInTheSecondPage() {
         NowPlaying.park(app,bookmark(PlaySession.claim("https://example.invalid/")))
         val controller=Robolectric.buildActivity(XtreamActivity::class.java).setup()
@@ -79,8 +81,29 @@ class NowPlayingTest {
             val root=host.window.decorView
             val target=requireNotNull(root.findViewWithTag<View>("channel:77"))
             assertTrue(target.requestFocus())
+            val toolbar=requireNotNull(root.findViewWithTag<View>("Search this group and its programmes"))
+            val scroll=generateSequence(target.parent) { it.parent }.filterIsInstance<android.widget.ScrollView>().first()
+            assertFalse(generateSequence(toolbar.parent) { it.parent }.contains(scroll))
+            scroll.scrollTo(0,target.top)
+            assertTrue(target.requestFocus())
+            assertSame(target,root.findFocus())
+            assertTrue(toolbar.getGlobalVisibleRect(android.graphics.Rect()))
+            assertTrue(target.getGlobalVisibleRect(android.graphics.Rect()))
+            System.getProperty("ui.out")?.let { folder ->
+                val bitmap=android.graphics.Bitmap.createBitmap(root.width,root.height,android.graphics.Bitmap.Config.ARGB_8888)
+                root.draw(android.graphics.Canvas(bitmap))
+                java.io.File(folder,"Onibi-Step11.1-Live.png").outputStream().use {
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
+                }
+                bitmap.recycle()
+            }
+            assertTrue(host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_LEFT)))
+            assertSame(toolbar,root.findFocus())
+            assertTrue(host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN)))
+            assertSame(target,root.findFocus())
             assertTrue(host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_REWIND)))
-            assertEquals("Now Playing",(root.findFocus() as TextView).text.toString())
+            assertEquals("Rewind should move focus to the pinned control, current tag ${root.findFocus()?.tag}",
+                "Now Playing",(root.findFocus() as? TextView)?.text?.toString())
             assertTrue(host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN)))
             assertSame(target,root.findFocus())
             assertNull(shadowOf(host).nextStartedActivity)

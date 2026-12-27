@@ -66,14 +66,34 @@ internal object ProviderData {
         response
     }
 
-    /** Consume a bounded document without retaining the raw playlist or forwarding a login on a redirect. */
+    // Reuse the existing request slot and never forward credentials across servers.
+    internal fun guideRedirect(origin: String,location: String): String? = runCatching {
+        val from=OnibiHttp.parseUrl(origin)
+        val to=OnibiHttp.parseUrl(from.resolve(location).toString())
+        if (to==from || !from.host.equals(to.host,true)) return null
+        val same=from.scheme==to.scheme && from.port==to.port
+        val upgrade=from.scheme=="http" && from.port in setOf(-1,80) && to.scheme=="https" && to.port in setOf(-1,443)
+        to.toString().takeIf { same || upgrade }
+    }.getOrNull()
+
     fun <T> read(url: String, xml: Boolean, live: Boolean = false, consume: (InputStream) -> T): T = runAt(url) { gate ->
+        readDocument(url,xml,live,gate,0,consume)
+    }
+
+    private fun <T> readDocument(url: String,xml: Boolean,live: Boolean,gate: Gate,hops: Int,
+                                 consume: (InputStream)->T): T {
         val c = OnibiHttp.parseUrl(url).toURL().openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 8000
-            c.readTimeout = 15000
+            c.readTimeout = if (xml) 30000 else 15000
             c.instanceFollowRedirects = false
             c.setRequestProperty("Accept-Encoding", "gzip")
+            if (xml && hops<3 && c.responseCode in setOf(301,302,303,307,308)) {
+                val next=c.getHeaderField("Location")?.let { guideRedirect(url,it) }
+                    ?: throw XtreamError("The guide moved to another server. Check the XMLTV address.")
+                c.disconnect()
+                return readDocument(next,true,live,gate,hops+1,consume)
+            }
             when (c.responseCode) {
                 429 -> limit(gate, OnibiHttp.retryAfterSeconds(c.getHeaderField("Retry-After")))
                 401, 403 -> throw XtreamError("This subscription does not allow that request.")
@@ -98,7 +118,7 @@ internal object ProviderData {
                 live -> 512L
                 else -> 64L
             } * 1024 * 1024
-            object : FilterInputStream(input) {
+            return object : FilterInputStream(input) {
                 var count = 0L
                 fun account(n: Int): Int {
                     if (Thread.currentThread().isInterrupted) throw InterruptedException()

@@ -9,9 +9,8 @@ internal class TraktActivity : ServiceScreen() {
     private val client by lazy { TraktClient(this) }
     private val tmdb by lazy { TmdbClient(this) }
     private var catalogueId: Int? = null
-    private var selection: List<MediaItem>? = null
-    private var listStart=0
-    private var listPartial=false
+    private var selection: PosterPage? = null
+    private var pages: CataloguePager? = null
     private var listKey: String?=null
     private val shelves by lazy { ConnectedShelfLoader(applicationContext) }
     private var listTitle = "Trakt"
@@ -75,6 +74,7 @@ internal class TraktActivity : ServiceScreen() {
 
     private fun showAccount() {
         selection = null
+        pages=null
         grant = null
         selected = null
         season = null
@@ -142,47 +142,32 @@ internal class TraktActivity : ServiceScreen() {
     private fun android.widget.LinearLayout.catalogue(label: String, list: String, shows: Boolean) {
         action(label) {
             val owner=client.connectionKey() ?: return@action showAccount()
-            load("Loading Trakt…", {
-                if (shows && list in listOf("In Progress Episodes","In Progress","Next Episodes"))
-                    shelves.tvCollection(list,owner)
-                else (if (shows) client.shows(list) else client.movies(list)).map(shelves::media) to false
-            }) { (items,partial) ->
-                if (client.connectionKey()!=owner) return@load showAccount()
-                selection=items
-                listPartial=partial
-                listStart=0
-                listTitle=label
-                showCatalogue()
-            }
+            listTitle=label
+            pages=shelves.traktList(list,shows,owner)
+            turnPage(0)
+        }
+    }
+
+    private fun turnPage(index: Int) {
+        val pager=pages ?: return
+        val owner=client.connectionKey() ?: return showAccount()
+        load("Loading Trakt…",{ pager.page(index) }) { result ->
+            if (client.connectionKey()!=owner) return@load showAccount()
+            selection=result
+            showCatalogue(result.items.firstOrNull()?.id)
         }
     }
 
     private fun showCatalogue(restore: String? = null) {
         selected=null
         season=null
-        val items=selection.orEmpty()
-        val count=items.size
-        val end=minOf(count,listStart+40)
-        val page=if (count==0) "Trakt" else "Trakt   ·   ${listStart+1}–$end of $count"
-        screen(listTitle,page,restore) {
-            if (listPartial) note("Some episode details are unavailable. Try again later.")
-            if (items.isEmpty() && !listPartial) note("Trakt didn’t return any titles for this list.")
-            if (listStart>0) action("Previous titles") {
-                listStart-=40
-                showCatalogue(items[listStart+39].id)
-            }
-            for (item in items.subList(listStart,end)) {
-                val label=if (item.kind==ItemKind.EPISODE) "${item.subtitle}  ·  ${item.title}" else item.title
-                action(label,item.id) {
-                    listKey=item.id
-                    val title=item.playbackTitle()
-                    if (title==null) startActivity(TitleRecoveryActivity.request(this@TraktActivity,item))
-                    else showTitle(TraktEntry(title,item.kind==ItemKind.SHOW,item.description,item.tmdbId))
-                }
-            }
-            if (end<count) action("More titles") {
-                listStart=end
-                showCatalogue(items[end].id)
+        val page=selection ?: return showAccount()
+        screen(listTitle,"${page.source}   ·   Page ${page.index+1}",restore) {
+            catalogueWall(page,::turnPage) { item ->
+                listKey=item.id
+                val title=item.playbackTitle()
+                if (title==null) startActivity(TitleRecoveryActivity.request(this@TraktActivity,item))
+                else showTitle(TraktEntry(title,item.kind==ItemKind.SHOW,item.description,item.tmdbId))
             }
             action("Back to Trakt") { showAccount() }
         }

@@ -171,7 +171,7 @@ internal class TmdbClient(
 
     private fun parseDiscovery(records: JSONArray, sizes: Images, isTv: Boolean): List<TmdbTitle> {
         val type = if (isTv) "tv" else "movie"
-        return objects(records, 20).asSequence()
+        return objects(records).asSequence()
             .filter { !it.optBoolean("adult") && it.optString("media_type", type) == type }
             .mapNotNull { parseTitle(it, sizes, isTv) }
             .distinctBy(TmdbTitle::id).toList()
@@ -249,6 +249,8 @@ internal class TmdbClient(
             require(query.isNotBlank() && query.length<=200)
             params+="query="+OnibiHttp.encode(query.trim())
             if (token==null) "/search/multi" else "/search/$type"
+        } else if (category?.id=="chart/trending") {
+            "/trending/$type/week"
         } else {
             val item=requireNotNull(category)
             val field=item.id.substringBefore("/")
@@ -262,6 +264,11 @@ internal class TmdbClient(
                     params+="watch_region=${provider.region}"
                     source="JustWatch via TMDb · ${provider.name} · ${provider.region}"
                 }
+                field=="year" -> {
+                    val year=requireNotNull(item.title.toIntOrNull()?.takeIf { it in 1800..2200 })
+                    params+=if (tv) "first_air_date_year=$year" else "primary_release_year=$year"
+                }
+                field=="chart" && item.id=="chart/popular" -> Unit
                 field=="sort" -> sort=when(item.id) {
                     "sort/year" -> if (tv) "first_air_date.desc" else "primary_release_date.desc"
                     "sort/rating" -> "vote_average.desc"
@@ -287,7 +294,7 @@ internal class TmdbClient(
         val data=body.optJSONArray("results") ?: throw ServiceError("Incomplete results.")
         val list=parseDiscovery(data,images(token,connection),tv).map { discoveryItem(it,tv) }
         if (token!=currentToken()) throw InterruptedException()
-        return CatalogueBatch(list,page<minOf(500,body.optInt("total_pages",page)),source)
+        return CatalogueBatch(list,page<minOf(500,body.optInt("total_pages",if (data.length()>=20) page+1 else page)),source)
     }
 
     fun search(query: String, isTv: Boolean): List<TmdbTitle> {

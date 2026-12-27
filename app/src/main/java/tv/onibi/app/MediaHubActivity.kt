@@ -37,6 +37,7 @@ internal class WatchLater(context: Context) {
 internal class MediaHubActivity : ServiceScreen() {
     private val settings by lazy { getSharedPreferences("onibi_settings", MODE_PRIVATE) }
     private var page = ""
+    private val shelfLoader by lazy { ConnectedShelfLoader(applicationContext) }
     private var offset = 0
     private var restore: String? = null
 
@@ -161,36 +162,41 @@ internal class MediaHubActivity : ServiceScreen() {
             }
         }) { entries ->
             if (requested != page || owner != TraktClient(this).connectionKey()) return@load
-            if (offset >= entries.size) offset = ((entries.size - 1).coerceAtLeast(0) / 30) * 30
-            screen(heading, if (page == "history") "Saved playback and recent Trakt activity" else "Choose a title",selected) {
+            val size=CataloguePager.SIZE
+            offset=minOf(offset.coerceAtLeast(0)/size,(entries.size-1).coerceAtLeast(0)/size)*size
+            screen(heading, if (page == "history") "Saved playback and recent Trakt activity" else "Choose a title   ·   Page ${offset/size+1}",selected) {
                 if (entries.isEmpty()) note(when (page) {
                     "later" -> "Open a film or series and choose Watch later to pin it here."
                     "next" -> "Finish an episode to see its next released episode here."
                     else -> "Watched titles with a catalogue match will appear here."
                 })
-                for (row in entries.drop(offset).take(30)) {
+                val visible=entries.drop(offset).take(size)
+                val items=visible.map { row ->
+                    val t=row.title
+                    shelfLoader.media(TraktEntry(t,row.show,Edition.label(t),t.tmdbId))
+                }
+                val result=PosterPage(offset/size,items,offset+size<entries.size,"Saved")
+                catalogueWall(result,{ offset=it*size; library() }) { card ->
+                    val row=visible[items.indexOf(card)]
                     val t = row.title
                     val label = Edition.label(t) + (if (t.series) "   ·   S${t.season} E${t.episode}   ${t.title}" else "") +
                         (t.progressPercent?.let { "   ·   ${it.toInt()}%" } ?: if (page == "history") "   ✓" else "")
-                    action(label, t.providerId) {
-                        fun play() {
-                            if (owner != TraktClient(this@MediaHubActivity).connectionKey()) return
-                            if (!AnimeBinding.permits(this@MediaHubActivity,t)) {
-                                message("Confirm this anime match again from Anime.")
-                                return
-                            }
-                            startActivity(if (row.show) TraktActivity.showIntent(this@MediaHubActivity,t,t.tmdbId)
-                                else TitleSourcesActivity.intent(this@MediaHubActivity,t,manual = t.anime != null && t.absolute==null))
+
+                    fun play() {
+                        if (owner != TraktClient(this@MediaHubActivity).connectionKey()) return
+                        if (!AnimeBinding.permits(this@MediaHubActivity,t)) {
+                            message("Confirm this anime match again from Anime.")
+                            return
                         }
-                        if (page != "later") play()
-                        else AlertDialog.Builder(this@MediaHubActivity).setTitle(label).setOnKeyListener(RemoteGuard())
-                            .setPositiveButton(if (row.show) "Episodes" else "Play") { _,_ -> play() }
-                            .setNeutralButton("Remove") { _,_ -> pins.toggle(t,row.show); library() }
-                            .setNegativeButton("Back",null).show()
+                        startActivity(if (row.show) TraktActivity.showIntent(this@MediaHubActivity,t,t.tmdbId)
+                            else TitleSourcesActivity.intent(this@MediaHubActivity,t,manual = t.anime != null && t.absolute==null))
                     }
+                    if (page != "later") play()
+                    else AlertDialog.Builder(this@MediaHubActivity).setTitle(label).setOnKeyListener(RemoteGuard())
+                        .setPositiveButton(if (row.show) "Episodes" else "Play") { _,_ -> play() }
+                        .setNeutralButton("Remove") { _,_ -> pins.toggle(t,row.show); library() }
+                        .setNegativeButton("Back",null).show()
                 }
-                if (offset + 30 < entries.size) action("More titles") { offset += 30; library() }
-                if (offset > 0) action("Previous titles") { offset -= 30; library() }
                 if (traktAvailable() && page == "history") action("More history on Trakt") { open(TraktActivity::class.java) }
                 action("My library") { go("") }
             }

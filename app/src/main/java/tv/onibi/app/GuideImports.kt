@@ -140,6 +140,23 @@ internal class XmlBatch(private val store: GuideStore,private val owner: String,
         rows.clear()
     }
 
+    private var matcher: GuideMatcher?=null
+    fun matchStations(): Set<String>? {
+        val index=GuideMatcher()
+        matcher=index
+        return store.guideIds(index)
+    }
+    fun publishMappings(db: android.database.sqlite.SQLiteDatabase) {
+        db.compileStatement("INSERT OR REPLACE INTO guide_map VALUES(?,?,?)").use { insert ->
+            insert.bindString(1,owner)
+            matcher?.save { station,source ->
+                insert.bindString(2,station)
+                insert.bindString(3,source)
+                insert.executeInsert()
+            }
+        }
+    }
+
     fun parse(input: InputStream,zone: ZoneId,origin: String,allowed: Set<String>?=null,vararg secrets: String) {
         val parser=Xml.newPullParser()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL,false)
@@ -172,13 +189,13 @@ internal class XmlBatch(private val store: GuideStore,private val owner: String,
                         inChannel=parser.name=="channel"
                         when (parser.name) {
                             "channel" -> {
-                                id=attr("id").take(200).takeIf { allowed==null || it in allowed }.orEmpty()
+                                id=attr("id").take(200)
                                 name=""
                                 icon=null
                             }
                             "programme" -> {
                                 val feed=attr("channel").take(200)
-                                if (allowed!=null && feed !in allowed) {
+                                if (matcher?.accepts(feed)!=true && allowed!=null && feed !in allowed) {
                                     parser.next()
                                     continue
                                 }
@@ -193,14 +210,15 @@ internal class XmlBatch(private val store: GuideStore,private val owner: String,
                     }
                     3 -> if (id.isNotEmpty()) when (parser.name) {
                         "display-name" -> if (name.isEmpty()) name=parser.nextText().trim().take(180)
-                        "icon" -> if (inChannel && icon==null) icon=StationLogos.address(origin,attr("src"),*secrets)
+                        "icon" -> if (inChannel && icon==null) icon=StationLogos.candidate(origin,attr("src"),*secrets)
                         "title" -> if (title.isBlank()) title=parser.nextText().trim().take(320)
                     }
                 }
                 XmlPullParser.END_TAG -> when (parser.depth) {
                     1 -> ended=parser.name=="tv"
                     2 -> if (id.isNotEmpty()) when (parser.name) {
-                        "channel" -> add(Entry(id,name.ifBlank { id },0,0,icon))
+                        "channel" -> if (matcher?.feed(id,name)==true || allowed==null || id in allowed)
+                            add(Entry(id,name.ifBlank { id },0,0,icon))
                         "programme" -> if (title.isNotEmpty()) add(Entry(id,title,start,end,null))
                     }
                 }
@@ -221,6 +239,7 @@ internal fun GuideStore.replaceGuide(valid: ()->Boolean={true},now: Long=epochNo
         fun clearInactive() {
             transaction { db ->
                 db.delete("programmes","owner=? AND feed LIKE 'x%'",arrayOf(next))
+                db.delete("guide_map","owner=?",arrayOf(next))
                 db.delete("feeds","owner=?",arrayOf(next))
             }
         }
@@ -233,6 +252,7 @@ internal fun GuideStore.replaceGuide(valid: ()->Boolean={true},now: Long=epochNo
             checkImport(valid)
             transaction { db ->
                 checkImport(valid)
+                batch.publishMappings(db)
                 mark(db,"xml_slot",if (next==scope) 0L else 1L)
                 mark(db,"xml_rows",batch.count.toLong())
                 mark(db,"xml_selection",selection.code)

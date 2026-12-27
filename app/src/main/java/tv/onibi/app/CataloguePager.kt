@@ -21,7 +21,7 @@ internal class CataloguePager(private val fetch: (Int)->CatalogueBatch) {
         history.getOrNull(index)?.let { return it }
         var calls=0
         var retry=false
-        while (remaining && buffer.size<SIZE && calls++<8) {
+        while (remaining && buffer.size<SIZE && calls++<12) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val block=try { fetch(next) } catch (e: Exception) {
                 if (e is InterruptedException || buffer.isEmpty()) throw e
@@ -40,7 +40,7 @@ internal class CataloguePager(private val fetch: (Int)->CatalogueBatch) {
             remaining=block.more
         }
         val rows=buffer.take(SIZE)
-        if (retry) return PosterPage(index,rows,true,source,true)
+        if (retry || remaining && rows.size<SIZE) return PosterPage(index,rows,true,source,true)
         repeat(rows.size) { buffer.removeFirst() }
         if (rows.isEmpty() && !remaining && index>0) {
             val last=history.last().copy(more=false)
@@ -57,32 +57,87 @@ internal class CataloguePager(private val fetch: (Int)->CatalogueBatch) {
     }
 }
 
-/** IMDb coordinates remain attached to Trakt rows. Neither logos nor posters change playback IDs. */
+/** Home rows stay lightweight. The final tile opens the same full catalogue as the service screens. */
+internal fun MediaRow.withCatalogue(section: String,slot: String,label: String?): MediaRow {
+    if (items.isEmpty() || items.first().kind !in setOf(ItemKind.SHOW,ItemKind.MOVIE,ItemKind.EPISODE)) return this
+    val id=when {
+        section.startsWith("anime-") -> when (slot) {
+            HomeCollections.CALENDAR -> "calendar/airing"
+            "Anime Trending" -> "chart/Trending"
+            "Airing This Season" -> "chart/$slot"
+            "Current" -> if (label=="Top Rated") "chart/Top Rated" else "chart/Current"
+            "Rewatching","Next Up","Plan to Watch" -> "chart/$slot"
+            else -> "shelf/$slot"
+        }
+        label=="Trending This Week" -> "chart/trending"
+        label=="Popular Movies" || label=="Popular TV Shows" -> "chart/popular"
+        slot.endsWith("Recommended") -> "trakt/recommended"
+        slot.endsWith("Watchlist") -> "trakt/watchlist"
+        slot=="Trending Recent" -> "trakt/trending"
+        slot.startsWith("list:") -> "trakt/$slot"
+        else -> "shelf/$slot"
+    }
+    val link=MediaItem(id,"View all",title,"Browse $title",ItemKind.CATEGORY,tags=listOf(slot))
+    return copy(items=items+link)
+}
+
+/** Exhaust each supported year query before moving to the next. Never send a date range
+ * that the shared metadata backend will silently discard. */
+internal class DecadePages(first: Int,current: Int=java.time.LocalDate.now().year) {
+    private val oldest=first
+    private var year=minOf(first+9,current)
+    private var page=1
+    init { require(first in 1800..current) }
+    fun read(fetch: (Int,Int)->CatalogueBatch): CatalogueBatch {
+        val result=fetch(year,page)
+        if (result.more) page++ else { year--; page=1 }
+        return result.copy(more=year>=oldest)
+    }
+}
+
+internal fun ConnectedShelfLoader.traktList(name: String,tv: Boolean,owner: String): CataloguePager {
+    return CataloguePager { n ->
+        if (owner!=trakt.connectionKey()) throw ServiceError("Trakt account changed.")
+        if (tv && name in setOf("In Progress Episodes","In Progress","Next Episodes")) {
+            val (items,partial)=tvCollection(name,owner)
+            CatalogueBatch(items,false,if (partial) "Trakt · Some episode details unavailable" else "Trakt")
+        } else if (name=="progress") {
+            CatalogueBatch(trakt.movies(name).map(::media),false,"Trakt")
+        } else {
+            val (items,more)=trakt.listPage(name,tv,n,owner)
+            CatalogueBatch(items.map(::media),more,"Trakt")
+        }
+    }
+}
+
 internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem?,query: String?,
                                             local: List<MediaItem> = emptyList()): CataloguePager {
     val tv=section=="tv"
     val anime=section.startsWith("anime-")
-    val tag=category?.title.orEmpty()
     val kind=category?.id.orEmpty().substringBefore('/').substringBefore(':')
+    val tag=if (kind=="chart") requireNotNull(category).id.substringAfter('/') else category?.title.orEmpty()
     val brand=CatalogueBrands.find(tag)
     val genre=if (kind=="genre") CatalogueBrands.genre(tag,tv) else null
     val metadata=metadataConnection
     val owner=connectionKey(section)
-    val network=kind=="network"
-    if (query==null && kind !in setOf("genre","chart","network","provider","decade","sort","language","certificate"))
+    if (kind=="trakt") return traktList(requireNotNull(category).id.substringAfter('/'),tv,
+        trakt.connectionKey() ?: return CataloguePager.local(local))
+    if (query==null && kind !in setOf("genre","chart","calendar","network","provider","decade","year","studio","sort","language","certificate"))
         return CataloguePager.local(local)
-    if (!anime && (metadata==null && !network || (kind=="genre" && genre==null) ||
-            (kind in setOf("certificate","language") && tmdb.usingBackend))) return CataloguePager.local(local)
+    if (query!=null && !anime && metadata==null) return CataloguePager.local(local)
+    val decade=if (kind=="decade" && !anime && metadata!=null) DecadePages(tag.removeSuffix("s").toInt()) else null
+    val startsAt=epochNow()
     var useProvider=false
-    var offline=false
     return CataloguePager { n ->
         if (connectionKey(section)!=owner) throw ServiceError("The connection changed. Open this list again.")
         val result=try {
             when {
-                anime && (query!=null || kind=="genre" || kind=="chart") ->
-                    aniList.browse(n,query,tag,kind=="genre",::media)
-                anime -> CatalogueBatch(local,false,"On your shelves")
-                network && !useProvider && (metadata==null || tmdb.usingBackend || brand?.network==null) -> {
+                anime && kind=="calendar" -> aniList.airing(n,startsAt,::media)
+                anime -> aniList.browse(n,query,tag,kind=="genre",::media,category)
+                decade!=null -> decade.read { year,page ->
+                    tmdb.browse(tv,page,category=requireNotNull(category).copy(id="year/$year",title=year.toString()))
+                }
+                kind=="network" && !useProvider && (metadata==null || tmdb.usingBackend || brand?.network==null) -> {
                     try {
                         val response=trakt.networkPage(tag,n)
                         CatalogueBatch(response.first.map(::media),response.second,"Trakt · $tag")
@@ -92,15 +147,19 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
                         tmdb.browse(tv,n,category=category,provider=brand,useProvider=true)
                     }
                 }
+                kind=="studio" || kind=="genre" && genre==null ||
+                    (kind in setOf("certificate","language") && (tmdb.usingBackend || tv && kind=="certificate")) ||
+                    metadata==null -> {
+                    val (items,more)=trakt.filterPage(tv,requireNotNull(category),n)
+                    CatalogueBatch(items.map(::media),more,"Trakt · $tag")
+                }
                 else -> tmdb.browse(tv,n,query,category,brand,genre,useProvider)
             }
         } catch (e: Exception) {
             if (e is InterruptedException || n!=1 || local.isEmpty() || query!=null) throw e
-            offline=true
             CatalogueBatch(local,false,"Saved titles · catalogue unavailable")
         }
         if (connectionKey(section)!=owner) throw ServiceError("The connection changed. Open this list again.")
-        if (!offline && n==1 && !result.more && result.items.isEmpty() && local.isNotEmpty() && query==null)
-            CatalogueBatch(local,false,"On your shelves") else result
+        result
     }
 }

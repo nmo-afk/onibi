@@ -93,10 +93,9 @@ internal class ChannelRows(private val scroll: ScrollView,private val rows: List
     private var generation=0
     private var active=false
     private var logos=false
-    private var paused=false
     private val visible=Rect()
     private val loadPictures=Runnable {
-        if (!active || !logos || paused) return@Runnable
+        if (!active || !logos) return@Runnable
         val page=rows.filter { it.getLocalVisibleRect(visible) }
         val token=generation
         pending?.cancel(true)
@@ -107,9 +106,6 @@ internal class ChannelRows(private val scroll: ScrollView,private val rows: List
                     if (StationLogos.load(app,scope,row.station,origin)) scroll.post {
                         if (active && token==generation) row.picture(true)
                     }
-                } catch (_: ProviderPause) {
-                    scroll.post { paused=true }
-                    break
                 } catch (_: InterruptedException) { break }
                 catch (_: Exception) { /* Keep the initials. */ }
             }
@@ -138,7 +134,7 @@ internal class ChannelRows(private val scroll: ScrollView,private val rows: List
     }
     private fun schedulePictures() {
         scroll.removeCallbacks(loadPictures)
-        if (logos && active && !paused) scroll.postDelayed(loadPictures,250)
+        if (logos && active) scroll.postDelayed(loadPictures,250)
     }
     fun start() {
         if (active) return

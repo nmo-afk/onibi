@@ -71,7 +71,7 @@ internal object LiveRefresh {
         val playlist=M3uProfile.current(app)
         schedule(app,enabled(app) && (account!=null || playlist!=null))
         if (request==null && !enabled(app)) return
-        if (account!=null && (request==null || request==account.scope)) process(app,account.scope,account.base,true,request!=null,
+        if (account!=null && (request==null || request==account.scope)) process(app,account.scope,account.base,{ true },request!=null,
             valid={ app.xtream()?.let { it.scope==account.scope && it.password==account.password }==true },
             channels={ store,valid ->
                 val groups=XtreamClient().groups(account)
@@ -82,7 +82,7 @@ internal object LiveRefresh {
             guide={ store,valid -> store.importGuide(account,valid) })
         if (playlist!=null && (request==null || request==playlist.scope) && !Thread.currentThread().isInterrupted) {
             var current: M3uProfile=playlist
-            process(app,playlist.scope,playlist.url,playlist.xml.isNotBlank(),request!=null,
+            process(app,playlist.scope,playlist.url,{ current.xml.isNotBlank() },request!=null,
                 valid={ M3uProfile.current(app)?.revision==current.revision },
                 channels={ _,valid ->
                     val next=M3uProfile(playlist.url,playlist.xml)
@@ -94,7 +94,7 @@ internal object LiveRefresh {
         }
     }
 
-    private fun process(app: Context,scope: String,origin: String,hasGuide: Boolean,requested: Boolean,valid: ()->Boolean,
+    private fun process(app: Context,scope: String,origin: String,hasGuide: ()->Boolean,requested: Boolean,valid: ()->Boolean,
                         channels: (GuideStore,()->Boolean)->Int,guide: (GuideStore,()->Boolean)->Int) {
         val choice=LiveSelection.current(app,scope)
         val flags=app.getSharedPreferences("guide_$scope",0)
@@ -104,7 +104,7 @@ internal object LiveRefresh {
         try {
             GuideStore(app,scope).use { store ->
                 val listDue=due(store.stamp("channels:"),now,store.stamp("selection"),choice)
-                val guideDue=hasGuide && due(store.stamp("xml"),now,store.stamp("xml_selection"),choice)
+                val guideDue=hasGuide() && due(store.stamp("xml"),now,store.stamp("xml_selection"),choice)
                 if (!listDue && !guideDue) {
                     if (requested) {
                         flags.edit().putString("refresh_status","Selected channels are up to date.").apply()
@@ -112,19 +112,26 @@ internal object LiveRefresh {
                     }
                     return
                 }
-                if (!requested && flags.getLong("attempt_selection",0L)==choice.code && now-flags.getLong("attempt",0L) in 0..1799) return
-                flags.edit().putLong("attempt",now).putLong("attempt_selection",choice.code)
+                if (!requested && flags.getInt("guide_import",0)==5 && flags.getLong("attempt_selection",0L)==choice.code && now-flags.getLong("attempt",0L) in 0..1799) return
+                flags.edit().putInt("guide_import",5).putLong("attempt",now).putLong("attempt_selection",choice.code)
                     .putString("refresh_status","Updating saved Live TV data…").apply()
                 if (listDue) {
-                    channels(store,active)
+                    try {
+                        channels(store,active)
+                    } catch (e: Exception) {
+                        if (e is InterruptedException || (e as? XtreamError)?.rateLimited==true) throw e
+                        if (guideDue && active() && store.channelCount()>0 && store.stamp("selection")==choice.code)
+                            guide(store,active)
+                        throw e
+                    }
                     if (!active()) return
                     publish(scope)
                 }
-                if (guideDue && active()) guide(store,active)
+                if (hasGuide() && active() && (guideDue || listDue && store.stamp("xml")==0L)) guide(store,active)
                 if (!active()) return
                 val saved=store.channelCount()
                 val listings=store.stamp("xml_rows")
-                flags.edit().putString("refresh_status","$saved channels"+if (hasGuide) "  ·  $listings listings" else "").apply()
+                flags.edit().putString("refresh_status","$saved channels"+if (hasGuide()) "  ·  $listings listings" else "").apply()
                 publish(scope)
                 if (flags.getBoolean("logos",true)) prefetch(app,scope,origin,active)
             }
@@ -146,7 +153,6 @@ internal object LiveRefresh {
                 for (c in page.distinctBy { it.logo ?: it.name }.take(24)) {
                     if (!flags.getBoolean("logos",true) || !active()) break
                     try { StationLogos.load(app,scope,c,origin) }
-                    catch (_: ProviderPause) { break }
                     catch (_: java.io.IOException) { /* A single missing icon need not block the next one. */ }
                     Thread.sleep(350)
                 }

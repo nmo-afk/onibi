@@ -1,5 +1,14 @@
 # Fire TV test plan
 
+## 1.0.7 Step 11.1 · Live TV and catalogue fixes
+
+These checks require a Fire TV and the relevant accounts.
+
+1. Open a long Live TV group. Press Menu for the channel list, move to the second page and scroll down. Confirm the heading and controls stay visible. Press Left, then Down. Check the original row regains focus. Repeat on the group list and with Now Playing visible.
+2. Let the first refresh finish. Open several US and UK groups and LA Colombia. Check current and next programmes against the provider and confirm logos appear in both the channel list and the guide. Verify a manual guide correction survives a refresh. Reopen with the network disconnected and check the saved guide.
+3. Browse movie and TV genres, networks including ABC, providers, years, decades, languages and content ratings. Try a studio from a matched title. Test anime genres, studios, seasons, years and decades. Open broad searches and account lists. For lists with enough results, verify 49 distinct cards, another page, Back from details and return to the original page.
+4. Select Spotlight in TV Shows, Movies and Anime. Verify that Left and Right still rotate the artwork and synopsis. Move down and confirm the selected shelf is visible.
+
 ## 1.0.7 Step 11 · Trending screensaver
 
 1. Install the matching variant over Step 8. Open **Settings → Screensaver → Preview now**. Watch at least two movies and two shows. Check image sharpness, title and synopsis matching, safe margins, reading time and the transition between scenes.

@@ -1,5 +1,15 @@
 # Onibi — Changelog
 
+## 1.0.7-step11.1 · 27 December 2026 · Live TV and catalogue fixes
+
+- Pin list navigation and return to the same channel after using the controls.
+- Match XMLTV feeds with different channel IDs, keep manual mappings and fill gaps using the Xtream short guide.
+- Read additional channel icon fields, handle image redirects and refresh visible stations after an import.
+- Use the seven-column poster grid for catalogue filters, search, account lists and saved titles. Add year and studio navigation.
+- Increase the expanded Spotlight height while retaining a smaller version for shelf navigation.
+
+[Step 11.1 changes, tests and packages](BUILD_1.0.7-step11.1.md)
+
 ## 1.0.7-step11 · 26 December 2026 · Trending screensaver
 
 - Alternate full-screen HD images from trending movies and TV series after two minutes of inactivity.

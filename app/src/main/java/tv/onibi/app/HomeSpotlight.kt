@@ -30,6 +30,7 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
     private var installed: Artwork? = null
     private var installedTile: String? = null
     private var compact: Boolean? = null
+    private var reserved=-1
     private var pending: Runnable? = null
     var displayed: MediaItem? = null
         private set
@@ -55,17 +56,25 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
     fun show(item: MediaItem, source: String, browsing: Boolean) {
         pending?.let(shell::removeCallbacks)
         pending = null
-        if (compact != browsing) {
+        val reserve=if (NowPlaying.summary!=null) 54 else 0
+        if (compact != browsing || reserved!=reserve) {
+            reserved=reserve
             compact = browsing
             val lp = shell.layoutParams
             val height = shell.resources.configuration.screenHeightDp
             val small = height < 590
-            lp.height = tv.dp(if (browsing) (height - 402).coerceIn(130, 195)
-                else (height - 338).coerceIn(202, 285))
+            // Leave the shortcuts and the focused shelf reachable on smaller TVs.
+            val available=(height-reserve-if (small) 120 else 130).coerceAtLeast(150)
+            lp.height=tv.dp(if (browsing) minOf(2*(height-402).coerceIn(130,195),(available-235).coerceAtLeast(120))
+                else minOf(2*(height-338).coerceIn(202,285),available))
+            images.layoutParams=images.layoutParams.apply {
+                width=if (browsing) tv.dp((shell.resources.configuration.screenWidthDp-68).coerceAtLeast(2)*2/3)
+                    else MATCH_PARENT
+            }
             shell.layoutParams = lp
             title.textSize = if (browsing) 27f else if (small) 32f else 39f
             title.maxLines = if (browsing) 1 else 2
-            summary.maxLines = if (browsing || small) 2 else 3
+            summary.maxLines = if (browsing) 2 else 5
             summary.textSize = if (browsing || small) 14f else 15f
             action.visibility = if (browsing) View.GONE else View.VISIBLE
             subtitle.visibility = if (browsing) View.GONE else View.VISIBLE

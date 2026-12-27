@@ -89,7 +89,8 @@ internal class XtreamAccount private constructor(
 internal data class XtreamGroup(val id: String?, val name: String)
 internal data class XtreamChannel(
     val id: String, val name: String, val number: String?,
-    val guideId: String = "", val archiveDays: Int = 0, val groupId: String = "", val logo: String? = null, val guideLogo: String? = null
+    val guideId: String = "", val archiveDays: Int = 0, val groupId: String = "", val logo: String? = null, val guideLogo: String? = null,
+    val groupName: String = ""
 ) {
     fun canReplay(show: XtreamProgramme, now: Long) =
         archiveDays > 0 && show.start >= now - archiveDays * 86400L &&
@@ -145,27 +146,47 @@ internal class XtreamClient {
             if (group.id != null && item["category_id"]?.let { it != group.id } == true) return@rows
             val days = if (item["tv_archive"] in setOf("1","true"))
                 item["tv_archive_duration"]?.toIntOrNull()?.coerceIn(0, 31) ?: 0 else 0
-            val guide = item["epg_channel_id"].orEmpty().take(200)
-                .takeUnless { it.lowercase() in setOf("0","null","none","n/a","-") }.orEmpty()
+            val guide = listOf("epg_channel_id","tvg_id","tvg-id","epg_id").firstNotNullOfOrNull { field ->
+                item[field]?.trim()?.take(200)?.takeUnless { it.lowercase() in setOf("","0","null","none","n/a","-") }
+            }.orEmpty()
             val category=group.id ?: item["category_id"].orEmpty()
             val label=labels[category] ?: item["category_name"] ?: group.name
             if (!selection.accepts(label,name,item["country_code"] ?: item["country"].orEmpty(),
                     item["language"] ?: item["tvg_language"].orEmpty(),guide,category)) return@rows
             consume(XtreamChannel(id, name, item["num"], guide, days, category,
-                StationLogos.address(account.base,item["stream_icon"],account.username,account.password)))
+                listOf("stream_icon","tvg_logo","tvg-logo","channel_icon","logo","icon","logo_url","icon_url").firstNotNullOfOrNull {
+                    StationLogos.candidate(account.base,item[it],account.username,account.password)
+                }))
         }
     }
 
     fun guide(account: XtreamAccount, channel: XtreamChannel): List<XtreamProgramme> {
-        val listings = requestObject(
+        val response = requestObject(
             account.apiUrl("get_short_epg", "stream_id" to channel.id, "limit" to "12")
-        ).optJSONArray("epg_listings") ?: return emptyList()
+        )
+        return parseGuide(response,account.zone)
+    }
+
+    internal fun parseGuide(response: JSONObject,zone: String): List<XtreamProgramme> {
+        val listings=response.optJSONArray("epg_listings") ?: response.optJSONArray("listings") ?: return emptyList()
+        val timezone=java.time.ZoneId.of(zone)
+        fun time(item: JSONObject,vararg names: String): Long {
+            for (field in names) {
+                val value=item.nonEmpty(field) ?: continue
+                val number=value.toLongOrNull()
+                if (number!=null && number in 1..9999999999L) return number
+                if (number!=null && number in 100000000000L..9999999999999L) return number/1000L
+                val seconds=GuideStore.xmlTime(value,timezone)
+                if (seconds>0) return seconds
+            }
+            return -1
+        }
         return buildList {
             for (index in 0 until listings.length()) {
                 val item = listings.optJSONObject(index) ?: continue
                 val title = item.nonEmpty("title") ?: continue
-                val start = item.optLong("start_timestamp", -1)
-                val end = item.optLong("stop_timestamp", -1)
+                val start = time(item,"start_timestamp","start")
+                val end = time(item,"stop_timestamp","end_timestamp","end","stop")
                 if (start > 0 && end > start) add(XtreamProgramme(decodeEpgTitle(title), start, end))
             }
         }.sortedBy(XtreamProgramme::start)

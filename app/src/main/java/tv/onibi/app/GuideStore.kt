@@ -45,11 +45,15 @@ internal enum class ListingRange(val label: String) {
 }
 
 internal class GuideStore(context: Context, val scope: String = "device") :
-    SQLiteOpenHelper(context.applicationContext, "guide.db", null, 4) {
+    SQLiteOpenHelper(context.applicationContext, "guide.db", null, 5) {
     init { setWriteAheadLoggingEnabled(true) }
     val app=context.applicationContext
     val rules = GuideRules(context, scope)
+    private fun createMappings(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE guide_map(owner TEXT,station TEXT,source TEXT,PRIMARY KEY(owner,station))")
+    }
     override fun onCreate(db: SQLiteDatabase) {
+        createMappings(db)
         db.execSQL("CREATE TABLE programmes(owner TEXT, feed TEXT, start INTEGER, end_time INTEGER, title TEXT, PRIMARY KEY(owner,feed,start))")
         db.execSQL("CREATE INDEX by_time ON programmes(owner,end_time)")
         db.execSQL("CREATE TABLE feeds(owner TEXT,id TEXT,name TEXT,logo TEXT,PRIMARY KEY(owner,id))")
@@ -66,6 +70,11 @@ internal class GuideStore(context: Context, val scope: String = "device") :
             db.execSQL("DROP TABLE IF EXISTS listings")
             onCreate(db)
         } else {
+            if (old<5) {
+                createMappings(db)
+                // Fetch the expanded icon fields and rebuild matches once, keeping the old data readable.
+                db.execSQL("DELETE FROM freshness WHERE id IN ('selection','xml_selection')")
+            }
             if (old<3) db.execSQL("ALTER TABLE stations ADD COLUMN logo TEXT")
             if (old<4) {
                 db.execSQL("DROP TABLE IF EXISTS catalog")
@@ -92,7 +101,7 @@ internal class GuideStore(context: Context, val scope: String = "device") :
 
     fun clear() {
         transaction { db ->
-            for (table in listOf("programmes","feeds","freshness","stations","channel_groups"))
+            for (table in listOf("programmes","feeds","guide_map","freshness","stations","channel_groups"))
                 db.delete(table,"owner IN (?,?,?)",arrayOf(scope,otherGuide,pendingStations))
         }
         rules.clear()
@@ -113,6 +122,7 @@ internal class GuideStore(context: Context, val scope: String = "device") :
 
     fun clearXml(db: SQLiteDatabase) {
         for (owner in listOf(scope,otherGuide)) {
+            db.delete("guide_map","owner=?",arrayOf(owner))
             db.delete("feeds","owner=?",arrayOf(owner))
             db.delete("programmes","owner=? AND feed LIKE 'x%'",arrayOf(owner))
         }
@@ -150,23 +160,31 @@ internal class GuideStore(context: Context, val scope: String = "device") :
     }
 
     fun favouriteChannels(group: String?=null): List<XtreamChannel> {
-        if (!scope.startsWith("m3u_")) return LiveFavourites.read(app).filter { group==null || it.groupId==group }
+        if (!scope.startsWith("m3u_")) {
+            val saved=LiveFavourites.read(app).filter { group==null || it.groupId==group }
+            if (saved.isEmpty()) return emptyList()
+            val current=channels(group,includeHidden=true).associateBy { it.id }
+            return saved.map { current[it.id] ?: it }
+        }
         val ids=LiveFavourites.ids(app,scope)
         return if (ids.isEmpty()) emptyList() else channels(group,includeHidden=true).filter { it.id in ids }
     }
 
     fun channels(group: String? = null, offset: Int=0, limit: Int=-1,includeHidden: Boolean=false): List<XtreamChannel> = buildList {
         val filter = (if (includeHidden) "" else " AND s.enabled=1") + if (group == null) "" else " AND s.category=?"
-        val sql="""SELECT s.id,s.name,s.num,s.guide,s.archive,s.category,
-            COALESCE(NULLIF(s.logo,''),f.logo), f.logo FROM stations s
-            LEFT JOIN feeds f ON f.owner=? AND f.id=s.guide
+        val owner=guideOwner()
+        val sql="""SELECT s.id,s.name,s.num,COALESCE(m.source,s.guide),s.archive,s.category,
+            COALESCE(NULLIF(s.logo,''),f.logo), f.logo,g.name FROM stations s
+            LEFT JOIN channel_groups g ON g.owner=s.owner AND g.id=s.category
+            LEFT JOIN guide_map m ON m.owner=? AND m.station=s.id
+            LEFT JOIN feeds f ON f.owner=? AND f.id=COALESCE(m.source,s.guide)
             WHERE s.owner=?$filter ORDER BY s.rowid LIMIT ? OFFSET ?"""
-        readableDatabase.rawQuery(sql,listOfNotNull(guideOwner(),scope,group,limit.toString(),offset.toString()).toTypedArray()).use { c ->
+        readableDatabase.rawQuery(sql,listOfNotNull(owner,owner,scope,group,limit.toString(),offset.toString()).toTypedArray()).use { c ->
             while (c.moveToNext()) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 add(XtreamChannel(c.getString(0),c.getString(1),c.getString(2).ifEmpty { null },
                     c.getString(3),c.getInt(4),c.getString(5),c.getString(6)?.ifEmpty { null },
-                    c.getString(7)?.takeIf { it.isNotEmpty() && it!=c.getString(6) }))
+                    c.getString(7)?.takeIf { it.isNotEmpty() && it!=c.getString(6) },c.getString(8).orEmpty()))
             }
         }
     }
@@ -185,18 +203,20 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         }
     }
 
-    fun guideIds(): Set<String>? {
+    fun guideIds(matcher: GuideMatcher?=null): Set<String>? {
         val ids=hashSetOf<String>()
         // The only hidden rows retained on disk are individual M3U favourites.
         if (!scope.startsWith("m3u_") && app.xtream()?.scope==scope) {
             for (station in LiveFavourites.read(app)) {
+                matcher?.station(station.id,station.name,station.guideId)
                 station.guideId.takeIf { it.isNotBlank() }?.let(ids::add)
                 rules.source(station).takeIf { it.isNotBlank() }?.let(ids::add)
             }
         }
-        readableDatabase.rawQuery("SELECT id,guide FROM stations WHERE owner=?",arrayOf(scope)).use { c ->
+        readableDatabase.rawQuery("SELECT s.id,s.guide,s.name,COALESCE(g.name,s.category) FROM stations s LEFT JOIN channel_groups g ON g.owner=s.owner AND g.id=s.category WHERE s.owner=?",arrayOf(scope)).use { c ->
             while (c.moveToNext()) {
-                val station=XtreamChannel(c.getString(0),"",null,c.getString(1))
+                val station=XtreamChannel(c.getString(0),c.getString(2),null,c.getString(1))
+                matcher?.station(station.id,station.name,station.guideId,c.getString(3).orEmpty())
                 if (station.guideId.isNotBlank()) ids.add(station.guideId)
                 rules.source(station).takeIf { it.isNotBlank() }?.let { ids.add(it) }
             }
@@ -221,7 +241,10 @@ internal class GuideStore(context: Context, val scope: String = "device") :
     fun window(c: XtreamChannel, from: Long, to: Long): List<XtreamProgramme> {
         val id = rules.source(c)
         val imported = if (id.isBlank()) emptyList() else fromFeed("x$id",from,to)
-        return if (imported.isNotEmpty() || id != c.guideId) imported else fromFeed("s${c.id}",from,to)
+        if (id != c.guideId) return imported
+        val short=fromFeed("s${c.id}",from,to)
+        if (imported.isEmpty() || short.isEmpty()) return imported.ifEmpty { short }
+        return (imported + short.filter { p -> imported.none { p.start<it.end && it.start<p.end } }).sortedBy { it.start }
     }
 
     fun listings(channel: XtreamChannel, now: Long, fetch: () -> List<XtreamProgramme>): List<XtreamProgramme> {
@@ -229,7 +252,7 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         val cached = window(channel,now,now+172800)
         if (rules.source(channel) != channel.guideId ||
             cached.isNotEmpty() && rules.source(channel).isNotBlank() &&
-                fromFeed("x${rules.source(channel)}",now,now+172800).isNotEmpty()) return cached
+                fromFeed("x${rules.source(channel)}",now,now+1).isNotEmpty()) return cached
         val age = now-stamp(key)
         if (stamp(key) > 0 && age in 0L..(if (cached.isEmpty()) 119L else 599L)) return cached
         val fresh = try { fetch().filter { it.end > now && it.end > it.start }.take(12) }
@@ -246,7 +269,7 @@ internal class GuideStore(context: Context, val scope: String = "device") :
                 arrayOf<Any>(scope,key,p.start,p.end,p.title.take(320)))
             mark(db,key,now)
         }
-        return fresh.ifEmpty { cached }
+        return if (fresh.isEmpty()) cached else window(channel,now,now+172800)
     }
 
     fun findProgrammes(stations: List<XtreamChannel>,term: String,now: Long,range: ListingRange=ListingRange.DAY): List<Airing> {
@@ -314,9 +337,8 @@ internal class GuideStore(context: Context, val scope: String = "device") :
     fun importGuide(url: String,zoneName: String,valid: ()->Boolean = { true },vararg secrets: String): Int {
         val selection=LiveSelection.current(app,scope)
         if (stamp("xml_selection")==selection.code && epochNow()-stamp("xml") in 0L..599L) return stamp("xml_rows").toInt()
-        val ids=guideIds()
-        if (ids!=null && ids.isEmpty()) throw XtreamError("No saved guide IDs. Update channels or check your provider guide settings.")
         return replaceGuide({ valid() && selection==LiveSelection.current(app,scope) }) { batch ->
+            val ids=batch.matchStations()
             ProviderData.read(url,true) { input -> batch.parse(input,ZoneId.of(zoneName),url,ids,*secrets) }
         }
     }
@@ -325,10 +347,16 @@ internal class GuideStore(context: Context, val scope: String = "device") :
         private val series = DateTimeFormatter.ofPattern("uuuuMMddHHmmss",Locale.ROOT).withResolverStyle(java.time.format.ResolverStyle.STRICT)
         fun xmlTime(raw: String?, fallback: ZoneId): Long = runCatching {
             val text = raw.orEmpty().trim()
-            val local = LocalDateTime.parse(text.take(14), series)
-            val offset = text.drop(14).trim()
+            if (text.getOrNull(4)=='-') {
+                val iso=text.replace(' ','T')
+                return@runCatching runCatching { java.time.OffsetDateTime.parse(iso).toEpochSecond() }
+                    .getOrElse { LocalDateTime.parse(iso).atZone(fallback).toEpochSecond() }
+            }
+            val digits=text.takeWhile { it.isDigit() }
+            val local = LocalDateTime.parse(if (digits.length==12) digits+"00" else digits, series)
+            val offset = text.drop(digits.length).trim()
             if (offset.isBlank()) local.atZone(fallback).toEpochSecond()
-            else local.toEpochSecond(ZoneOffset.of(offset))
+            else local.toEpochSecond(if (offset=="UTC" || offset=="GMT") ZoneOffset.UTC else ZoneOffset.of(offset))
         }.getOrDefault(0L)
     }
 }

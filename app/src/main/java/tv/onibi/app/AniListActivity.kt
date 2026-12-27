@@ -8,9 +8,9 @@ import java.time.LocalDate
 
 internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String,
     val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null, val romaji: String?=null, val malId: Int?=null,
-    val year: Int?=null,val airingAt: Long?=null,val format: String?=null,val status: String?=null)
+    val year: Int?=null,val airingAt: Long?=null,val format: String?=null,val status: String?=null,val studios: Map<Int,String> = emptyMap())
 
-internal class AniListClient(context: Context) {
+internal class AniListClient(context: Context,private val publicQuery: ((String,JSONObject)->JSONObject)?=null) {
     private val secrets = OnibiSecrets(context)
     val connected: Boolean get() = secrets.read(CONNECTION) != null
 
@@ -89,7 +89,7 @@ internal class AniListClient(context: Context) {
             throw ServiceError("Update unconfirmed. Check AniList before retrying.")
     }
 
-    fun list(row: String): List<AnimeTitle> {
+    fun list(row: String,page: Int=1,limit: Int=20,more: (Boolean)->Unit={}): List<AnimeTitle> {
         val today = LocalDate.now()
         when (row) {
             "Airing This Season" -> return catalogue(today, status = "RELEASING")
@@ -110,20 +110,23 @@ internal class AniListClient(context: Context) {
             else -> return emptyList()
         }
         val variables = JSONObject().put("id", profile.getInt("id")).put("status", status)
-        val records = query(
+        val result = query(
             """
             query (${'$'}id: Int!, ${'$'}status: MediaListStatus!) {
-              Page(perPage: 20) {
+              Page(page: $page, perPage: $limit) {
+                pageInfo { hasNextPage }
                 mediaList(userId: ${'$'}id, type: ANIME, status: ${'$'}status, sort: UPDATED_TIME_DESC) {
                   progress media {
-                    id idMal format status title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
+                    id idMal format status title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult studios(isMain: true) { nodes { id name } }
                     nextAiringEpisode { episode airingAt }
                   }
                 }
               }
             }
             """.trimIndent(), variables, profile.getString("token")
-        ).optJSONObject("Page")?.optJSONArray("mediaList") ?: JSONArray()
+        ).optJSONObject("Page") ?: throw ServiceError("AniList catalogue unavailable.")
+        more(result.optJSONObject("pageInfo")?.optBoolean("hasNextPage")==true)
+        val records=result.optJSONArray("mediaList") ?: JSONArray()
         return (0 until records.length()).mapNotNull { index ->
             val record = records.optJSONObject(index) ?: return@mapNotNull null
             val media = record.optJSONObject("media") ?: return@mapNotNull null
@@ -141,7 +144,16 @@ internal class AniListClient(context: Context) {
 
     fun search(term: String): List<AnimeTitle> = catalogue(term=term,limit=49)
 
-    fun browse(page: Int,term: String?,label: String,genre: Boolean,media: (AnimeTitle)->MediaItem): CatalogueBatch {
+    fun browse(page: Int,term: String?,label: String,genre: Boolean,media: (AnimeTitle)->MediaItem,
+               category: MediaItem?=null): CatalogueBatch {
+        if (label in setOf("Current","Next Up","Plan to Watch","Rewatching") && term==null && !genre) {
+            var next=false
+            val rows=list(label,page,CataloguePager.SIZE) { next=it }
+            return CatalogueBatch(rows.map(media),next,"AniList")
+        }
+        val type=category?.id?.substringBefore('/')
+        if (type=="studio") return studio(requireNotNull(category).id.substringAfter('/').toInt(),page,media)
+        val decade=if (type=="decade") label.removeSuffix("s").toInt() else null
         val today=LocalDate.now()
         val season=when (label) {
             "Airing This Season" -> today
@@ -157,9 +169,67 @@ internal class AniListClient(context: Context) {
             else -> "POPULARITY_DESC"
         }
         var more=false
-        val entries=catalogue(season,if (label=="Trending This Year") today.year else season?.year,sort,
-            "RELEASING".takeIf { label=="Airing This Season" },label.takeIf { genre },term,page,49) { more=it }
+        val entries=catalogue(season,if (type=="year") label.toInt() else if (label=="Trending This Year") today.year else season?.year,sort,
+            "RELEASING".takeIf { label=="Airing This Season" },label.takeIf { genre },term,page,CataloguePager.SIZE,decade) { more=it }
         return CatalogueBatch(entries.map(media),more,"AniList")
+    }
+
+    fun airing(page: Int,from: Long,media: (AnimeTitle)->MediaItem): CatalogueBatch {
+        // Anchor the time for the whole browsing session so an airing cannot shift page two.
+        require(page>0 && from in 1..Int.MAX_VALUE.toLong())
+        val result=query("""
+            query {
+              Page(page: $page, perPage: 49) {
+                pageInfo { hasNextPage }
+                airingSchedules(airingAt_greater: $from, sort: [TIME]) {
+                  airingAt episode
+                  media {
+                    id idMal type format status title { english romaji } episodes seasonYear
+                    description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
+                    studios(isMain: true) { nodes { id name } }
+                  }
+                }
+              }
+            }
+        """.trimIndent()).optJSONObject("Page") ?: throw ServiceError("AniList schedule unavailable.")
+        val data=result.optJSONArray("airingSchedules") ?: JSONArray()
+        val format=java.text.SimpleDateFormat("EEE d MMM  HH:mm",java.util.Locale.getDefault())
+        val items=(0 until data.length()).mapNotNull { i ->
+            val row=data.optJSONObject(i) ?: return@mapNotNull null
+            val title=row.optJSONObject("media") ?: return@mapNotNull null
+            val episode=row.optInt("episode")
+            val time=row.optLong("airingAt")
+            if (episode<=0 || time<=from || title.optString("type")!="ANIME") return@mapNotNull null
+            val label="Ep $episode  ·  ${format.format(java.util.Date(time*1000))}"
+            val parsed=entry(title,label) ?: return@mapNotNull null
+            media(parsed.copy(unaired=episode,airingAt=time)).copy(reason=label)
+        }
+        return CatalogueBatch(items,result.optJSONObject("pageInfo")?.optBoolean("hasNextPage")==true,"AniList")
+    }
+
+    // Studio.media is a MediaConnection, unlike the Page.media discovery query.
+    private fun studio(id: Int,page: Int,media: (AnimeTitle)->MediaItem): CatalogueBatch {
+        require(id>0 && page>0)
+        val connection=query("""
+            query {
+              Studio(id: $id) {
+                media(page: $page, perPage: 49, sort: [POPULARITY_DESC]) {
+                  pageInfo { hasNextPage }
+                  nodes { id idMal type format status title { english romaji } episodes
+                    nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false)
+                    coverImage { large extraLarge } bannerImage genres isAdult }
+                }
+              }
+            }
+        """.trimIndent()).optJSONObject("Studio")?.optJSONObject("media")
+            ?: throw ServiceError("AniList studio unavailable.")
+        val nodes=connection.optJSONArray("nodes") ?: JSONArray()
+        val items=(0 until nodes.length()).mapNotNull {
+            val item=nodes.optJSONObject(it) ?: return@mapNotNull null
+            if (item.optString("type")!="ANIME" || item.optBoolean("isAdult")) return@mapNotNull null
+            entry(item,"AniList")?.let(media)
+        }
+        return CatalogueBatch(items,connection.optJSONObject("pageInfo")?.optBoolean("hasNextPage")==true,"AniList")
     }
 
     private fun catalogue(
@@ -168,7 +238,7 @@ internal class AniListClient(context: Context) {
         sort: String = "POPULARITY_DESC",
         status: String? = null,
         genre: String? = null,
-        term: String? = null, page: Int = 1, limit: Int = 20, next: (Boolean)->Unit = {}
+        term: String? = null, page: Int = 1, limit: Int = 20, decade: Int?=null, next: (Boolean)->Unit = {}
     ): List<AnimeTitle> {
         val variables = JSONObject().put("sort", JSONArray().put(sort))
         if (date != null) {
@@ -179,15 +249,19 @@ internal class AniListClient(context: Context) {
         if (status != null) variables.put("status", status)
         if (genre != null) variables.put("genre", genre)
         if (term!=null) variables.put("term",term)
+        val dates=if (decade==null) "" else {
+            require(decade in 1800..2200)
+            "startDate_greater: ${decade*10000-1}, startDate_lesser: ${(decade+10)*10000},"
+        }
         val result = query(
             """
             query (${'$'}season: MediaSeason, ${'$'}year: Int, ${'$'}sort: [MediaSort],
                    ${'$'}status: MediaStatus, ${'$'}genre: String, ${'$'}term: String) {
               Page(page: $page, perPage: $limit) {
                 pageInfo { hasNextPage }
-                media(type: ANIME, isAdult: false, search: ${'$'}term, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
+                media(type: ANIME, isAdult: false, $dates search: ${'$'}term, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
                       sort: ${'$'}sort, genre: ${'$'}genre) {
-                  id idMal format status title { english romaji } episodes nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult
+                  id idMal format status title { english romaji } episodes nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult studios(isMain: true) { nodes { id name } }
                 }
               }
             }
@@ -228,6 +302,15 @@ internal class AniListClient(context: Context) {
             malId=media.optInt("idMal").takeIf { it>0 },
             romaji=(name.opt("romaji") as? String)?.trim()?.takeIf { it.isNotBlank() },
             unaired=media.optJSONObject("nextAiringEpisode")?.optInt("episode")?.takeIf { it>0 },
+            studios=buildMap {
+                val studios=media.optJSONObject("studios")?.optJSONArray("nodes") ?: JSONArray()
+                for (i in 0 until studios.length()) {
+                    val studio=studios.optJSONObject(i) ?: continue
+                    val id=studio.optInt("id")
+                    val label=studio.optString("name")
+                    if (id>0 && label.isNotBlank()) put(id,label)
+                }
+            },
             format=media.opt("format") as? String,status=media.opt("status") as? String,
             year=media.optInt("seasonYear").takeIf { it in 1900..2200 }
                 ?: media.optJSONObject("startDate")?.optInt("year")?.takeIf { it in 1900..2200 },
@@ -235,6 +318,7 @@ internal class AniListClient(context: Context) {
     }
 
     private fun query(source: String, variables: JSONObject = JSONObject(), token: String? = null): JSONObject {
+        if (token==null) publicQuery?.let { return it(source,variables) }
         val headers = if (token == null) emptyMap() else mapOf("Authorization" to "Bearer $token")
         val response = OnibiHttp.request(
             "https://graphql.anilist.co", "POST", headers,
@@ -254,7 +338,9 @@ internal class AniListActivity : ServiceScreen() {
     private val client by lazy { AniListClient(this) }
     private var chosenList: String? = null
     private var chosenTitle: AnimeTitle? = null
-    private var results = emptyList<AnimeTitle>()
+    private val loader by lazy { ConnectedShelfLoader(this) }
+    private var pages: CataloguePager?=null
+    private var results: PosterPage?=null
     private var genres: List<String>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -289,25 +375,32 @@ internal class AniListActivity : ServiceScreen() {
         chosenList = null
         screen("Anime genres", "AniList") {
             for (name in genres.orEmpty()) {
-                action(name) {
-                    load("Loading $name…", { client.genre(name) }) {
-                        chosenList = name
-                        results = it
-                        list()
-                    }
-                }
+                action(name) { openList(name,true) }
             }
             action("Back to Anime") { account() }
         }
     }
 
     private fun android.widget.LinearLayout.registerList(name: String) {
-        action(name) {
-            load("Loading AniList…", { client.list(name) }) {
-                chosenList = name
-                results = it
-                list()
-            }
+        action(name) { openList(name,false) }
+    }
+
+    private fun openList(name: String,genre: Boolean) {
+        val category=MediaItem(if (genre) "genre:$name" else "chart/$name",name,"","",ItemKind.CATEGORY)
+        val pager=loader.collection("anime-otaku",category,null)
+        load("Loading AniList…",{ pager.page(0) }) {
+            chosenList=name
+            pages=pager
+            results=it
+            list(it.items.firstOrNull()?.id)
+        }
+    }
+
+    private fun turnPage(index: Int) {
+        val pager=pages ?: return
+        load("Loading AniList…",{ pager.page(index) }) {
+            results=it
+            list(it.items.firstOrNull()?.id)
         }
     }
 
@@ -351,10 +444,12 @@ internal class AniListActivity : ServiceScreen() {
 
     private fun list(focus: String? = null) {
         chosenTitle = null
-        screen(chosenList.orEmpty(), "AniList", focus) {
-            if (results.isEmpty()) note("This AniList list has no titles yet.")
-            for (entry in results) {
-                action("${entry.title}  ·  ${entry.subtitle}", "anime:${entry.id}") { detail(entry) }
+        val page=results ?: return account()
+        screen(chosenList.orEmpty(),"AniList   ·   Page ${page.index+1}",focus) {
+            catalogueWall(page,::turnPage) { m ->
+                val id=m.id.substringAfter("anilist:").toInt()
+                detail(AnimeTitle(id,m.title,m.description,m.subtitle,m.posterUrl,m.backdropUrl,m.tags,m.total,m.next,
+                    m.unaired,m.romaji,m.malId,m.year,m.airingAt,m.animeFormat,m.animeStatus,m.studios))
             }
             action("Back to AniList") { account() }
         }
@@ -365,7 +460,7 @@ internal class AniListActivity : ServiceScreen() {
         screen(title.title, title.subtitle) {
             if (title.description.isNotBlank()) note(title.description)
             action(if (title.format=="MOVIE") "Open film" else "Browse AniList episodes") { startActivity(AnimeMappingActivity.request(this@AniListActivity,title)) }
-            action("Back to list") { list("anime:${title.id}") }
+            action("Back to list") { list("anilist:${title.id}") }
         }
     }
 
@@ -374,7 +469,7 @@ internal class AniListActivity : ServiceScreen() {
         cancelRequest()
         when {
             connecting -> account()
-            chosenTitle != null -> list("anime:${chosenTitle?.id}")
+            chosenTitle != null -> list("anilist:${chosenTitle?.id}")
             chosenList != null -> if (genres == null) account() else showGenres()
             genres != null -> account()
             else -> finish()

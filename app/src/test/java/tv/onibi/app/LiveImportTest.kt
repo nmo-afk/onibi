@@ -26,6 +26,87 @@ internal class LiveImportTest {
         it.parse(body.byteInputStream(),ZoneOffset.UTC,account.base,ids)
     }
 
+    @Test fun missingIdsUseUnambiguousNamesForListingsAndArtworkAndRespectCorrections() {
+        GuideStore(app,"matching").use { db ->
+            db.replaceChannels {
+                it.add(first.copy(name="UK | City News FHD",guideId=""))
+                it.add(first.copy(id="8",name="City News +1",guideId=""))
+                it.add(first.copy(id="9",name="Regional",guideId=""))
+                it.add(first.copy(id="10",name="City News",guideId="OTHER.GB"))
+            }
+            fun import(body: String)=db.replaceGuide(now=time) {
+                it.parse(body.byteInputStream(),ZoneOffset.UTC,account.base,it.matchStations())
+            }
+            val xml="""<tv>
+                <channel id="main.gb"><display-name>City News</display-name><icon src="http://cdn.example.com/TV@2x.png"/></channel>
+                <channel id="main.us"><display-name>City News</display-name></channel>
+                <channel id="a"><display-name>Regional</display-name></channel>
+                <channel id="b"><display-name>Regional</display-name></channel>
+                ${guide("News","main.gb")}${guide("Other","other.gb")}${guide("Region","a")}
+                </tv>"""
+            import(xml)
+            val channels=db.channels()
+            assertEquals(listOf("main.gb","","","other.gb"),channels.map { it.guideId })
+            assertEquals("https://cdn.example.com/TV@2x.png",channels.first().logo)
+            assertEquals("News",db.window(channels.first(),time,time+100).single().title)
+            db.rules.setSource(channels.first(),"other.gb")
+            assertEquals("Other",db.window(channels.first(),time,time+100).single().title)
+            assertTrue(runCatching { import(xml.removeSuffix("</tv>")) }.isFailure)
+            assertEquals(channels,db.channels())
+        }
+    }
+
+    @Test fun regionalGroupResolvesUnlabelledChannelsWithIdenticalNames() {
+        GuideStore(app,"regional").use { db ->
+            db.saveGroups(listOf(XtreamGroup("1","UK | General"),XtreamGroup("2","US | TV")))
+            db.replaceChannels {
+                it.add(first.copy(name="Local",guideId="",groupId="1"))
+                it.add(first.copy(id="8",name="Local",guideId="",groupId="2"))
+            }
+            val xml="""<tv>
+                <channel id="north.us"><display-name>Local</display-name><icon src="/us.png"/></channel>
+                <channel id="north.uk"><display-name>Local</display-name><icon src="/uk.png"/></channel>
+                ${guide("UK news","north.uk")}${guide("US news","north.us")}
+                </tv>"""
+            db.replaceGuide(now=time) { it.parse(xml.byteInputStream(),ZoneOffset.UTC,account.base,it.matchStations()) }
+            val channels=db.channels()
+            assertEquals(listOf("UK news","US news"),channels.map { db.nowNext(it,time).current?.title })
+            assertTrue(channels.first().logo!!.endsWith("/uk.png"))
+            assertTrue(channels.last().logo!!.endsWith("/us.png"))
+        }
+    }
+
+    @Test fun acceptsProviderTimesAndFillsAGapBeforeTheNextXmlListing() {
+        assertEquals(time,GuideStore.xmlTime("202612261300 +0100",ZoneOffset.UTC))
+        val response=org.json.JSONObject("""{"epg_listings":[{"title":"Bulletin","start":"2026-12-26 12:00:00","end_timestamp":${(time+3600)*1000}}]}""")
+        val listing=XtreamClient().parseGuide(response,"UTC").single()
+        assertEquals(time,listing.start)
+        assertEquals(time+3600,listing.end)
+        GuideStore(app,"gaps").use { db ->
+            db.update("<tv>"+guide("Later").replace("130000","140000").replace("120000","130000")+"</tv>")
+            val rows=db.listings(first,time) { listOf(listing) }
+            assertEquals(listOf(time,time+3600),rows.map { it.start })
+        }
+    }
+
+    @Test fun alternateArtworkFieldsAndPlaylistHeaderAreImported() {
+        val profile=M3uProfile("https://example.invalid/list","")
+        val text="""#EXTM3U x-tvg-url='/xmltv.php'
+            #EXTINF:-1 tvg-id=one group-title='UK | TV' tvg-logo='https://images.example.org/Test TV.png',Station
+            https://example.invalid/1.ts""".trimIndent()
+        GuideStore(app,profile.scope).use { db ->
+            db.replaceChannels(writeLinks={_,_->}) { profile.parse(text.byteInputStream(),selected,it) }
+            assertEquals("https://example.invalid/xmltv.php",profile.xml)
+            assertEquals("https://images.example.org/Test%20TV.png",db.channels().single().logo)
+            assertEquals("one",db.channels().single().guideId)
+        }
+        val input="""[{"stream_id":11,"name":"Sports","stream_icon":"null","logo":"/team.png","tvg_id":"sports.uk"}]"""
+        val stations=mutableListOf<XtreamChannel>()
+        XtreamClient().readChannels(input.byteInputStream(),account,XtreamGroup(null,"All channels"),emptyMap(),selected) { stations.add(it) }
+        assertEquals("sports.uk",stations.single().guideId)
+        assertEquals("https://example.invalid/team.png",stations.single().logo)
+    }
+
     @Test fun filtersKnownLabelsWithoutRejectingNewGroups() {
         assertEquals(selected,LiveSelection.current(app,"test"))
         for (name in listOf("UK| GENERAL ᴴᴰ/ᴿᴬᵂ","US| PEACOCK PPV","LA| COLOMBIA","TS| TENNIS LIVE",

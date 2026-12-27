@@ -14,21 +14,79 @@ internal data class TraktEntry(
     val genres: List<String> = emptyList(),
     val language: String? = null,
     val certificate: String? = null,
-    val rating: Double? = null
+    val rating: Double? = null,
+    val poster: String? = null
 )
+
+internal fun traktFilter(category: MediaItem): String {
+    val label=category.title
+    return when (category.id.substringBefore('/').substringBefore(':')) {
+        "language" -> {
+            val language=java.util.Locale.getISOLanguages().firstOrNull {
+                java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH).equals(label,true)
+            } ?: throw ServiceError("Unknown original language.")
+            "languages=$language"
+        }
+        "certificate" -> "certifications="+OnibiHttp.encode(label.lowercase())
+        "genre" -> "genres="+OnibiHttp.encode(searchText(label).replace(" ","-"))
+        "studio" -> "studio_ids="+requireNotNull(category.id.substringAfter('/').toIntOrNull()?.takeIf { it>0 })
+        "year" -> "years="+label.toInt()
+        "decade" -> label.removeSuffix("s").toInt().let { "years=$it-${it+9}" }
+        else -> throw ServiceError("This filter requires a metadata connection.")
+    }
+}
 
 internal class NetworkUnavailable : ServiceError("Network catalogue unavailable.")
 
-internal class TraktClient(context: Context) {
+internal class TraktClient(context: Context,private val publicRequest: ((String)->OnibiHttp.Response)?=null) {
     @Volatile private var networkIds: Map<String,Int>?=null
 
-    fun networkPage(name: String,page: Int): Pair<List<TraktEntry>,Boolean> {
-        val owner=connectionKey() ?: throw NetworkUnavailable()
-        fun networkRequest(path: String)=try { response(path,expected=owner,optional=true) }
+    private fun catalogueRequest(path: String): OnibiHttp.Response {
+        publicRequest?.let { return it(path) }
+        val owner=connectionKey()
+        if (owner!=null) return try { response(path,expected=owner,optional=true) }
             catch (_: TraktEndpointUnavailable) { throw NetworkUnavailable() }
+        val id=config()?.id ?: BuildConfig.TRAKT_CLIENT_ID.takeIf { it.isNotBlank() } ?: throw NetworkUnavailable()
+        if (android.os.SystemClock.elapsedRealtime()<waitUntil) throw ServiceError("Trakt requested a pause. Try again later.")
+        val result=OnibiHttp.request("https://api.trakt.tv/$path","GET",
+            mapOf("trakt-api-key" to id,"trakt-api-version" to "2","User-Agent" to userAgent))
+        if (result.code==429) waitUntil=android.os.SystemClock.elapsedRealtime()+
+            (result.retryAfterSeconds ?: 60L).coerceAtLeast(1L)*1000
+        if (result.code in listOf(401,403,404,405,501)) throw NetworkUnavailable()
+        checkTraktResponse(result,TraktOperation.DATA)
+        return result
+    }
+
+    private fun pageOf(reply: OnibiHttp.Response,page: Int,list: String,show: Boolean): Pair<List<TraktEntry>,Boolean> {
+        if (reply.pageNumber!=null && reply.pageNumber!=page) throw ServiceError("Trakt returned the wrong page.")
+        val records=JSONArray(reply.body)
+        val more=reply.pageCount?.let { page<it } ?: (records.length()>=(reply.pageLimit ?: CataloguePager.SIZE))
+        return titleRows(records,list,show) to more
+    }
+
+    fun filterPage(show: Boolean,category: MediaItem,page: Int): Pair<List<TraktEntry>,Boolean> {
+        val filter=traktFilter(category)
+        val kind=if (show) "shows" else "movies"
+        return pageOf(catalogueRequest("$kind/popular?$filter&extended=full,images&page=$page&limit=49"),page,"filter",show)
+    }
+
+    fun studios(imdb: String,show: Boolean): List<MediaItem> {
+        require(imdb.matches(Regex("tt[0-9]{6,12}")))
+        val kind=if (show) "shows" else "movies"
+        val records=JSONArray(catalogueRequest("$kind/$imdb/studios").body)
+        return (0 until records.length()).mapNotNull { index ->
+            val studio=records.optJSONObject(index) ?: return@mapNotNull null
+            val id=studio.optJSONObject("ids")?.optInt("trakt") ?: studio.optInt("id")
+            val label=(studio.opt("name") as? String)?.trim().orEmpty()
+            if (id<=0 || label.isEmpty()) return@mapNotNull null
+            MediaItem("studio/$id",label,"Studio","Browse $kind from $label",ItemKind.CATEGORY)
+        }.distinctBy { it.id }
+    }
+
+    fun networkPage(name: String,page: Int): Pair<List<TraktEntry>,Boolean> {
         fun key(value: String)=searchText(CatalogueBrands.find(value)?.name ?: value)
         val ids=networkIds ?: run {
-            val records=JSONArray(networkRequest("networks").body)
+            val records=JSONArray(catalogueRequest("networks").body)
             buildMap {
                 for (i in 0 until records.length()) {
                     val item=records.optJSONObject(i) ?: continue
@@ -38,11 +96,11 @@ internal class TraktClient(context: Context) {
             }.also { networkIds=it }
         }
         val id=ids[key(name)] ?: throw NetworkUnavailable()
-        val reply=networkRequest("shows/popular?network_ids=$id&extended=full&page=$page&limit=49")
+        val reply=catalogueRequest("shows/popular?network_ids=$id&extended=full,images&page=$page&limit=49")
         if (reply.pageNumber!=null && reply.pageNumber!=page) throw NetworkUnavailable()
         val records=JSONArray(reply.body)
         val rows=titleRows(records,"network",true).filter { key(it.network.orEmpty())==key(name) }
-        if (page==1 && rows.isEmpty()) throw NetworkUnavailable()
+        if (page==1 && rows.isEmpty() && (reply.pageCount ?: 1)<=1) throw NetworkUnavailable()
         return rows to (reply.pageCount?.let { page<it } ?: (records.length()>=(reply.pageLimit ?: 49)))
     }
 
@@ -139,9 +197,9 @@ internal class TraktClient(context: Context) {
     fun movies(list: String): List<TraktEntry> = titles(list, false)
     fun shows(list: String): List<TraktEntry> = titles(list, true)
 
-    private fun titles(list: String, show: Boolean): List<TraktEntry> {
+    private fun titlePath(list: String,show: Boolean): String {
         val kind = if (show) "shows" else "movies"
-        val path = when (list) {
+        return when (list) {
             "trending" -> "$kind/trending?limit=20&extended=full"
             "box_office" -> "movies/boxoffice?extended=full"
             "watchlist" -> "sync/watchlist/$kind?limit=30&extended=full"
@@ -154,6 +212,16 @@ internal class TraktClient(context: Context) {
                 "users/me/lists/$number/items/$kind?limit=30&extended=full"
             }
         }
+    }
+
+    fun listPage(list: String,show: Boolean,page: Int,owner: String): Pair<List<TraktEntry>,Boolean> {
+        val path=titlePath(list,show).substringBefore('?')
+        val result=response("$path?extended=full,images&limit=49&page=$page",expected=owner)
+        return pageOf(result,page,list,show)
+    }
+
+    private fun titles(list: String, show: Boolean): List<TraktEntry> {
+        val path=titlePath(list,show)
         if (list=="progress") {
             val owner=connectionKey() ?: throw ServiceError("Reconnect Trakt.")
             return traktPages(path,{ url -> response(url,expected=owner) }) { records ->
@@ -196,7 +264,11 @@ internal class TraktClient(context: Context) {
                 }.orEmpty(),
                 (media.opt("language") as? String)?.takeIf { it.matches(Regex("[a-z]{2,3}")) },
                 (media.opt("certification") as? String)?.trim()?.takeIf { it.length in 1..20 },
-                media.optDouble("rating").takeIf { it>0 && it<=10 })
+                media.optDouble("rating").takeIf { it>0 && it<=10 },
+                media.optJSONObject("images")?.optJSONArray("poster")?.optString(0)?.let {
+                    val url=if (it.startsWith("image.tmdb.org/")) "https://$it" else it
+                    Artwork.address(url)?.toString()
+                })
         }
     }
 

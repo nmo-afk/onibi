@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.view.KeyEvent
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.EditText
@@ -37,9 +38,35 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         tv = TvStyle(this)
     }
 
+    private var toolbar = emptyList<View>()
+    private var returnRow: View? = null
+
+    override fun dispatchBrowseKey(event: KeyEvent): Boolean {
+        val focused=window.decorView.findFocus()
+        if (toolbar.isNotEmpty() && focused!=null && event.action==KeyEvent.ACTION_DOWN) {
+            if (event.keyCode==KeyEvent.KEYCODE_DPAD_LEFT && focused in focusable &&
+                focused !in toolbar && focused !in horizontalRows) {
+                returnRow=focused
+                toolbar.first().requestFocus()
+                return true
+            }
+            if (event.keyCode==KeyEvent.KEYCODE_DPAD_DOWN && focused in toolbar) {
+                val destination=returnRow
+                returnRow=null
+                if (destination?.isAttachedToWindow==true) {
+                    destination.requestFocus()
+                    destination.requestRectangleOnScreen(Rect(0,0,destination.width,destination.height),true)
+                    return true
+                }
+            }
+            if (event.keyCode==KeyEvent.KEYCODE_DPAD_UP && focused !in toolbar) returnRow=null
+        }
+        return super.dispatchBrowseKey(event)
+    }
+
     protected fun screen(
         title: String, description: String = "", restore: String? = currentFocus?.tag as? String,
-        content: LinearLayout.() -> Unit
+        pinned: Int = 0, content: LinearLayout.() -> Unit
     ) {
         channelRows?.close()
         channelRows=null
@@ -67,6 +94,28 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         status = tv.label("", 16, tv.accent).apply { visibility = View.GONE }
         page.addView(status, full(top = 9))
         page.content()
+        returnRow=null
+        toolbar=focusable.take(pinned).takeWhile { it.parent===page && it !is ChannelRow }
+        val fixed=if (toolbar.isEmpty()) null else tv.column().apply {
+            setBackgroundColor(tv.background)
+            val heading=tv.column().apply { setPadding(tv.dp(42),tv.dp(14),tv.dp(42),tv.dp(8)) }
+            while (page.getChildAt(0)!==status) {
+                val child=page.getChildAt(0)
+                page.removeViewAt(0)
+                heading.addView(child)
+            }
+            val tools=tv.row()
+            for (item in toolbar) {
+                page.removeView(item)
+                tools.addView(item,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f).apply {
+                    if (item!==toolbar.first()) marginStart=tv.dp(12)
+                })
+            }
+            registerRow(toolbar)
+            heading.addView(tools,full(top=10))
+            addView(heading,full())
+            page.setPadding(tv.dp(42),0,tv.dp(42),tv.dp(30))
+        }
         TvFocus().apply {
             focusable.forEach { view ->
                 val row=horizontalRows[view]
@@ -79,7 +128,8 @@ internal abstract class ServiceScreen : BrowsingActivity() {
             isVerticalScrollBarEnabled = false
             addView(page, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        setContentView(scroll)
+        fixed?.addView(scroll,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
+        setContentView(fixed ?: scroll)
         rowFeed?.let { (scope,origin) ->
             channelRows=ChannelRows(scroll,focusable.filterIsInstance<ChannelRow>(),scope,origin).also {
                 if (foregroundRows) it.start()
@@ -104,6 +154,18 @@ internal abstract class ServiceScreen : BrowsingActivity() {
             setOnClickListener { if (!busy) onClick() }
         }
         addView(button, full(top = 9))
+    }
+
+    private val pageMarks by lazy { CardMarks(applicationContext) }
+    protected fun LinearLayout.catalogueWall(page: PosterPage,turn: (Int)->Unit,open: (MediaItem)->Unit) {
+        if (page.items.isEmpty() && !page.retry) note("No titles in this list.")
+        posterWall(this,tv,pageMarks,page.items) { card,item ->
+            register(card,item.id)
+            card.setOnClickListener { if (!busy && it.isAttachedToWindow) open(item) }
+        }.forEach(::registerRow)
+        if (page.index>0) action("Previous page","posters:previous") { turn(page.index-1) }
+        if (page.retry) action("Continue loading page","posters:retry") { turn(page.index) }
+        else if (page.more) action("Next page","posters:next") { turn(page.index+1) }
     }
 
     protected fun LinearLayout.choice(view: View, key: String, select: () -> Unit) {

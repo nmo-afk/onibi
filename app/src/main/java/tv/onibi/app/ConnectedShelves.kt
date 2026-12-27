@@ -15,15 +15,18 @@ internal data class ConnectedShelves(
     val featured: List<MediaItem> = emptyList()
 ) {
     private val catalogue by lazy { HomeCollections.titles(rows.values.asSequence().flatten()) }
-    fun homeRow(row: MediaRow): MediaRow? {
+    fun homeRow(row: MediaRow,section: String?=null): MediaRow? {
         val name = row.title
         if (row.items.firstOrNull()?.kind == ItemKind.SEARCH) return row
-        HomeCollections.row(name,catalogue)?.let { list -> return if (list.isEmpty()) null else row.copy(items=list) }
+        HomeCollections.row(name,catalogue,section)?.let { list -> return if (list.isEmpty()) null else row.copy(items=list) }
         if (name in listOf("Genres","Genres & Tags","Anime Genres")) {
             val tags=rows.values.flatten().flatMap { it.tags }
-            val genres=if (name!="Genres") tags.distinctBy { it.lowercase() }.sorted()
+            val genres=if (name!="Genres") (tags+if (section=="anime-otaku") listOf(
+                "Action","Adventure","Comedy","Drama","Ecchi","Fantasy","Horror","Mahou Shoujo","Mecha","Music",
+                "Mystery","Psychological","Romance","Sci-Fi","Slice of Life","Sports","Supernatural","Thriller")
+                else emptyList()).distinctBy { it.lowercase() }.sorted()
                 else {
-                    val tv=row.items.firstOrNull()?.id?.startsWith("movies-")!=true
+                    val tv=section?.let { it=="tv" } ?: (row.items.firstOrNull()?.id?.startsWith("movies-")!=true)
                     (CatalogueBrands.genres(tv)+tags).distinctBy {
                         CatalogueBrands.genre(it,tv)?.toString() ?: it.lowercase()
                     }.sorted()
@@ -195,7 +198,7 @@ internal class ConnectedShelfLoader(context: Context) {
                     absolute=it.number)
             }
             rows["Anime Most Watched"]=history.filter { it.percent==null }.groupBy { it.id }
-                .values.sortedByDescending { it.size }.take(20).map { series ->
+                .values.sortedByDescending { it.size }.map { series ->
                     card(series.first()).copy(subtitle="${series.size} watched here")
                 }
             val labels=source.labels+("Anime Most Watched" to "Most watched on this device")+
@@ -331,7 +334,7 @@ internal class ConnectedShelfLoader(context: Context) {
             title.providerId, title.title, title.subtitle, entry.summary, kind,
             imdbId = title.imdbId, season = title.season, episode = title.episode,
             fromAccount = true, progressPercent = title.progressPercent, tmdbId = entry.tmdbId,
-            tags=entry.genres,language=entry.language,certificate=entry.certificate,rating=entry.rating,
+            posterUrl=entry.poster,tags=entry.genres,language=entry.language,certificate=entry.certificate,rating=entry.rating,
             year=title.releaseYear,progressTime=title.updatedAt,released=title.released,network=entry.network,
             anime=title.anime,mapping=title.mapping,lookupSeason=title.lookupSeason,lookupEpisode=title.lookupEpisode,
             absolute=title.absolute,tvdbSeason=title.tvdbSeason,tvdbEpisode=title.tvdbEpisode
@@ -342,7 +345,7 @@ internal class ConnectedShelfLoader(context: Context) {
         "anilist:${entry.id}", entry.title, entry.subtitle, entry.description, ItemKind.SHOW,
         tags = entry.genres, fromAccount = true, posterUrl = entry.posterUrl, backdropUrl = entry.backdropUrl,
         total=entry.total,next=entry.next,unaired=entry.unaired,romaji=entry.romaji,malId=entry.malId,
-        year=entry.year,airingAt=entry.airingAt,animeFormat=entry.format,animeStatus=entry.status
+        year=entry.year,airingAt=entry.airingAt,animeFormat=entry.format,animeStatus=entry.status,studios=entry.studios
     )
 
     private companion object {

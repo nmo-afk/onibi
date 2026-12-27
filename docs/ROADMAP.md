@@ -2,9 +2,9 @@
 
 ## 1.0.7 progress
 
-The current checkpoint is [1.0.7-step11](BUILD_1.0.7-step11.md), version code 10019. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Offline automated tests passed at Step 11. Live service and device checks are pending.
+The current checkpoint is [1.0.7-step11.1](BUILD_1.0.7-step11.1.md), version code 10020. Build and push the source and both signed packages to main at each completed step. Keep the Playback application ID and signing certificate for in-place upgrades. Increment the Android version code for each build. Offline automated tests passed at Step 11.1. Live service and device checks are pending.
 
-Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step 11 follows Step 8. The next step is the integration and performance review. Use the Android version code for upgrades.
+Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step 11 follows Step 8. Step 11.1 addresses Live TV navigation, guide imports, logos, catalogue paging and Spotlight size. The next step is the integration and performance review. Use the Android version code for upgrades.
 
 1. **Built, testing pending.** TorBox first for manual source selection and autoplay. Keep the separate direct library route.
 2. **Built, testing pending.** Season pack continuity, consistent quality and size ordering, compact provider rows and bounded fallback. Prefer an exact working pack, then TorBox, then other providers. Prefer compatible 4K within each tier. Never warm streams or retry a paused account.

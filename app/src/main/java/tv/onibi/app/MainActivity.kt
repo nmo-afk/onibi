@@ -721,17 +721,18 @@ class MainActivity : BrowsingActivity() {
                 else -> "TMDb  ·  Trakt"
             }
             for ((index, widget) in widgets.withIndex()) {
-                val full = when {
+                val preview = when {
                     widget.title==HomeCollections.SHORTCUTS -> shortcutsRow
                     waiting -> null
                     data == null -> null
-                    else -> data.homeRow(widget)?.let { row ->
+                    else -> data.homeRow(widget,section.id)?.let { row ->
                         if (widget.title.startsWith("Random Because You Watched")) {
                             val active = data.rows[if (section.id=="tv") "In Progress Episodes" else "In Progress"].orEmpty()
                             personalised(row,ViewingHistory(this).recent(section.id=="tv"),active.mapNotNull { it.tmdbId }.toSet())
                         } else row
                     }
                 }
+                val full=preview?.withCatalogue(section.id,widget.title,data?.labels?.get(widget.title))
                 val key = "row:${section.id}:${widget.title}"
                 val all=full?.items.orEmpty()
                 fullRows[index]=all
@@ -1000,7 +1001,7 @@ class MainActivity : BrowsingActivity() {
     private fun sectionMedia(): List<MediaItem> {
         val account = accountShelves() ?: return emptyList()
         return (listOfNotNull(account.spotlight) +
-            HomeLayout(this).rows(section).flatMap { account.homeRow(it)?.items.orEmpty() })
+            HomeLayout(this).rows(section).flatMap { account.homeRow(it,section.id)?.items.orEmpty() })
             .filter { it.kind != ItemKind.CATEGORY && it.kind != ItemKind.SEARCH }
             .distinctBy { it.id }
     }
@@ -1098,19 +1099,62 @@ class MainActivity : BrowsingActivity() {
                 rows += actions
             }
         }
+        // Studio IDs belong to different providers. Resolve them only when the viewer opens the filter.
+        if (item.fromAccount && (anime && item.studios.isNotEmpty() ||
+                !anime && item.imdbId!=null && item.kind in setOf(ItemKind.SHOW,ItemKind.MOVIE))) {
+            val studios=tv.control("Browse by studio")
+            bind(studios,"detail:studios") {
+                val host=screen
+                val tvShow=item.kind==ItemKind.SHOW
+                val token=currentConnection
+                studios.isEnabled=false
+                studios.text="Loading studios…"
+                pageRequest=metadataThread.submit {
+                    val result=runCatching {
+                        if (anime) HomeCollections.row(HomeCollections.STUDIOS,listOf(item)).orEmpty()
+                        else shelfLoader.trakt.studios(requireNotNull(item.imdbId),tvShow)
+                    }
+                    runOnUiThread {
+                        if (screen!==host || isFinishing || isDestroyed || currentConnection!=token) return@runOnUiThread
+                        studios.isEnabled=true
+                        studios.text="Browse by studio"
+                        studios.requestFocus()
+                        val choices=result.getOrNull().orEmpty()
+                        if (choices.isEmpty()) android.widget.Toast.makeText(this,if (result.isFailure)
+                            "Studio catalogue unavailable. Try again later." else "No studios listed for this title.",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                        else android.app.AlertDialog.Builder(this).setTitle("Studios").setOnKeyListener(RemoteGuard())
+                            .setItems(choices.map { it.title }.toTypedArray()) { _,i -> select(choices[i]) }
+                            .setNegativeButton("Back",null).show()
+                    }
+                }
+            }
+            content.addView(studios,tv.wrap().apply { topMargin=tv.dp(8) })
+            rows+=listOf(studios)
+        }
         val related = sectionMedia()
             .filter { related -> related.id != item.id && related.tags.any(item.tags::contains) }
         if (related.isNotEmpty()) {
-            rows += mediaRow(content, "Related titles", related, RowStyle.LANDSCAPE, "related")
+            val more=MediaItem("related/${item.id}","View all","Related titles","Browse titles with similar genres",
+                ItemKind.CATEGORY,item.tags)
+            rows += mediaRow(content, "Related titles", related+more, RowStyle.LANDSCAPE, "related")
         }
         return feature.action
     }
 
     private fun category(content: LinearLayout,rows: MutableList<List<View>>,current: Page.Category): View {
         val item=current.item
-        heading(content,item.title,item.description)
+        heading(content,if (item.title=="View all") item.subtitle else item.title,item.description)
         return wall(content,rows,current,current.wall) {
-            shelfLoader.collection(section.id,item,null,HomeCollections.matching(item,sectionMedia()))
+            val local=if (item.id.startsWith("shelf/")) {
+                val name=item.id.substringAfter('/')
+                val data=accountShelves()
+                data?.homeRow(MediaRow(name,RowStyle.POSTER,emptyList()),section.id)?.items.orEmpty()
+            } else if (item.id.startsWith("related/")) {
+                val id=item.id.substringAfter('/')
+                sectionMedia().filter { it.id!=id && it.tags.any(item.tags::contains) }
+            } else HomeCollections.matching(item,sectionMedia())
+            shelfLoader.collection(section.id,item,null,local)
         }
     }
 

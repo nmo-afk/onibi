@@ -203,7 +203,7 @@ internal object ChannelBrand {
         val country=when(region) {
             "uk","gb" -> "uk"
             "us","usa" -> "us"
-            "co","col" -> return null
+            "co","col","colombia" -> return null
             else -> when {
                 (key in us)==(key in uk) -> return null
                 key in us -> "us"
@@ -213,12 +213,12 @@ internal object ChannelBrand {
         return if (country=="us") us[key]?.let { ROOT+"united-states/"+it }
             else uk[key]?.let { ROOT+"united-kingdom/"+it }
     }
-    private val region=Regex("""^(us|usa|uk|gb|col|co)\b\s*""")
+    private val region=Regex("""^(us|usa|uk|gb|colombia|col|co)\b\s*""")
     fun lookup(c: XtreamChannel): String? {
         val suffix=c.guideId.substringAfterLast('.',"").lowercase()
         val name=searchText(c.name.replace("+"," plus ").replace("&"," and "))
         val code=region.find(name)?.groupValues?.get(1) ?: suffix.ifEmpty {
-            region.find(searchText(c.groupId))?.groupValues?.get(1).orEmpty()
+            region.find(searchText(c.groupName.ifBlank { c.groupId }).removePrefix("la "))?.groupValues?.get(1).orEmpty()
         }
         val actual=if (suffix.length==2 && suffix !in setOf("us","gb","uk")) return null else code
         val channel=key(name.replaceFirst(region,""))

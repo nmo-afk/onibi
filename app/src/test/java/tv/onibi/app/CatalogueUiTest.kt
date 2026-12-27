@@ -112,6 +112,8 @@ internal class CatalogueUiTest {
             turn(KeyEvent.KEYCODE_DPAD_LEFT)
             turn(KeyEvent.KEYCODE_DPAD_LEFT)
             assertTrue(featured.text.contains("3 / 3"))
+            val hero=(featured.parent as View).parent as View
+            assertTrue("Spotlight height ${hero.height}",hero.height>=TvStyle(host).dp(390))
             snap(host,"Spotlight")
             val category=MediaItem("saved/Drama","Drama","Collection","Your shows",ItemKind.CATEGORY,listOf("Drama"))
             type.getDeclaredMethod("select",MediaItem::class.java).apply { isAccessible=true }.invoke(host,category)
