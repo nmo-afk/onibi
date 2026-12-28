@@ -65,6 +65,18 @@ internal class AnimeMappingActivity : ServiceScreen() {
     private var opened = false
     private var returning = false
     private var continuing: Intent?=null
+    private var playSelection=false
+    private var returnAfterPlay=false
+
+    private fun playSelected(route: PlaybackTitle?=null): Boolean {
+        if (!playSelection) return false
+        playSelection=false
+        if (!sameViewer() || !guide.canPlay(number,route) || isFinishing) return false
+        if (route!=null && !AnimeBinding.permits(this,route)) return false
+        returnAfterPlay=true
+        if (route==null) directAnime(false,manual=false) else launchSources(route,manual=false)
+        return true
+    }
 
     private fun Intent.episodeMetadata(run: Int)=apply {
         putExtra(RUN_NUMBER,run)
@@ -154,7 +166,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
                 last==0 -> {
                     number=1
                     screen(name,"AniList  ·  No released episodes yet") {
-                        note("This entry is listed as upcoming.")
+                        note(guide.upcomingLabel(1))
                         action("Refresh AniList") { readGuide(null) }
                         action("Back") { finish() }
                     }
@@ -175,13 +187,16 @@ internal class AnimeMappingActivity : ServiceScreen() {
         visible=null
         returning=false
         continuing=null
+        playSelection=false
+        returnAfterPlay=false
         inList=true
         subpage=false
         number=guide.focus(progress,at)
         browser=AnimeEpisodeBrowser(this,tv,guide,progress,number,{ n ->
-            if (n<=last) find(n)
-            else android.widget.Toast.makeText(this,"AniList lists episode $n as upcoming.",android.widget.Toast.LENGTH_SHORT).show()
+            if (n<=last) find(n,play=true)
+            else android.widget.Toast.makeText(this,guide.upcomingLabel(n),android.widget.Toast.LENGTH_SHORT).show()
         },{ jump(browser?.selected ?: number) }).also { ui ->
+            ui.optionsFor={ n -> find(n) }
             ui.change={ n,done ->
                 if (sameViewer() && n<=last) {
                     val api=AniListClient(applicationContext)
@@ -231,7 +246,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
     override fun onRestart() {
         super.onRestart()
         if (!sameViewer()) return finish()
-        if (returning) return
+        if (returning || returnAfterPlay || continuing!=null) return
         if (inList) {
             browser?.let { returnToList(it.selected) }
             return
@@ -254,7 +269,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
         super.onSaveInstanceState(outState)
     }
 
-    private fun find(n: Int) {
+    private fun find(n: Int,play: Boolean=false) {
+        playSelection=play
         if (n !in 1..minOf(total ?: 10000,10000)) return message("Enter a listed AniList episode.")
         if (!sameViewer()) return finish()
         browser = null
@@ -285,7 +301,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
                     if (route.title.absolute!=null && !route.correction && route.revision!=null &&
                         !routes.permits(route.title)) routes.save(route)
                     if (AnimeBinding.permits(this,route.title)) show(route)
-                    else missing("The saved match changed. Check this episode again.")
+                    else missing("The saved match changed. Check this episode again.",allowDirect=false)
                 }
             }
         }
@@ -304,7 +320,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
     }
 
     private fun missing(why: String,allowDirect: Boolean=true) {
-        if (allowDirect && launchNextIfReady()) return
+        if (allowDirect && (launchNextIfReady() || playSelected())) return
+        playSelection=false
         continuing=null
         val play = allowDirect && guide.released(number)==true && number in 1..last
         screen(name,episodeHeading(),if (play) "play" else "native") {
@@ -371,7 +388,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         visible = null
         subpage = false
         val t = route.title
-        if (launchNextIfReady(t)) return
+        if (launchNextIfReady(t) || playSelected(t)) return
         val checked = t.released==true && number in 1..last
         val store = LocalProgress(this)
         val watched = store.finished(t)
@@ -603,7 +620,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
             for (ep in list.drop(start).take(40)) {
                 val n = requireNotNull(ep.episode)-binding.first+1
                 val label = "$n  →  S${ep.season} E${ep.episode}  ·  ${ep.title}"
-                if (n>=unaired || ep.released==false) note("$label · Upcoming")
+                if (n>=unaired || ep.released==false) note("$label · ${guide.airDate(n)?.airLabel() ?: ep.airDate?.airLabel() ?: "Upcoming"}")
                 else episodeRow(ep,label+if (progress.finished(ep)) "  ✓" else "") { playMapped(ep) }
             }
             if (start+40<list.size) action("More episodes") { episodes(binding,rows,start+40) }
@@ -651,7 +668,9 @@ internal class AnimeMappingActivity : ServiceScreen() {
     override fun onActivityResult(requestCode: Int,resultCode: Int,data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if (requestCode!=FIND_NEXT) return
-        if (resultCode==PreviewActivity.RETURN_TO_BROWSE && !guide.film) {
+        val fromList=returnAfterPlay
+        returnAfterPlay=false
+        if ((resultCode==PreviewActivity.RETURN_TO_BROWSE || (fromList && resultCode!=RESULT_OK)) && !guide.film) {
             cancelRequest()
             return returnToList(number)
         }

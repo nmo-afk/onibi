@@ -104,7 +104,7 @@ internal class LocalProgress(private val context: Context, private val owner: St
     fun save(title: PlaybackTitle,position: Long,duration: Long) {
         if (!AnimeBinding.permits(context,title) || (title.absolute!=null && !sameViewer())) return
         val amount = resumePoint(position,duration) ?: return
-        val done = position.toDouble()/duration >= .95
+        val done = playbackComplete(position,duration,title.anime!=null && title.series && title.animeFilm!=true)
         if (!done && amount <= 0) return
         write(title.copy(progressPercent=amount.takeIf { !done }?.toDouble(),updatedAt=System.currentTimeMillis()),done,position,duration)
     }

@@ -1,5 +1,14 @@
 # Onibi — Changelog
 
+## 1.0.7 RC3 · 28 December 2026
+
+- Load the provider and network directories independently of preview titles. Refresh supported genres and ratings, expand anime tags and studios, and correct the HBO Max, Paramount+, NOW and Discovery+ availability queries.
+- Continue online title rows on Right. Left from the first card reaches the end. Open categories in 7 × 7 pages, retaining unshown titles, previous pages and the selected card.
+- Show known episode dates. Start a verified anime episode from the list and keep its source and mapping options on Menu.
+- Count new verified anime episode saves as watched at 90%. Reuse validated intro times on resume. Prefer ending markers and allow up to 90 seconds for the anime fallback countdown.
+
+[Build and verification](BUILD_1.0.7-RC3.md) · [Device checks](FIRE_TV_TEST.md)
+
 ## 1.0.7 RC2 · 27 December 2026
 
 - Corrected network and genre discovery, expanded Recommended paging, and reset horizontal focus on vertical movement. The 7 × 7 grid and detail return position stay intact.

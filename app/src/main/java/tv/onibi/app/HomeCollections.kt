@@ -75,9 +75,7 @@ internal object HomeCollections {
                     it.copy(subtitle=label,reason=label)
                 }
             }
-            LANGUAGES -> choices("language",(items.mapNotNull(::language) + listOf("English","Spanish","Japanese",
-                "French","German","Hindi","Korean","Chinese","Italian","Portuguese","Arabic","Swedish"))
-                .filter { it in knownLanguages }.sorted())
+            LANGUAGES -> choices("language",knownLanguages.sorted())
             RATINGS -> choices("certificate",if (section=="movies" || section==null && items.any { it.kind==ItemKind.MOVIE })
                 listOf("G","PG","PG-13","R","NC-17","NR") else listOf("TV-Y","TV-Y7","TV-G","TV-PG","TV-14","TV-MA"))
             DECADES -> choices("decade",(year/10*10 downTo 1900 step 10).map { "${it}s" })

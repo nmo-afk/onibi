@@ -42,17 +42,27 @@ internal class EpisodeDisplay(context: Context) {
     }
 }
 
+/** Date-only TMDb values must not shift a day when the device is west of UTC. */
+internal fun episodeDate(value: String?): java.time.LocalDate? {
+    if (value.isNullOrBlank()) return null
+    return instantMillis(value)?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+        ?: runCatching { java.time.LocalDate.parse(value) }.getOrNull()
+}
+
+internal fun java.time.LocalDate.airLabel(): String =
+    format(java.time.format.DateTimeFormatter.ofPattern("MMM d, uuuu",java.util.Locale.getDefault()))
+
 /** UI data only. The source picker always receives the original catalogue entry. */
 internal data class EpisodeLine(
     val key: String,val number: Int,val name: String,val season: Int?=null,
     val plot: String?=null,val still: String?=null,val fallback: String?=null,
     val percent: Double?=null,val watched: Boolean=false,val upcoming: Boolean=false,
-    val current: Boolean=false,val resumeMs: Long=0L
+    val current: Boolean=false,val resumeMs: Long=0L,val airDate: java.time.LocalDate?=null
 ) {
     val progress=percent?.takeIf { it.isFinite() && it>0 && it<95 }?.toInt()?.coerceAtLeast(1)
     val code=if (season==null) "Episode $number" else "S$season  E$number"
     val state get() = when {
-        upcoming -> "Upcoming"
+        upcoming -> airDate?.airLabel() ?: "Upcoming"
         progress!=null -> "Resume  $progress%"
         resumeMs>0 -> "Resume  ${playbackTime(resumeMs)}"
         watched -> "Watched"

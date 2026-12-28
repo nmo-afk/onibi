@@ -214,6 +214,12 @@ class PreviewActivity : Activity() {
         }
     }
     private val animeSession get()=animeId!=null || intent.getBooleanExtra("anime_playback",false)
+    private val introStore by lazy { getSharedPreferences("onibi_intro_times",MODE_PRIVATE) }
+    private val animeSkipKey by lazy {
+        val source=intent.getStringExtra("source_hash")?.takeIf { it.isNotBlank() }
+        if (!isEpisode || animeId==null || animeNumber==null || source==null) null
+        else opaque("${animeProgress.scope}/$animeId/$animeNumber/$source")
+    }
     private var sentStart=false
     private var sentFinish=false
     private fun syncAnime(active: Player) {
@@ -226,7 +232,7 @@ class PreviewActivity : Activity() {
         animeProgress.save(id,n,active.currentPosition,active.duration,
             intent.getStringExtra("anime_heading") ?: sourceOptions.getString("title"),movie)
         val viewer=episodeViewer
-        val finished=active.currentPosition.toDouble()/active.duration>=0.95
+        val finished=playbackComplete(active.currentPosition,active.duration,!movie)
         if (sentFinish || !finished && (sentStart || viewingMs<10_000)) return
         sentStart=true
         sentFinish=finished
@@ -727,6 +733,7 @@ class PreviewActivity : Activity() {
                     lastHttp = null
                 }
                 rendered = true
+                scheduleEpisode()
                 allowFallback = false
                 ambiguousLive = null
                 val now = SystemClock.elapsedRealtime()
@@ -965,8 +972,14 @@ class PreviewActivity : Activity() {
                 overlay.hide()
                 return
             }
+            if (animeId!=null) {
+                val key=animeSkipKey
+                if (key!=null) data.restoreIntro(introStore,key,duration,options.online)
+            }
             val segments=data.segments(duration,options.online)
-            val atCredits=position>=segments.promptAt(duration,options.seconds)
+            // A seek back before the intro is a new opportunity to skip it.
+            if (position<(data.dismissed?.start ?: 0L)) data.dismissed=null
+            val atCredits=position>=segments.promptAt(duration,options.seconds,animeId!=null)
             if (!atCredits && data.choice==EndChoice.DEFAULT) data.offered=false
             val next=data.following?.takeIf { atCredits && options.prompt && data.choice!=EndChoice.CANCEL && viewingMs>=1000 }
             if (next!=null && ended && options.automatic(runNumber,data.choice,data.offered)) {
@@ -1064,7 +1077,7 @@ class PreviewActivity : Activity() {
         val segments=data.segments(active.duration,episodeOptions.online)
         if (action==EpisodeAction.NOW || action==EpisodeAction.FINISH) {
             if (!overlay.hasNext || active.playbackState!=Player.STATE_ENDED &&
-                active.currentPosition<segments.promptAt(active.duration,episodeOptions.seconds)) return
+                active.currentPosition<segments.promptAt(active.duration,episodeOptions.seconds,animeId!=null)) return
         }
         val outro=segments.outro?.takeIf { it.contains(active.currentPosition) }
         val intro=segments.intro?.takeIf { it.contains(active.currentPosition) }
@@ -1153,7 +1166,7 @@ class PreviewActivity : Activity() {
         checkpoint(active)
         if (!reportedStart) return
         reportedStart = false
-        if (active.duration > 0) report(if (active.currentPosition.toDouble()/active.duration >= 0.95 && viewingMs >= 1000)
+        if (active.duration > 0) report(if (playbackComplete(active.currentPosition,active.duration) && viewingMs >= 1000)
             "stop" else "pause",active)
     }
 

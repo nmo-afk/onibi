@@ -1,5 +1,16 @@
 # Fire TV test plan
 
+## 1.0.7 RC3 · Retest on Fire TV
+
+Update the installed variant in place with [Onibi-Playback-1.0.7-RC3.apk](../dist/Onibi-Playback-1.0.7-RC3.apk) or [Onibi-1.0.7-RC3.apk](../dist/Onibi-1.0.7-RC3.apk). Keep app data. Stop if prompted to uninstall.
+
+1. Open **TV Shows → Providers → HBO Max**. Turn through at least three pages. Check 49 distinct cards on each full page, open a title, then use Back to return to the same poster. Repeat under Movies. Check the separate HBO Max network query under TV Shows. Licensed titles and original programming can differ.
+2. Press Left from the first provider and network, then Right to wrap. Cross several screen widths. Hold Right through a title row, release at the preview boundary, then check that more titles become available. Move Down and check that the new row starts at the beginning.
+3. Open a late provider, a network outside the usual names, a genre, rating, decade, year, language, search, anime tag and studio. Check paging where the service has more than 49 matches. For a short list record the exact section, filter, market, page and any message. A retry must keep previous pages.
+4. Compare an upcoming TV and anime episode with a known date. Select a released anime episode. Check manual options through Menu. Resume the same file inside a known intro, then after it. Skip Intro should only appear during the opening.
+5. Exit a verified anime episode at 94%. Check its watched status, next episode, widgets and AniList after refresh. A prior RC2 resume position needs a fresh playback save or a manual watched action. Check that Trakt stayed unchanged.
+6. Check Up Next with and without credits markers. On default settings, expect the marker first, otherwise up to 90 seconds for anime and 30 seconds for regular TV. Confirm the next episode waits for the end unless you press Play Now.
+
 ## 1.0.7 RC2 · Device checks
 
 Install the same variant you already use. For Onibi Playback choose [Onibi-Playback-1.0.7-RC2.apk](../dist/Onibi-Playback-1.0.7-RC2.apk). For the original Onibi choose [Onibi-1.0.7-RC2.apk](../dist/Onibi-1.0.7-RC2.apk). Keep app data and check that connected accounts, favorites and personal settings remain available. Stop if Android requests an uninstall.

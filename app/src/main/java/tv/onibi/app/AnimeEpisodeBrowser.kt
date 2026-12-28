@@ -18,16 +18,18 @@ internal class AnimeEpisodeBrowser(
     private val marks: Map<Int,AnimeMark>,private val focus: Int,
     private val select: (Int)->Unit,private val jump: ()->Unit
 ) {
+    var optionsFor: ((Int)->Unit)?=null
     var change: ((Int,Boolean)->Unit)?=null
     private fun menu(n: Int) {
         val mark=marks[n]
         val watched=mark?.done ?: (n<=guide.watched)
         if (change==null || n>guide.last) return jump()
         android.app.AlertDialog.Builder(host).setTitle("Episode $n").setOnKeyListener(RemoteGuard())
-            .setItems(arrayOf(WatchActions.label(watched),"Play","Jump to episode")) { _,index ->
+            .setItems(arrayOf(WatchActions.label(watched),"Play","Sources and episode details","Jump to episode")) { _,index ->
                 when(index) {
                     0 -> WatchActions.confirm(host,"Episode $n",watched,true,false) { change?.invoke(n,!watched) }
                     1 -> select(n)
+                    2 -> optionsFor?.invoke(n) ?: select(n)
                     else -> jump()
                 }
             }.setNegativeButton("Cancel",null).show()
@@ -93,7 +95,7 @@ internal class AnimeEpisodeBrowser(
                     val watched=percent==null && n<=guide.last && (mark?.done ?: (n<=guide.watched))
                     row.bind(EpisodeLine("anilist/${item.id}/$n",n,title,plot=guide.plots[n],still=guide.pictures[n],
                         fallback=item.backdropUrl ?: item.posterUrl,percent=percent,watched=watched,
-                        current=n==current && n<=guide.last && !watched,upcoming=n>guide.last))
+                        current=n==current && n<=guide.last && !watched,upcoming=n>guide.last,airDate=guide.airDate(n)))
                     return row
                 }
             }
@@ -107,7 +109,7 @@ internal class AnimeEpisodeBrowser(
             }
         }
         root.addView(list,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
-        root.addView(tv.label("Select to open   ·   Menu for options   ·   Back to return",13,tv.muted),
+        root.addView(tv.label("Select to play   ·   Menu for options   ·   Back to return",13,tv.muted),
             tv.wrap().apply { topMargin=tv.dp(8) })
         host.setContentView(root)
         center(focus)

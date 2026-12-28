@@ -29,23 +29,41 @@ internal data class ConnectedShelves(
     fun homeRow(row: MediaRow,section: String?=null): MediaRow? {
         val name = row.title
         if (row.items.firstOrNull()?.kind == ItemKind.SEARCH) return row
-        HomeCollections.row(name,catalogue,section)?.let { list -> return if (list.isEmpty()) null else row.copy(items=list) }
+        if (name==HomeCollections.STUDIOS) {
+            val studios=(HomeCollections.row(name,catalogue,section).orEmpty()+rows[name].orEmpty())
+                .distinctBy { it.id }.sortedBy { it.title.lowercase() }
+            return if (studios.isEmpty()) null else row.copy(items=studios)
+        }
+        HomeCollections.row(name,catalogue,section)?.let { list ->
+            val all=if (name==HomeCollections.RATINGS)
+                (rows[name].orEmpty()+list).distinctBy { searchText(it.title) } else list
+            return if (all.isEmpty()) null else row.copy(items=all)
+        }
         if (name in listOf("Genres","Genres & Tags","Anime Genres")) {
-            val tags=rows.values.flatten().flatMap { it.tags }
+            val tags=catalogue.flatMap { it.tags }
             val genres=if (name!="Genres") (tags+if (section=="anime-otaku") listOf(
                 "Action","Adventure","Comedy","Drama","Ecchi","Fantasy","Horror","Mahou Shoujo","Mecha","Music",
                 "Mystery","Psychological","Romance","Sci-Fi","Slice of Life","Sports","Supernatural","Thriller")
                 else emptyList()).distinctBy { it.lowercase() }.sorted()
                 else {
                     val tv=section?.let { it=="tv" } ?: (row.items.firstOrNull()?.id?.startsWith("movies-")!=true)
-                    (CatalogueBrands.genres(tv)+tags).distinctBy {
+                    val extra=if (tv) listOf("Horror","History","Music","Romance","Thriller","Anime","Sport","Biography","Crime","Mini Series")
+                        else listOf("Sport","Biography","Anime")
+                    (CatalogueBrands.genres(tv)+tags+extra).distinctBy {
                         CatalogueBrands.genre(it,tv)?.toString() ?: it.lowercase()
                     }.sorted()
                 }
-            return if (genres.isEmpty()) null else row.copy(items = genres.map {
-                MediaItem("genre:$it", it, "Browse collection", "Browse $it titles",
-                    ItemKind.CATEGORY, listOf(it))
-            })
+            val choices=genres.map {
+                MediaItem("genre:$it", it, "Browse collection", "Browse $it titles",ItemKind.CATEGORY, listOf(it))
+            }
+            val combined=if (name=="Genres") {
+                // Keep TMDb's native categories. Trakt also lists separate, more
+                // specific genres (e.g. Action, Adventure and Mini-Series).
+                val native=CatalogueBrands.genres(section=="tv").toSet()
+                (choices.filter { it.title in native }+rows[name].orEmpty()+choices)
+                    .distinctBy { searchText(it.title) }.sortedBy { it.title.lowercase() }
+            } else (choices+rows[name].orEmpty()).distinctBy { it.id.lowercase() }
+            return if (combined.isEmpty()) null else row.copy(items=combined)
         }
         val items = rows[name]?.takeIf { it.isNotEmpty() } ?: return null
         return row.copy(title = labels[name] ?: name, items = items)
@@ -65,6 +83,8 @@ internal class ConnectedShelfLoader(context: Context) {
     val trakt = TraktClient(context)
     val aniList = AniListClient(context)
     val tmdb = TmdbClient(context)
+    private val tvProviders by lazy { Directory.bundled(app,true) }
+    private val movieProviders by lazy { Directory.bundled(app,false) }
     val metadataConnection: String? get() = tmdb.connectionKey()
 
     fun connectionKey(section: String): String? = when (section) {
@@ -106,6 +126,8 @@ internal class ConnectedShelfLoader(context: Context) {
             if (signedIn) {
                 for (label in listOf("Rewatching","Plan to Watch")) add(Feed(label) { aniList.list(label).map(::media) })
             } else add(Feed("Current","Top Rated") { aniList.list("Top Rated").map(::media) })
+            add(Feed("Genres & Tags") { aniList.directory() })
+            add(Feed(HomeCollections.STUDIOS) { aniList.studios(1).items })
             return@buildList
         }
         val tv = section == "tv"
@@ -125,6 +147,8 @@ internal class ConnectedShelfLoader(context: Context) {
                 })
             }
         }
+        if (public && !tmdb.usingBackend) add(Feed("Providers") { tmdb.providerDirectory(app,tv) })
+        if (tv) add(Feed("Networks") { CatalogueBrands.networks(trakt.networkDirectory().asSequence()) })
         val owner = trakt.connectionKey()
         val store = LocalProgress(app,owner)
         val progressSlot = if (tv) "In Progress Episodes" else "In Progress"
@@ -151,6 +175,8 @@ internal class ConnectedShelfLoader(context: Context) {
             add(Feed(if (tv) "TV Shows Watchlist" else "Movies Watchlist") { list("watchlist") })
             if (!tv && !public) add(Feed("Trending Recent") { list("trending") })
         }
+        add(Feed("Genres") { trakt.filterDirectory(tv,true) })
+        add(Feed(HomeCollections.RATINGS) { trakt.filterDirectory(tv,false) })
     }
 
     private fun pausedItems(tv: Boolean,owner: String?,store: LocalProgress): List<MediaItem> {
@@ -249,7 +275,7 @@ internal class ConnectedShelfLoader(context: Context) {
     /** Publish completed rows without waiting for the slowest account or a second metadata batch. */
     fun fetch(section: String, cached: ConnectedShelves?, personalOnly: Boolean=false,publish: (ConnectedShelves) -> Unit): ConnectedShelves {
         val hidden = HomeLayout(app).hidden(section)
-        val calls = feeds(section).filter { !personalOnly || it.spotlightPriority==0 }.filter { it.slot !in hidden ||
+        val calls = feeds(section).filter { !personalOnly || (it.spotlightPriority==0 && it.slot !in setOf("Networks","Providers","Genres","Genres & Tags",HomeCollections.STUDIOS,HomeCollections.RATINGS)) }.filter { it.slot !in hidden ||
             (section=="tv" && it.slot=="In Progress Episodes" && "In Progress" !in hidden) ||
             (it.progress!=null && "Next Episodes" !in hidden) }
         val pool = Executors.newFixedThreadPool(3)
@@ -259,7 +285,8 @@ internal class ConnectedShelfLoader(context: Context) {
         val finished=localStore?.latest(true).orEmpty().filter { it.forTrakt && it.progressPercent==null && localStore?.finished(it)==true }.mapTo(hashSetOf()) { it.providerId }
         var localEpisodes=localStore?.upcoming().orEmpty().map(::progressCard)
         val byRow = cached?.rows.orEmpty().toMutableMap()
-        byRow.entries.removeAll { (_,items) -> items.any { it.id.startsWith("provider/") } }
+        if (section in setOf("tv","movies") && tmdb.connected)
+            byRow.putIfAbsent("Providers",if (section=="tv") tvProviders else movieProviders)
         val labels = cached?.labels.orEmpty().toMutableMap()
         var featured = cached?.spotlight
         var picks = cached?.featured.orEmpty()
@@ -267,13 +294,20 @@ internal class ConnectedShelfLoader(context: Context) {
         var rank = if (personalOnly) Int.MAX_VALUE else 0
         var failed = false
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(24)
+        var networkIds=byRow["Networks"].orEmpty().mapTo(hashSetOf()) { it.id }
         fun snapshot(): ConnectedShelves {
             val active = byRow.toMutableMap()
             if (section=="tv") {
                 tvRows(active,progress,localEpisodes,finished)
-                active["Networks"]=CatalogueBrands.networks(byRow.values.asSequence().flatten().mapNotNull { it.network })
+                val complete=byRow["Networks"].orEmpty()
+                val onShelves=byRow.asSequence().filter { it.key!="Networks" && it.key!="Providers" }
+                    .flatMap { it.value.asSequence() }.mapNotNull { it.network }
+                if (complete.isEmpty()) active["Networks"]=CatalogueBrands.networks(onShelves)
+                else {
+                    val extra=CatalogueBrands.networks(onShelves).filterNot { it.id in networkIds }
+                    if (extra.isNotEmpty()) active["Networks"]=complete+extra
+                }
             }
-            if (section=="movies" || section=="tv") active["Providers"]=CatalogueBrands.providers
             return ConnectedShelves(featured,active,labels.toMap(),source,failed,progress,picks)
         }
         try {
@@ -281,6 +315,7 @@ internal class ConnectedShelfLoader(context: Context) {
                 for (feed in calls) {
                     val items = feed.cached?.invoke()?.takeIf { it.isNotEmpty() } ?: continue
                     byRow[feed.slot] = items
+                    if (feed.slot=="Networks") networkIds=items.mapTo(hashSetOf()) { it.id }
                     labels[feed.slot] = feed.label
                     if (featured == null) {
                         featured = items.firstOrNull { it.backdropUrl != null } ?: items.first()
@@ -313,6 +348,7 @@ internal class ConnectedShelfLoader(context: Context) {
                 val items = tvResult?.shows ?: loaded
                 if (feed.slot != SPOTLIGHT) {
                     byRow[feed.slot] = items
+                    if (feed.slot=="Networks") networkIds=items.mapTo(hashSetOf()) { it.id }
                     labels[feed.slot] = feed.label
                 }
                 if (items.isNotEmpty() && items.first().kind!=ItemKind.CATEGORY && (featured == null || feed.spotlightPriority > rank)) {
@@ -355,8 +391,8 @@ internal class ConnectedShelfLoader(context: Context) {
         val title = entry.title
         val kind = if (entry.isShow) ItemKind.SHOW else if (title.series) ItemKind.EPISODE else ItemKind.MOVIE
         return MediaItem(
-            title.providerId, title.title, title.subtitle, entry.summary, kind,
-            imdbId = title.imdbId, season = title.season, episode = title.episode,
+            title.providerId.ifBlank { "tmdb:${kind.name}:${entry.tmdbId}" }, title.title, title.subtitle, entry.summary, kind,
+            imdbId = title.imdbId.takeIf { it.isNotBlank() }, season = title.season, episode = title.episode,
             fromAccount = true, progressPercent = title.progressPercent, tmdbId = entry.tmdbId,
             posterUrl=entry.poster,tags=entry.genres,language=entry.language,certificate=entry.certificate,rating=entry.rating,
             year=title.releaseYear,progressTime=title.updatedAt,released=title.released,network=entry.network,

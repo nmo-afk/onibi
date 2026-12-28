@@ -397,7 +397,7 @@ internal class SearchActivity : ServiceScreen() {
                         card.setOnClickListener { if (!choosing) information(m) }
                     }.forEach(::registerRow)
                     if (page.index>0) action("Previous page","posters:previous") { requestPage(selected,page.index-1) }
-                    if (page.retry) action("Retry loading page","posters:retry") { requestPage(selected,page.index) }
+                    if (page.retry) action(if (page.sparse) "Continue loading" else "Retry loading page","posters:retry") { requestPage(selected,page.index) }
                     else if (page.more) action("Next page","posters:next") { requestPage(selected,page.index+1) }
                 }
             }

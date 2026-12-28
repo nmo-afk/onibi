@@ -1,9 +1,10 @@
 package tv.onibi.app
 
 /** Provider pages, filtered search pages and the 7 x 7 screen have different boundaries. */
-internal data class CatalogueBatch(val items: List<MediaItem>,val more: Boolean,val source: String)
+internal data class CatalogueBatch(val items: List<MediaItem>,val more: Boolean,val source: String,
+                                   val numbered: Boolean=false,val overflow: Boolean=false)
 internal data class PosterPage(val index: Int,val items: List<MediaItem>,val more: Boolean,val source: String,
-                              val retry: Boolean=false)
+                              val retry: Boolean=false,val sparse: Boolean=false)
 
 internal class CataloguePager(private val fetch: (Int)->CatalogueBatch) {
     private var next=1
@@ -30,7 +31,7 @@ internal class CataloguePager(private val fetch: (Int)->CatalogueBatch) {
             }
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val ids=block.items.map { it.id }
-            if (ids.isNotEmpty() && !signatures.add(ids)) {
+            if (!block.numbered && ids.isNotEmpty() && !signatures.add(ids)) {
                 remaining=false
                 break
             }
@@ -40,7 +41,7 @@ internal class CataloguePager(private val fetch: (Int)->CatalogueBatch) {
             remaining=block.more
         }
         val rows=buffer.take(SIZE)
-        if (retry || remaining && rows.size<SIZE) return PosterPage(index,rows,true,source,true)
+        if (retry || remaining && rows.size<SIZE) return PosterPage(index,rows,true,source,true,sparse=!retry)
         repeat(rows.size) { buffer.removeFirst() }
         if (rows.isEmpty() && !remaining && index>0) {
             val last=history.last().copy(more=false)
@@ -83,6 +84,28 @@ internal fun MediaRow.withCatalogue(section: String,slot: String,label: String?)
     return copy(items=items+link)
 }
 
+/** TMDb only accepts pages 1..500 of one discover query, even when it reports
+ * more. Preserve the original ordering up to that boundary, then keep the
+ * provider/genre/etc. filter and narrow by year. The outer pager deduplicates
+ * the overlap. Advance the cursor only after a successful response. */
+internal class DiscoverPages(currentYear: Int=java.time.LocalDate.now().year) {
+    private var year: Int?=null
+    private val newest=currentYear+1
+    private var page=1
+    fun read(fetch: (Int,Int?)->CatalogueBatch): CatalogueBatch {
+        val part=year
+        val block=fetch(page,part)
+        when {
+            block.more -> page++
+            part!=null -> { year=part-1; page=1 }
+            block.overflow -> { year=newest; page=1 }
+            else -> return block
+        }
+        return block.copy(more=year?.let { it>=1870 } ?: true,numbered=block.numbered || part!=null,
+            source=if (part==null) block.source else "${block.source} · $part")
+    }
+}
+
 /** Exhaust each supported year query before moving to the next. Never send a date range
  * that the shared metadata backend will silently discard. */
 internal class DecadePages(first: Int,current: Int=java.time.LocalDate.now().year) {
@@ -93,7 +116,7 @@ internal class DecadePages(first: Int,current: Int=java.time.LocalDate.now().yea
     fun read(fetch: (Int,Int)->CatalogueBatch): CatalogueBatch {
         val result=fetch(year,page)
         if (result.more) page++ else { year--; page=1 }
-        return result.copy(more=year>=oldest)
+        return result.copy(more=year>=oldest,numbered=true)
     }
 }
 
@@ -106,8 +129,8 @@ internal fun ConnectedShelfLoader.traktList(name: String,tv: Boolean,owner: Stri
         } else if (name=="progress") {
             CatalogueBatch(trakt.movies(name).map(::media),false,"Trakt")
         } else {
-            val (items,more)=trakt.listPage(name,tv,n,owner)
-            CatalogueBatch(items.map(::media),more,"Trakt")
+            val (items,more,numbered)=trakt.listPage(name,tv,n,owner)
+            CatalogueBatch(items.map(::media),more,"Trakt",numbered)
         }
     }
 }
@@ -118,8 +141,8 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
     val anime=section.startsWith("anime-")
     val kind=category?.id.orEmpty().substringBefore('/').substringBefore(':')
     val tag=if (kind=="chart") requireNotNull(category).id.substringAfter('/') else category?.title.orEmpty()
-    val brand=CatalogueBrands.find(tag)
-    val genre=if (kind=="genre") CatalogueBrands.genre(tag,tv) else null
+    val brand=if (kind=="provider" && category!=null) CatalogueBrands.provider(category) else CatalogueBrands.find(tag)
+    val genre=if (kind=="genre" && category?.id?.startsWith("genre/")!=true) CatalogueBrands.genre(tag,tv) else null
     val metadata=metadataConnection
     val owner=connectionKey(section)
     if (kind=="trakt" && category?.id?.substringAfter('/') in setOf("In Progress Episodes","In Progress","Next Episodes","progress") && local.isNotEmpty())
@@ -127,41 +150,42 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
     if (kind=="trakt") return traktList(requireNotNull(category).id.substringAfter('/'),tv,
         trakt.connectionKey() ?: return CataloguePager.local(local))
     if (kind=="related" && (anime || metadata==null || category?.tmdbId==null)) return CataloguePager.local(local)
-    if (query==null && kind !in setOf("related","genre","chart","calendar","network","provider","decade","year","studio","sort","language","certificate"))
+    if (query==null && kind !in setOf("related","genre","tag","directory","chart","calendar","network","provider","decade","year","studio","sort","language","certificate"))
         return CataloguePager.local(local)
     if (query!=null && !anime && metadata==null) return CataloguePager.local(local)
     val decade=if (kind=="decade" && !anime && metadata!=null) DecadePages(tag.removeSuffix("s").toInt()) else null
+    val discover=if (query==null && !anime && metadata!=null && (kind in setOf("provider","network","genre","language","certificate","sort")
+        || category?.id=="chart/popular")) DiscoverPages() else null
     val startsAt=epochNow()
-    var useProvider=false
     return CataloguePager { n ->
         if (connectionKey(section)!=owner) throw ServiceError("The connection changed. Open this list again.")
         val result=try {
             when {
+                anime && category?.id=="directory/studios" -> aniList.studios(n)
                 anime && kind=="calendar" -> aniList.airing(n,startsAt,::media)
                 anime -> aniList.browse(n,query,tag,kind=="genre",::media,category)
                 decade!=null -> decade.read { year,page ->
                     tmdb.browse(tv,page,category=requireNotNull(category).copy(id="year/$year",title=year.toString()))
                 }
-                kind=="network" && !useProvider && (metadata==null || tmdb.usingBackend || brand?.network==null) -> {
-                    try {
-                        val response=trakt.networkPage(tag,n)
-                        CatalogueBatch(response.first.map(::media),response.second,"Trakt · $tag")
-                    } catch (e: NetworkUnavailable) {
-                        if (n!=1 || brand==null || metadata==null) throw e
-                        useProvider=true
-                        tmdb.browse(tv,n,category=category,provider=brand,useProvider=true)
-                    }
+                kind=="network" && (metadata==null || tmdb.usingBackend || brand?.network==null) -> {
+                    val (items,more,numbered)=trakt.networkPage(tag,n)
+                    CatalogueBatch(items.map(::media),more,"Trakt · $tag",numbered)
                 }
                 kind=="studio" || kind=="genre" && genre==null ||
                     (kind in setOf("certificate","language") && (tmdb.usingBackend || tv && kind=="certificate")) ||
                     metadata==null -> {
-                    val (items,more)=trakt.filterPage(tv,requireNotNull(category),n)
-                    CatalogueBatch(items.map(::media),more,"Trakt · $tag")
+                    val (items,more,numbered)=trakt.filterPage(tv,requireNotNull(category),n)
+                    CatalogueBatch(items.map(::media),more,"Trakt · $tag",numbered)
                 }
-                else -> tmdb.browse(tv,n,query,category,brand,genre,useProvider)
+                discover!=null -> discover.read { page,year ->
+                    tmdb.browse(tv,page,category=category,provider=brand,genre=genre,discoverYear=year)
+                }
+                else -> tmdb.browse(tv,n,query,category,brand,genre)
             }
         } catch (e: Exception) {
-            if (e is InterruptedException || n!=1 || local.isEmpty() || query!=null) throw e
+            // A handful of recent shelf matches never establishes the end of an online category.
+            if (e is InterruptedException || n!=1 || local.isEmpty() || query!=null ||
+                kind !in setOf("related","sort") || metadata!=null) throw e
             CatalogueBatch(local,false,"Saved titles · catalogue unavailable")
         }
         if (connectionKey(section)!=owner) throw ServiceError("The connection changed. Open this list again.")

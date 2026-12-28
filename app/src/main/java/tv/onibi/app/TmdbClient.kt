@@ -205,6 +205,7 @@ internal class TmdbClient(
                 PlaybackTitle(text(item, "name") ?: "Episode $number",
                     "${show.title}  ·  S$season E$number", show.imdbId, season, number,
                     releaseYear=show.releaseYear,tmdbId=id,released=aired(item.optString("air_date")),
+                    airDate=episodeDate(text(item,"air_date")),
                     overview=text(item,"overview")?.take(420),still=imageUrl("w300",text(item,"still_path")),
                     episodeTmdbId=item.optInt("id").takeIf { it>0 })
             }.let { rows ->
@@ -237,8 +238,18 @@ internal class TmdbClient(
         }
     }
 
+    fun providerDirectory(context: Context,tv: Boolean): List<MediaItem> {
+        val token=currentToken() ?: return Directory.bundled(context,tv)
+        val kind=if (tv) "tv" else "movie"
+        return Directory.cached(context,"providers/$kind",{ Directory.parseProviders(JSONObject(it)) }) {
+            val result=get(token,"/watch/providers/$kind") ?: throw ServiceError("No provider directory.")
+            if (token!=currentToken()) throw InterruptedException()
+            result.toString()
+        }
+    }
+
     fun browse(tv: Boolean,page: Int,query: String?=null,category: MediaItem?=null,
-               provider: Brand?=null,genre: Int?=null,useProvider: Boolean=false): CatalogueBatch {
+               provider: Brand?=null,genre: Int?=null,discoverYear: Int?=null): CatalogueBatch {
         require(page in 1..500)
         val token=currentToken()
         val connection=token?.let(::keyFor) ?: backendKey ?: throw ServiceError("Connect TMDb first.")
@@ -259,10 +270,10 @@ internal class TmdbClient(
             var sort="popularity.desc"
             when {
                 genre!=null -> params+="with_genres=$genre"
-                field=="network" && !useProvider && token!=null && provider?.network!=null ->
+                field=="network" && token!=null && provider?.network!=null ->
                     params+="with_networks=${provider.network}"
-                (field=="provider" || field=="network") && provider!=null -> {
-                    params+="with_watch_providers=${provider.provider}"
+                field=="provider" && provider!=null -> {
+                    params+="with_watch_providers="+OnibiHttp.encode(provider.providerIds.joinToString("|"))
                     params+="watch_region=${provider.region}"
                     source="JustWatch via TMDb · ${provider.name} · ${provider.region}"
                 }
@@ -286,6 +297,10 @@ internal class TmdbClient(
                 }
                 else -> throw ServiceError("This collection uses your saved shelves.")
             }
+            if (discoverYear!=null) {
+                require(field!="year" && discoverYear in 1800..2200)
+                params+=if (tv) "first_air_date_year=$discoverYear" else "primary_release_year=$discoverYear"
+            }
             params+="sort_by=$sort"
             "/discover/$type"
         }
@@ -296,7 +311,9 @@ internal class TmdbClient(
         val data=body.optJSONArray("results") ?: throw ServiceError("Incomplete results.")
         val list=parseDiscovery(data,images(token,connection),tv).map { discoveryItem(it,tv) }
         if (token!=currentToken()) throw InterruptedException()
-        return CatalogueBatch(list,page<minOf(500,body.optInt("total_pages",if (data.length()>=20) page+1 else page)),source)
+        val total=body.optInt("total_pages",if (data.length()>=20) page+1 else page)
+        return CatalogueBatch(list,page<minOf(500,total),source,numbered=body.has("page") && body.has("total_pages"),
+            overflow=page==500 && total>500 && path.startsWith("/discover/"))
     }
 
     fun search(query: String, isTv: Boolean): List<TmdbTitle> {

@@ -27,7 +27,7 @@ internal data class EpisodeOptions(
             val canStart=if (anime) p.getBoolean("autoplay_anime",tv) else tv
             return EpisodeOptions(p.getBoolean("next_prompt",true),
                 !manual && canStart && p.getBoolean("next_automatic",true),
-                p.getInt("next_seconds",30).coerceIn(10,90),
+                p.getInt("next_seconds",if (anime) 90 else 30).coerceIn(10,90),
                 p.getInt("still_every",5).coerceIn(0,20),
                 p.getBoolean("skip_controls",true),p.getBoolean("online_segments",true))
         }

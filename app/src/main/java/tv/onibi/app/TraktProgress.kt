@@ -11,7 +11,8 @@ internal fun <T> traktPages(path: String, request: (String)->OnibiHttp.Response,
     val separator = if ('?' in path) '&' else '?'
     val hashes = mutableSetOf<String>()
     var count = 0
-    for (page in 1..200) {
+    var page=1
+    while (true) {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val reply = request("$path${separator}page=$page&limit=100")
         if (reply.pageNumber!=null && reply.pageNumber!=page) throw ServiceError("Trakt returned the wrong page.")
@@ -30,8 +31,8 @@ internal fun <T> traktPages(path: String, request: (String)->OnibiHttp.Response,
             if (reply.itemCount!=null && count<reply.itemCount) throw ServiceError("Trakt returned incomplete progress.")
             return items
         }
+        page++
     }
-    throw ServiceError("Trakt progress exceeded the page safety limit.")
 }
 
 internal enum class TvFeed { WATCHED, UP_NEXT, PAUSED, LEGACY }

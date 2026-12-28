@@ -9,7 +9,21 @@ internal data class AnimeMark(val done: Boolean,val percent: Double?,val at: Lon
  * Neither a TV season length nor the order of streaming links establishes episode numbers. */
 internal data class AnimeGuide(val entry: AnimeTitle, val names: Map<Int,String> = emptyMap(),
                                val refreshed: Boolean = false,val pictures: Map<Int,String> = emptyMap(),
-                               val plots: Map<Int,String> = emptyMap()) {
+                               val plots: Map<Int,String> = emptyMap(),
+                               val airDates: Map<Int,java.time.LocalDate> = emptyMap()) {
+    fun airDate(number: Int): java.time.LocalDate? {
+        val time=entry.airingAt?.takeIf { it>0 && entry.unaired==number }
+        return time?.let { java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate() }
+            ?: airDates[number]
+    }
+    fun upcomingLabel(n: Int)=airDate(n)?.let { "Episode $n airs ${it.airLabel()}." }
+        ?: "AniList lists episode $n as upcoming."
+
+    fun canPlay(n: Int,route: PlaybackTitle?): Boolean {
+        if (film || released(n)!=true || n !in 1..last) return false
+        return route==null || route.anime==entry.id && route.absolute==n && route.released==true && route.series
+    }
+
     val film = entry.format=="MOVIE"
     val total = if (film) 1 else entry.total?.takeIf { it in 1..10000 }
     val next = entry.next?.takeIf { it in 1..10001 }
@@ -165,7 +179,7 @@ internal class AnimeProgress(private val app: android.content.Context) {
     fun save(id: Int,n: Int,position: Long,duration: Long,name: String?=null,film: Boolean=false) {
         if (id<=0 || n !in 1..10000 || !current()) return
         val progress = resumePoint(position,duration) ?: return
-        val done = position.toDouble()/duration >= 0.95
+        val done = playbackComplete(position,duration,!film)
         if (!done && progress<=0) return
         val key = prefix(id)+n
         val edit = prefs.edit()
@@ -175,7 +189,7 @@ internal class AnimeProgress(private val app: android.content.Context) {
                 runCatching { JSONObject(it.value as String).optLong("at") }.getOrDefault(0L)
             }?.let { edit.remove(it.key) }
         }
-        val data = JSONObject().put("at",System.currentTimeMillis()).put("done",done).put("percent",progress.toDouble())
+        val data = JSONObject().put("at",System.currentTimeMillis()).put("done",done).put("percent",if (done) null else progress.toDouble())
         data.put("name",name?.cleanLabel(180)).put("film",film)
         edit.putString(key,data.toString()).apply()
     }

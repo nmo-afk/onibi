@@ -98,6 +98,7 @@ class MainActivity : BrowsingActivity() {
     private var updateHome: (() -> Unit)? = null
     private var homeCards: List<List<View>> = emptyList()
     private var restartRow = -1
+    private var rowSizes=emptyMap<String,Int>()
     private var direction = 1
     private var remoteGeneration = 0
     private var currentConnection: String? = null
@@ -342,7 +343,7 @@ class MainActivity : BrowsingActivity() {
                         BrowsePerformance.catalogue = "${tabLabel(section)}  ·  $count cards  ·  $state"
                         if (result.incomplete || result.spotlight==null) loadFailures.add(id) else loadFailures.remove(id)
                     }
-                    if (result.spotlight != null) {
+                    if (result.spotlight != null || result.rows["Providers"]?.isNotEmpty()==true || result.rows["Networks"]?.isNotEmpty()==true) {
                         val stamp = if (!complete) -120_000L else if (personalOnly) requireNotNull(snapshot).fetchedAt else SystemClock.elapsedRealtime()
                         shelves[id] = ShelfSnapshot(connection, stamp, result,activity)
                         if (complete && activity!=ShelfChanges.version(id) && section.id==id) screen.post { refreshShelves() }
@@ -610,6 +611,7 @@ class MainActivity : BrowsingActivity() {
         visibleWidgets = widgets
         val slots = widgets.map { tv.column().also { view -> content.addView(view, fullWidth(WRAP_CONTENT)) } }
         val boundRows = MutableList<MediaRow?>(slots.size) { null }
+        val tails=mutableMapOf<Int,ShelfPages>()
         val offsets=IntArray(slots.size)
         val totals=IntArray(slots.size)
         val fullRows=MutableList<List<MediaItem>>(slots.size) { emptyList() }
@@ -711,6 +713,38 @@ class MainActivity : BrowsingActivity() {
             }
         }
 
+        fun extend(index: Int,base: MediaRow,link: MediaItem,origin: View,key: String): Boolean {
+            val connection=currentConnection ?: return false
+            val id=section.id
+            val tail=tails.getOrPut(index) {
+                ShelfPages(base,connection,link,shelfLoader.collection(id,link,null))
+            }
+            if (!tail.more) return false
+            if (tail.loading) return true
+            tail.loading=true
+            status.text="Loading more…"
+            val requested=tail.next
+            val from=origin.tag
+            metadataThread.submit {
+                val result=runCatching { tail.read(requested) }.getOrNull()
+                runOnUiThread {
+                    tail.loading=false
+                    if (isDestroyed || isFinishing || tails[index]!==tail || id!=section.id ||
+                        currentConnection!=connection || connection!=shelfLoader.connectionKey(id)) return@runOnUiThread
+                    val destination=result?.let(tail::append)
+                    if (homeSpotlight!==hero || page!=Page.Home) return@runOnUiThread
+                    val same=focusedCard()?.tag==from
+                    val target=destination ?: if (!tail.more) {
+                        if (link.id=="directory/studios") base.items.first().id else link.id
+                    } else null
+                    if (same && target!=null) moveTo="$key:$target"
+                    try { updateHome?.invoke() } finally { moveTo=null }
+                    if (same && target==null) status.text=if (result?.sparse==true) "Right to continue" else "Right to retry"
+                }
+            }
+            return true
+        }
+
         var seedKey: Pair<String?,Long>?=null
         var seeds=emptyList<Watched>()
         updateHome = {
@@ -747,7 +781,11 @@ class MainActivity : BrowsingActivity() {
                         } else row
                     }
                 }
-                val full=preview?.withCatalogue(section.id,widget.title,data?.labels?.get(widget.title))
+                val base=preview?.withCatalogue(section.id,widget.title,data?.labels?.get(widget.title))
+                val tail=tails[index]
+                if (tail!=null && (base==null || !tail.matches(base,currentConnection))) tails.remove(index)
+                val full=base?.let { tails[index]?.display(it) ?: it }
+                val link=base?.let { ShelfPages.link(it,widget.title) }
                 val key = "row:${section.id}:${widget.title}"
                 val all=full?.items.orEmpty()
                 fullRows[index]=all
@@ -772,15 +810,18 @@ class MainActivity : BrowsingActivity() {
                             media[card] = entry
                             if (all.isNotEmpty()) card.setOnKeyListener { _,code,event ->
                                 if (event.action!=KeyEvent.ACTION_DOWN || homeSpotlight!==hero) return@setOnKeyListener false
+                                val lastTitle=if (link!=null && all.last()==link) all.lastIndex-1 else all.lastIndex
+                                if (code==KeyEvent.KEYCODE_DPAD_RIGHT && start+column==lastTitle &&
+                                    base!=null && link!=null && extend(index,base,link,card,key)) return@setOnKeyListener true
                                 val destination=when {
                                     code==KeyEvent.KEYCODE_DPAD_RIGHT && column==next.items.lastIndex -> (start+column+1)%all.size
-                                    code==KeyEvent.KEYCODE_DPAD_LEFT && column==0 -> start-1
+                                    code==KeyEvent.KEYCODE_DPAD_LEFT && column==0 -> (start+all.size-1)%all.size
                                     else -> return@setOnKeyListener false
                                 }
                                 if (destination !in all.indices) return@setOnKeyListener false
-                                moveTo="$key:${fullRows[index][destination].id}"
-                                updateHome?.invoke()
-                                moveTo=null
+                                val live=fullRows[index].getOrNull(destination) ?: return@setOnKeyListener true
+                                moveTo="$key:${live.id}"
+                                try { updateHome?.invoke() } finally { moveTo=null }
                                 true
                             }
                             var expand: Runnable? = null
@@ -818,6 +859,7 @@ class MainActivity : BrowsingActivity() {
                     }
                 }
             }
+            rowSizes=widgets.indices.associate { widgets[it].title to fullRows[it].size }
             media.forEach { (v,item) -> if (v is FrameLayout) marks.draw(tv,v,item) }
             rows.clear()
             rows += listOf(hero.action)
@@ -841,7 +883,7 @@ class MainActivity : BrowsingActivity() {
         val available=homeCards.indices.filter { homeCards[it].isNotEmpty() && it in visibleWidgets.indices }
         val labels=available.map { index ->
             val slot=visibleWidgets[index].title
-            val count=accountShelves()?.rows?.get(slot)?.size ?: homeCards[index].size
+            val count=rowSizes[slot] ?: homeCards[index].size
             "${accountShelves()?.labels?.get(slot) ?: slot}   ·   $count"
         }+"Manage home rows"
         android.app.AlertDialog.Builder(this).setTitle(tabLabel(section)).setOnKeyListener(RemoteGuard())
@@ -849,6 +891,8 @@ class MainActivity : BrowsingActivity() {
                 val row=available.getOrNull(i)
                 if (row==null) startActivity(Intent(this,HomeRowsActivity::class.java))
                 else {
+                    restartRow=row
+                    try { updateHome?.invoke() } finally { restartRow=-1 }
                     homeCards.getOrNull(row)?.firstOrNull()?.requestFocus()
                 }
             }.setNegativeButton("Back",null).show()
@@ -1234,8 +1278,9 @@ class MainActivity : BrowsingActivity() {
         val actions=mutableListOf<View>()
         if (result!=null && result.index>0) actions+=button("Previous page","prev",result.index-1)
         if (model.failed || result?.retry==true) {
-            content.addView(tv.label("Couldn’t finish loading this page.",15,tv.accent))
-            actions+=button("Retry","retry",model.requested)
+            val sparse=!model.failed && result?.sparse==true
+            if (!sparse) content.addView(tv.label("Couldn’t finish loading this page.",15,tv.accent))
+            actions+=button(if (sparse) "Continue loading" else "Retry","retry",model.requested)
         } else if (result?.more==true) actions+=button("Next page","next",result.index+1)
         if (actions.isNotEmpty()) {
             val bar=tv.row()

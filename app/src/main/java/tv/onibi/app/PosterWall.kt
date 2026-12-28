@@ -40,6 +40,7 @@ internal class CardMarks(context: Context) {
         remote.clear()
         next.clear()
         for ((name,items) in shelves?.rows.orEmpty()) for (m in items) {
+            if (m.kind==ItemKind.CATEGORY) continue
             for (key in keys(m)) {
                 if (m.progressPercent!=null || m.next!=null) remote[key]=m
                 if (name=="Next Episodes" || name=="Next Up") next.add(key)

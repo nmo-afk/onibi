@@ -23,8 +23,8 @@ internal data class EpisodeSegments(val intro: Segment?=null,val outro: Segment?
         return EpisodeSegments(start,end,creditsAt?.takeIf { it in duration*3/5 until duration })
     }
 
-    fun promptAt(duration: Long,seconds: Int) = outro?.start ?: creditsAt ?:
-        (duration-minOf(duration/3,seconds*1000L)).coerceAtLeast(0)
+    fun promptAt(duration: Long,seconds: Int,anime: Boolean=false) = outro?.start ?: creditsAt ?:
+        (duration-minOf(duration/(if (anime) 10 else 3),seconds*1000L)).coerceAtLeast(0)
 
     fun withFallback(other: EpisodeSegments) = EpisodeSegments(intro ?: other.intro,outro ?: other.outro,creditsAt ?: other.creditsAt)
 }
@@ -38,7 +38,7 @@ internal object CommunitySegments {
         val host=if (anime) "api.aniskip.com" else "api.introdb.app"
         val path=when {
             anime && mal!=null && mal>0 && animeNumber in 1..10000 ->
-                "/v2/skip-times/$mal/$animeNumber?types=op&types=ed&episodeLength=0"
+                "/v2/skip-times/$mal/$animeNumber?types=op&types=ed&types=mixed-ed&episodeLength=0"
             !anime && title!=null && title.anime==null && title.series && title.imdbId.matches(Regex("tt[0-9]{7,8}")) ->
                 "/segments?imdb_id=${title.imdbId}&season=${title.season}&episode=${title.episode}"
             else -> return EpisodeSegments()

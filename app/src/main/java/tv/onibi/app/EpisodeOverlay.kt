@@ -20,18 +20,51 @@ internal class EpisodeState {
     var offered=false
     var dismissed: Segment?=null
     var advanced=false
+    private var savedDuration=0L
+    private var rememberedIntro: Segment?=null
+    private var fromCommunity=false
+
+    // A resume can open beyond the chapter block. Reuse only a previously validated
+    // intro for this viewer, exact episode, source fingerprint and runtime.
+    fun restoreIntro(p: android.content.SharedPreferences,key: String,duration: Long,online: Boolean) {
+        if (duration<=0) return
+        if (duration!=savedDuration) {
+            savedDuration=duration
+            val row=p.getString(key,null)?.split('/')
+            fromCommunity=row?.getOrNull(3)=="online"
+            rememberedIntro=if (row?.size==5 && row[0].toLongOrNull()==duration)
+                Segment(row[1].toLongOrNull() ?: -1,row[2].toLongOrNull() ?: -1).takeIf { it.valid(duration,true) }
+                else null
+        }
+        val intro=segments(duration,online,includeRemembered=false).intro ?: return
+        val remote=local.intro==null
+        if (rememberedIntro==intro && fromCommunity==remote) return
+        rememberedIntro=intro
+        fromCommunity=remote
+        val edit=p.edit()
+        if (!p.contains(key) && p.all.size>=64) p.all.minByOrNull {
+            it.value.toString().substringAfterLast('/').toLongOrNull() ?: 0L
+        }?.let { edit.remove(it.key) }
+        val kind=if (remote) "online" else "chapter"
+        edit.putString(key,"$duration/${intro.start}/${intro.end}/$kind/${epochNow()}").apply()
+    }
+
     private var previous=emptyList<VideoChapter>()
     private var previousDuration=0L
     private var local=EpisodeSegments()
 
-    fun segments(duration: Long,online: Boolean): EpisodeSegments {
+    fun segments(duration: Long,online: Boolean,includeRemembered: Boolean=true): EpisodeSegments {
         val entries=chapters
         if (entries!==previous || duration!=previousDuration) {
             previous=entries
             previousDuration=duration
             local=EpisodeChapters.segments(entries,duration)
         }
-        return if (online) local.withFallback(community.checked(duration)).checked(duration) else local
+        val known=if (online) local.withFallback(community.checked(duration)).checked(duration) else local
+        if (!includeRemembered || known.intro!=null || rememberedIntro==null || savedDuration!=duration ||
+            (fromCommunity && !online)) return known
+        val restored=known.copy(intro=rememberedIntro).checked(duration)
+        return if (restored.intro!=null) restored else known
     }
 }
 

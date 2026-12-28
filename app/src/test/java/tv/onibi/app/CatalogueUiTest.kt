@@ -141,7 +141,8 @@ internal class CatalogueUiTest {
         }
         try {
             // Seed a fresh session before onResume. No live catalogue or account calls.
-            val data=ConnectedShelves(items.first(),mapOf("TV Shows Recommended" to items,
+            val providers=Directory.bundled(app,true).map { it.copy(logoUrl=null) }
+            val data=ConnectedShelves(items.first(),mapOf("Providers" to providers,"TV Shows Recommended" to items,
                 "TV Shows Watchlist" to items.take(7)),
                 source="Trending",featured=items.take(3))
             val cache=field("shelves").get(host) as MutableMap<String,Any>
@@ -182,6 +183,13 @@ internal class CatalogueUiTest {
                 settle()
                 assertEquals("Key $code should keep its target after layout",before,focus()?.tag)
             }
+            val services=cards().indexOfFirst { (it.first().tag as String).endsWith(":"+providers.first().id) }
+            assertTrue(services>=0)
+            assertTrue(cards()[services].first().requestFocus())
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            assertTrue("Last provider was ${focus()?.tag}",(focus()?.tag as String).endsWith(":"+providers.last().id))
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            assertTrue((focus()?.tag as String).endsWith(":"+providers.first().id))
             assertTrue(cards()[index].last().requestFocus())
             settle()
             assertTrue("Focus at row end ${cards()[index].last().tag} attached=${cards()[index].last().isAttachedToWindow}",
@@ -191,6 +199,10 @@ internal class CatalogueUiTest {
             assertTrue(cards()[other].last().requestFocus())
             key(if (step==1) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN)
             assertTrue("Return expected ${cards()[index].first().tag}, got ${focus()?.tag}",cards()[index].first().hasFocus())
+            key(KeyEvent.KEYCODE_DPAD_LEFT)
+            assertTrue("Left should reach the last card across all windows", (focus()?.tag as String).endsWith(":trakt/recommended"))
+            key(KeyEvent.KEYCODE_DPAD_RIGHT)
+            assertTrue((focus()?.tag as String).endsWith(":show1"))
             repeat(8) {
                 val end=cards()[index].last()
                 if ((end.tag as String).endsWith(":show108") || (end.tag as String).contains(":trakt/")) return@repeat

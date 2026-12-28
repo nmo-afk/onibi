@@ -39,7 +39,8 @@ internal data class PlaybackTitle(
     val animeYear: Int? = null,
     val animeFilm: Boolean? = null,
     // Display join only. Never substitute an episode ID for a show ID in playback or tracking.
-    val episodeTmdbId: Int? = null
+    val episodeTmdbId: Int? = null,
+    val airDate: java.time.LocalDate? = null
 ) {
     val animeEpisode: Boolean get() = series || (animeOnly && absolute!=null)
     val series: Boolean get() = season != null && episode != null

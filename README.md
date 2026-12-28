@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Offline_tests_passed-blue)
-![Version](https://img.shields.io/badge/Version-1.0.7--RC2-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--RC3-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,9 +16,9 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with configurable horizontal shelves across TV Shows, Movies and Anime. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.7-RC2](dist/Onibi-Playback-1.0.7-RC2.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. Both packages are signed. Offline tests passed. Fire TV and live service checks are still pending.
+**[Onibi Playback 1.0.7-RC3](dist/Onibi-Playback-1.0.7-RC3.apk)** is the latest development build for 1.0.7. It updates Playback 1.0.6 or any earlier 1.0.7 checkpoint. The original Onibi 1.0.0 can stay installed. Both packages are signed. Offline tests passed. Two full TV and movie grids were checked using public HBO Max metadata. Fire TV and signed-in checks are pending.
 
-[Standard APK](dist/Onibi-1.0.7-RC2.apk) · [RC2 changes and signing](docs/BUILD_1.0.7-RC2.md) · [Device checks](docs/FIRE_TV_TEST.md) · [Anime review](docs/OTAKU_AUDIT_RC2.md) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-RC3.apk) · [RC3 changes and signing](docs/BUILD_1.0.7-RC3.md) · [Device checks](docs/FIRE_TV_TEST.md) · [RC2 changes and signing](docs/BUILD_1.0.7-RC2.md) · [Anime review](docs/OTAKU_AUDIT_RC2.md) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -57,7 +57,7 @@ Onibi checks available IMDb IDs, release years, version labels and episode numbe
 
 AniList supplies the title, format, release information and episode numbers. Each sequel and part keeps its own numbering. The browser reuses visible rows for long series. It opens at the AniList position, advances through consecutive episodes completed on this device, and falls back to recent device progress when there is no list position. Episode labels are used only where the number is explicit and unambiguous.
 
-Select an episode to check your corrections, saved season and AniBridge mapping. The source picker and player show the English AniList name when available. The TV edition keeps its own title and episode numbers for providers and Trakt. A missing English name falls back to romaji.
+Select a released episode to check your saved mapping and start the usual playback flow. For the edition, mapping and source options, use **Menu → Sources and episode details**. The episode browser shows known air dates. Verified anime episodes count as watched at 90% on new saves. TV episodes and films keep their 95% threshold. The source picker and player show the English AniList name when available. The TV edition keeps its own title and episode numbers for provider matching. Anime stays separate from Trakt. A missing English name falls back to romaji.
 
 For a released episode or film, **Play** can search and start a verified match even without a TV mapping. **Choose a source** and **Find AniList sources** leave selection to you. The latter uses the AniList entry directly. Verified playback on that route saves local progress for the viewer. Unverified anime files require a manual choice and leave progress unchanged.
 
@@ -107,15 +107,15 @@ Cards show progress, watched and upcoming markers, a synopsis and a thumbnail wh
 
 ## Browsing catalogues
 
-Spotlight expands when selected and leaves room for the shelves as you move down. Use **View all** at the end of a discovery or account row to open the poster grid. Title pages have seven columns and up to seven rows. Choose **Next page** for more and **Previous page** to return.
+Spotlight expands when selected and leaves room for the shelves as you move down. Press Right through a discovery or account row to load more titles. Left from the first card reaches the last card, including **View all** on rows with a poster grid. Right from the last card wraps back. Up and Down start the destination row at its first item. Title pages have seven columns and up to seven rows. Choose **Next page** for more and **Previous page** to return.
 
-Genres, networks, providers, years, decades, languages, ratings and search use the relevant catalogue. **Browse by studio** on a matched film or series opens its studio choices. Anime also has a Studios row. Local collections can only display saved titles. Service limits, regions, account permissions and filters can affect how many titles are available.
+Genres, networks, providers, years, decades, languages, ratings and search load from their catalogues. **Providers** uses availability in the indicated US or GB market, with data from JustWatch via TMDb. **Networks** uses the broadcaster or commissioning service. The same brand can have different results in each row. **Browse by studio** on a matched film or series opens its studio choices. Anime also has a Studios row. Local collections can only display saved titles. Service limits, regions, account permissions and filters can affect how many titles are available.
 
 ## Next episode and skipping
 
-For a verified TV or anime episode with a confirmed, released successor, the player offers **Play Now**, **Play When Finished** and **Cancel Autoplay**. The prompt appears at a known outro or with 30 seconds left. With automatic playback enabled, the next episode starts after the current one finishes. Manual source selection waits for your choice. Every fifth episode asks whether you are still watching.
+For a verified TV or anime episode with a confirmed, released successor, the player offers **Play Now**, **Play When Finished** and **Cancel Autoplay**. A known outro or credits marker takes priority. Without one, the default is 30 seconds before the end for TV and up to 90 seconds for anime. Existing countdown choices are preserved. With automatic playback enabled, the next episode starts after the current one finishes. Manual source selection waits for your choice. Every fifth episode asks whether you are still watching.
 
-Use **Settings → Next episode and skipping** to change the countdown, default action or viewing check. **Skip Intro** and **Skip Outro** appear on seekable episodes with recognized timestamps. They require a press of Select. Named chapters use bytes already being played. Optional community timestamps from IntroDB and AniSkip are off by default. See [Step 6](docs/BUILD_1.0.7-step06.md) for coverage, privacy and limitations.
+Use **Settings → Next episode and skipping** to change the countdown, default action or viewing check. **Skip Intro** and **Skip Outro** appear on seekable episodes with recognized timestamps. They require a press of Select. Named chapters use bytes already being played. If enabled, community timestamps come from IntroDB or AniSkip. A resumed anime episode can reuse its validated opening interval for the same viewer, episode, file and runtime. Community intervals remain unavailable when online timing is off. See [Step 6](docs/BUILD_1.0.7-step06.md) for coverage, privacy and limitations.
 
 ## Live TV search and guide
 

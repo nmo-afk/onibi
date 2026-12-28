@@ -61,7 +61,7 @@ internal fun addEpisodeArt(rows: List<PlaybackTitle>,stills: List<PlaybackTitle>
             val title=searchText(row.title)
             if (title.isBlank() || title==searchText("Episode ${row.episode}") || title!=searchText(other.title)) return@map row
         }
-        row.copy(still=row.still ?: other.still,overview=row.overview?.takeIf { it.isNotBlank() } ?: other.overview)
+        row.copy(airDate=row.airDate ?: other.airDate,still=row.still ?: other.still,overview=row.overview?.takeIf { it.isNotBlank() } ?: other.overview)
     }
 }
 
@@ -152,7 +152,7 @@ internal class TvEpisodes(
             val percent=progress.read(t)
             val watched=t.released!=false && percent==null && (progress.decision(t) ?: (progress.finished(t) || (n to number) in history.watched))
             EpisodeLine(t.providerId,number,t.title,n,t.overview,t.still,poster,
-                percent=percent,watched=watched,upcoming=t.released==false)
+                percent=percent,watched=watched,upcoming=t.released==false,airDate=t.airDate)
         }
         val anchor=progress.nextEpisode(rows)?.providerId
         val resume=lines.firstOrNull { it.key==anchor && it.progress!=null && !it.upcoming }

@@ -20,6 +20,9 @@ internal data class TraktEntry(
 
 internal fun traktFilter(category: MediaItem): String {
     val label=category.title
+    val slug=category.tags.firstOrNull()?.takeIf {
+        category.id.substringAfter('/')==it && it.matches(Regex("[a-z0-9-]{1,100}"))
+    }
     return when (category.id.substringBefore('/').substringBefore(':')) {
         "language" -> {
             val language=java.util.Locale.getISOLanguages().firstOrNull {
@@ -27,8 +30,8 @@ internal fun traktFilter(category: MediaItem): String {
             } ?: throw ServiceError("Unknown original language.")
             "languages=$language"
         }
-        "certificate" -> "certifications="+OnibiHttp.encode(label.lowercase())
-        "genre" -> "genres="+OnibiHttp.encode(searchText(label).replace(" ","-"))
+        "certificate" -> "certifications="+OnibiHttp.encode(slug ?: label.lowercase())
+        "genre" -> "genres="+OnibiHttp.encode(slug ?: searchText(label).replace(" ","-"))
         "studio" -> {
             require(category.id.substringAfter('/').toIntOrNull()?.let { it>0 }==true)
             val slug=category.tags.firstOrNull()?.takeIf { it.matches(Regex("[a-z0-9-]+")) }
@@ -41,6 +44,8 @@ internal fun traktFilter(category: MediaItem): String {
         else -> throw ServiceError("This filter requires a metadata connection.")
     }
 }
+
+internal data class TraktTitlePage(val items: List<TraktEntry>,val more: Boolean,val numbered: Boolean)
 
 internal class NetworkUnavailable : ServiceError("Network catalogue unavailable.")
 
@@ -62,14 +67,16 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         return result
     }
 
-    private fun pageOf(reply: OnibiHttp.Response,page: Int,list: String,show: Boolean): Pair<List<TraktEntry>,Boolean> {
+    private fun pageOf(reply: OnibiHttp.Response,page: Int,list: String,show: Boolean,limit: Int=CataloguePager.SIZE): TraktTitlePage {
         if (reply.pageNumber!=null && reply.pageNumber!=page) throw ServiceError("Trakt returned the wrong page.")
         val records=JSONArray(reply.body)
-        val more=reply.pageCount?.let { page<it } ?: (records.length()>=(reply.pageLimit ?: CataloguePager.SIZE))
-        return titleRows(records,list,show) to more
+        val size=reply.pageLimit?.takeIf { it>0 } ?: limit
+        val more=reply.pageCount?.let { page<it } ?: reply.itemCount?.let { page.toLong()*size<it }
+            ?: (records.length()>=size)
+        return TraktTitlePage(titleRows(records,list,show),more,reply.pageNumber==page && (reply.pageCount!=null || reply.itemCount!=null))
     }
 
-    fun filterPage(show: Boolean,category: MediaItem,page: Int): Pair<List<TraktEntry>,Boolean> {
+    fun filterPage(show: Boolean,category: MediaItem,page: Int): TraktTitlePage {
         val filter=traktFilter(category)
         val kind=if (show) "shows" else "movies"
         return pageOf(catalogueRequest("$kind/watched/all?$filter&extended=full,images&page=$page&limit=49"),page,"filter",show)
@@ -89,7 +96,22 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         }.distinctBy { it.id }
     }
 
-    fun networkPage(name: String,page: Int): Pair<List<TraktEntry>,Boolean> {
+    fun filterDirectory(tv: Boolean,genres: Boolean): List<MediaItem> {
+        val type=if (tv) "shows" else "movies"
+        val path=(if (genres) "genres/" else "certifications/")+type
+        if (publicRequest!=null) return Directory.filters(catalogueRequest(path).body,genres)
+        return Directory.cached(app,"trakt/$path",{ Directory.filters(it,genres) }) { catalogueRequest(path).body }
+    }
+
+    fun networkDirectory(): List<String> {
+        fun read()=traktPages("networks",::catalogueRequest,Directory::networkNames)
+        if (publicRequest!=null) return read()
+        return Directory.cached(app,"trakt/networks",{ Directory.networkNames(JSONArray(it)) }) {
+            JSONArray(read()).toString()
+        }
+    }
+
+    fun networkPage(name: String,page: Int): TraktTitlePage {
         fun key(value: String)=searchText(CatalogueBrands.find(value)?.name ?: value)
         // Trakt silently ignores network_ids and returns an unfiltered popularity list.
         // The all-time chart accepts the network's display name, including spaces.
@@ -97,10 +119,10 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         val network=if (name=="ITV1") "ITV" else name
         val reply=catalogueRequest("shows/watched/all?networks=${OnibiHttp.encode(network)}&extended=full,images&page=$page&limit=49")
         if (reply.pageNumber!=null && reply.pageNumber!=page) throw NetworkUnavailable()
-        val records=JSONArray(reply.body)
-        val rows=titleRows(records,"network",true).filter { key(it.network.orEmpty())==key(name) }
-        if (page==1 && rows.isEmpty()) throw NetworkUnavailable()
-        return rows to (reply.pageCount?.let { page<it } ?: (records.length()>=(reply.pageLimit ?: 49)))
+        val batch=pageOf(reply,page,"network",true)
+        val matches=batch.items.filter { key(it.network.orEmpty())==key(name) }
+        if (page==1 && matches.isEmpty() && !batch.more && batch.items.isNotEmpty()) throw NetworkUnavailable()
+        return batch.copy(items=matches)
     }
 
     private val app = context.applicationContext
@@ -213,18 +235,16 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         }
     }
 
-    fun listPage(list: String,show: Boolean,page: Int,owner: String): Pair<List<TraktEntry>,Boolean> =
+    fun listPage(list: String,show: Boolean,page: Int,owner: String): TraktTitlePage =
         accountPage(list,show,page) { path -> response(path,expected=owner) }
 
-    internal fun accountPage(list: String,show: Boolean,page: Int,fetch: (String)->OnibiHttp.Response): Pair<List<TraktEntry>,Boolean> {
+    internal fun accountPage(list: String,show: Boolean,page: Int,fetch: (String)->OnibiHttp.Response): TraktTitlePage {
         val path=titlePath(list,show).substringBefore('?')
         // Recommendations can be returned as a limit-only list without page headers.
         // Request the larger batch once and let the wall split it into groups of 49.
         val size=if (list=="recommended") 100 else CataloguePager.SIZE
         val result=fetch("$path?extended=full,images&limit=$size&page=$page")
-        val batch=pageOf(result,page,list,show)
-        return if (list=="recommended" && result.pageCount==null && result.pageNumber==null)
-            batch.first to (JSONArray(result.body).length()>=(result.pageLimit ?: size)) else batch
+        return pageOf(result,page,list,show,size)
     }
 
     private fun titles(list: String, show: Boolean): List<TraktEntry> {
@@ -246,8 +266,11 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
             if (separate?.matches(media,show)==true) return@mapNotNull null
             val series = if (show) entry.optJSONObject("episode") else null
             val ids = media.optJSONObject("ids")
-            val imdb = ids?.optString("imdb").orEmpty()
-            if (!imdb.matches(Regex("tt[0-9]{6,12}"))) return@mapNotNull null
+            val tmdb = ids?.optInt("tmdb", 0)?.takeIf { it > 0 }
+            val imdb = ids?.optString("imdb")?.takeIf { it.matches(Regex("tt[0-9]{6,12}")) }.orEmpty()
+            // A public title can be opened and enriched by TMDb ID alone. Playback
+            // and account feeds still require an independently resolved IMDb ID.
+            if (imdb.isEmpty() && (tmdb==null || list !in setOf("filter","network") || series!=null)) return@mapNotNull null
             val showTitle = media.optString("title").takeIf(String::isNotBlank) ?: return@mapNotNull null
             val episode = series?.optInt("number", -1)?.takeIf { it > 0 }
             val season = series?.optInt("season", -1)?.takeIf { it >= 0 }
@@ -259,7 +282,6 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
                 PlaybackTitle(series?.optString("title").orEmpty().ifBlank { "Episode $episode" },
                     "$showTitle  ·  S$season E$episode", imdb, season, episode, progress, year.toIntOrNull())
             } else PlaybackTitle(showTitle, year, imdb, progressPercent = progress, releaseYear = year.toIntOrNull())
-            val tmdb = ids?.optInt("tmdb", 0)?.takeIf { it > 0 }
             if (show && !playableEpisode && list in setOf("history","progress")) return@mapNotNull null
             val stamp = instantMillis(entry.optString(if (list=="history") "watched_at" else "paused_at"))
             TraktEntry(title.copy(tmdbId=tmdb,updatedAt=stamp,released=series?.let { aired(it.optString("first_aired")) }
@@ -348,6 +370,7 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
             PlaybackTitle(info.optString("title").ifBlank { "Episode $episode" },
                 "${show.title}  ·  S$season E$episode", show.imdbId, season, episode, releaseYear = show.releaseYear,
                 tmdbId=show.tmdbId,released=aired(info.optString("first_aired")),
+                airDate=episodeDate(info.optString("first_aired")),
                 overview=(info.opt("overview") as? String)?.take(420),
                 episodeTmdbId=info.optJSONObject("ids")?.optInt("tmdb")?.takeIf { it>0 })
         }

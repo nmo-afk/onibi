@@ -176,6 +176,10 @@ internal fun isHls(url: String, hint: String?): Boolean {
 internal fun shouldSwitch(allowed: Boolean, rendered: Boolean, issue: PlaybackIssue) =
     allowed && !rendered && !issue.transient
 
+// Local records and the AniList writer must agree when leaving during anime credits.
+internal fun playbackComplete(position: Long,duration: Long,animeEpisode: Boolean=false) =
+    duration>0 && position.toDouble()/duration >= (if (animeEpisode) 0.90 else 0.95)
+
 internal fun resumePoint(position: Long, duration: Long): Float? {
     if (duration <= 0 || position < 0) return null
     val percent = 100f * position / duration

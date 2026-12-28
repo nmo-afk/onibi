@@ -182,7 +182,15 @@ internal class SettingsActivity : ServiceScreen() {
             option("next_prompt","Show the next episode",true)
             option("next_automatic","Play when finished by default",true)
             note("When off, choose Play Now or Play When Finished in the prompt. Manual source selection always waits for your choice.")
-            cycle("next_seconds","Seconds before the end without credits",listOf(10,20,30,45,60,90),30)
+            val seconds=settings.getInt("next_seconds",0)
+            val timing=if (seconds==0) "TV 30s, anime 90s" else "${seconds}s"
+            action("Without credit markers  ·  $timing","next_seconds") {
+                val next=listOf(10,20,30,45,60,90).firstOrNull { it>seconds }
+                val edit=settings.edit()
+                if (next==null) edit.remove("next_seconds") else edit.putInt("next_seconds",next)
+                edit.apply()
+                nextOptions()
+            }
             cycle("still_every","Ask if still watching after episodes",listOf(1,2,3,4,5,6,8,10,0),5)
             option("skip_controls","Show Skip Intro and Skip Outro",true)
             note("Onibi looks for named chapters in the current file. Skips only happen when you press Select.")

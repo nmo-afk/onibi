@@ -65,9 +65,14 @@ class CatalogueTest {
         assertEquals(28,CatalogueBrands.genre("Action",false))
         val abc=CatalogueBrands.networks(emptySequence()).first { it.title=="ABC" }
         assertNotNull(Artwork.address(abc.logoUrl))
-        val fallback=client.browse(true,3,category=abc,provider=CatalogueBrands.find("ABC"),useProvider=true)
+        // An unsupported network lookup must never change to a provider filter.
+        assertThrows(ServiceError::class.java) {
+            client.browse(true,3,category=abc,provider=CatalogueBrands.find("ABC"))
+        }
+        val provider=requireNotNull(CatalogueBrands.find("ABC"))
+        val availability=client.browse(true,3,category=provider.tile(false),provider=provider)
         assertTrue("watch_region=US" in urls.last() && "with_watch_providers=148" in urls.last())
-        assertTrue("JustWatch" in fallback.source)
+        assertTrue("JustWatch" in availability.source)
         assertFalse("with_networks=" in urls.last())
         val search=client.browse(true,3,"Pilot & Co.")
         assertTrue("query=Pilot" in urls.last() && "%26" in urls.last())
@@ -115,7 +120,7 @@ class CatalogueTest {
                 client.browse(tv,2,category=category("genre",name),genre=id)
                 assertTrue("with_genres=$id" in urls.last())
             }
-            for (tile in CatalogueBrands.providers) {
+            for (tile in CatalogueBrands.providerTiles(emptyList())) {
                 val brand=requireNotNull(CatalogueBrands.find(tile.title))
                 client.browse(tv,2,category=tile,provider=brand)
                 assertTrue("with_watch_providers=${brand.provider}" in urls.last())
