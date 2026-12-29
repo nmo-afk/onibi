@@ -501,7 +501,7 @@ class PreviewActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (isFinishing || !::panel.isInitialized) return
-        episodeOptions=EpisodeOptions.read(getSharedPreferences("onibi_settings",MODE_PRIVATE),animeId!=null,manualSelection)
+        episodeOptions=EpisodeOptions.read(getSharedPreferences("onibi_settings",MODE_PRIVATE),animeSession,manualSelection)
         player?.let { active ->
             // A verified, paused session still owns its exact media, track overrides and buffer.
             // Never re-prepare, seek, resolve another URL or rerun autoplay on this path.
@@ -957,10 +957,16 @@ class PreviewActivity : Activity() {
             val options=episodeOptions
             val data=episodeState
             if (!options.prompt && !options.skip) return
+            if (animeId!=null) {
+                val key=animeSkipKey
+                if (key!=null) data.restoreIntro(introStore,key,duration,options.online)
+            }
+            val segments=data.segments(duration,options.online)
+            val promptAt=segments.promptAt(duration,options.seconds,animeSession)
             if (episodeJob==null && hasWindowFocus() && (active.isPlaying || ended)) {
-                // On a late resume, prepare the successor before the 90% boundary.
+                // On a late resume, prepare the successor before the selected marker or fallback.
                 // Deliver it before waiting on an optional online timestamp request.
-                val nearPrompt=options.seconds==0 && remaining<=duration/10+30_000L
+                val nearPrompt=position>=promptAt-30_000L
                 val needNext=options.prompt && !data.lookedUp && data.choice!=EndChoice.CANCEL &&
                     (viewingMs>=10_000 || remaining<=180_000L || nearPrompt)
                 val needSegments=!needNext && options.online && !data.readOnline && !ended
@@ -975,14 +981,9 @@ class PreviewActivity : Activity() {
                 overlay.hide()
                 return
             }
-            if (animeId!=null) {
-                val key=animeSkipKey
-                if (key!=null) data.restoreIntro(introStore,key,duration,options.online)
-            }
-            val segments=data.segments(duration,options.online)
             // A seek back before the intro is a new opportunity to skip it.
             if (position<(data.dismissed?.start ?: 0L)) data.dismissed=null
-            val promptDue=position>=segments.promptAt(duration,options.seconds,animeId!=null)
+            val promptDue=position>=promptAt
             if (!promptDue && data.choice==EndChoice.DEFAULT) data.offered=false
             val next=data.following?.takeIf { promptDue && options.prompt && data.choice!=EndChoice.CANCEL && viewingMs>=1000 }
             if (next!=null && ended && options.automatic(runNumber,data.choice,data.offered)) {
@@ -990,7 +991,7 @@ class PreviewActivity : Activity() {
                 return
             }
             val skip=if (options.skip && !controlsOpen && !ended && active.isCurrentMediaItemSeekable) when {
-                segments.intro?.contains(position)==true && data.dismissed!=segments.intro -> EpisodeAction.INTRO
+                segments.intro?.canSkipIntro(position)==true && data.dismissed!=segments.intro -> EpisodeAction.INTRO
                 segments.outro?.contains(position)==true && data.dismissed!=segments.outro -> EpisodeAction.OUTRO
                 else -> null
             } else null
@@ -1080,10 +1081,10 @@ class PreviewActivity : Activity() {
         val segments=data.segments(active.duration,episodeOptions.online)
         if (action==EpisodeAction.NOW || action==EpisodeAction.FINISH) {
             if (!overlay.hasNext || active.playbackState!=Player.STATE_ENDED &&
-                active.currentPosition<segments.promptAt(active.duration,episodeOptions.seconds,animeId!=null)) return
+                active.currentPosition<segments.promptAt(active.duration,episodeOptions.seconds,animeSession)) return
         }
         val outro=segments.outro?.takeIf { it.contains(active.currentPosition) }
-        val intro=segments.intro?.takeIf { it.contains(active.currentPosition) }
+        val intro=segments.intro?.takeIf { it.canSkipIntro(active.currentPosition) }
         when (action) {
             EpisodeAction.INTRO,EpisodeAction.OUTRO -> {
                 val part=(if (action==EpisodeAction.INTRO) intro else outro) ?: return
@@ -1091,7 +1092,7 @@ class PreviewActivity : Activity() {
                 previousTime=-1
                 stats.seek()
                 data.dismissed=part
-                active.seekTo(part.end)
+                active.seekTo(if (action==EpisodeAction.INTRO) part.introTarget else part.end)
             }
             EpisodeAction.CANCEL,EpisodeAction.STAY -> {
                 if (overlay.hasNext) data.choice=EndChoice.CANCEL

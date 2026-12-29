@@ -4,6 +4,9 @@ import org.json.JSONObject
 import kotlin.math.abs
 
 internal data class Segment(val start: Long,val end: Long) {
+    // Keep the raw interval for chapter validation, resume storage and outro skips.
+    val introTarget get()=end-1_000L
+    fun canSkipIntro(position: Long) = position>=start && position<introTarget
     fun contains(position: Long) = position>=start && position<end-500
     fun valid(duration: Long,opening: Boolean): Boolean {
         if (start<0 || end<=start || end>duration+1500 || end-start !in 3_000L..600_000L) return false
@@ -23,16 +26,13 @@ internal data class EpisodeSegments(val intro: Segment?=null,val outro: Segment?
         return EpisodeSegments(start,end,creditsAt?.takeIf { it in duration*3/5 until duration })
     }
 
-    // Zero selects the default. Round up to the first millisecond at 90%.
-    // This moves the prompt only. Skip Outro still uses the actual segment.
+    // Validated closing chapters take precedence over online markers and defaults.
     fun promptAt(duration: Long,seconds: Int,anime: Boolean=false): Long {
-        if (seconds==0) {
-            val threshold=duration-duration/10
-            return minOf(threshold,outro?.start ?: threshold,creditsAt ?: threshold)
-        }
-        // Keep the existing credits-first behavior for a custom countdown.
-        return outro?.start ?: creditsAt ?:
-            (duration-minOf(duration/(if (anime) 10 else 3),seconds*1000L)).coerceAtLeast(0)
+        outro?.let { return it.start }
+        creditsAt?.let { return it }
+        // Round up to the first millisecond at 90% for anime or 95% otherwise.
+        if (seconds==0) return duration-duration/(if (anime) 10 else 20)
+        return (duration-minOf(duration/(if (anime) 10 else 3),seconds*1000L)).coerceAtLeast(0)
     }
 
     fun withFallback(other: EpisodeSegments) = EpisodeSegments(intro ?: other.intro,outro ?: other.outro,creditsAt ?: other.creditsAt)

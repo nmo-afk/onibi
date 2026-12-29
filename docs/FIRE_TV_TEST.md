@@ -1,13 +1,14 @@
 # Fire TV test plan
 
-## 1.0.7 RC6 · Next episode timing
+## 1.0.7 RC7 · Next episode timing
 
 Install [the latest Playback build](https://github.com/nmo-afk/onibi/releases/latest/download/onibi.apk) over Onibi Playback. In **Settings → Next episode and skipping**, check the timing choice. A previously selected fixed countdown stays selected.
 
-1. Select **90% or earlier credits** and use episodes with a verified successor. Check a 24-minute anime episode at 21:36 and a 45-minute TV episode at 40:30. Record the file length, the time the prompt appeared and any earlier credits marker.
-2. Resume just before and just after 90%. Confirm the prompt appears once playback and the next episode are verified. Seek back before the prompt and return. The countdown should track the remaining playback time.
-3. Test an early outro and a late one. Skip Outro should appear only during the marked interval. Pause, resume and let playback finish. Confirm autoplay waits for the end. Repeat with Play Now and Cancel Autoplay.
+1. Select **95% TV, 90% anime**. Choose episodes with a verified successor and no known credits markers. Check a 24-minute anime episode at 21:36 and a 45-minute TV episode at 42:45.
+2. Resume just before and just after the threshold for each episode. Confirm the prompt appears once playback and the next episode are verified. Seek back before the prompt and return. The countdown should track the remaining playback time.
+3. Test early and late closing chapters. Both should override the fallback and online timing. Check all four labels and move focus through the smaller prompt. Skip Outro should appear only during the marked interval. Pause, resume and let playback finish. Confirm autoplay waits for the end. Repeat with Play Now and Cancel Autoplay.
 4. Set a 30-second countdown and play a file without markers. Check the override and then return to the default.
+5. Press Skip Intro during an opening with a known end on TV and anime. A 01:40 opening should land at 01:39. Try again during the final second. The button should be gone and playback should never rewind.
 
 ## 1.0.7 RC4 · Catalogue and source checks
 

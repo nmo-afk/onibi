@@ -183,8 +183,8 @@ internal class SettingsActivity : ServiceScreen() {
             option("next_automatic","Play when finished by default",true)
             note("When off, choose Play Now or Play When Finished in the prompt. Manual source selection always waits for your choice.")
             val seconds=settings.getInt("next_seconds",0)
-            val timing=if (seconds==0) "90% or earlier credits" else "Credits or ${seconds}s left"
-            action("Next episode prompt  ·  $timing","next_seconds") {
+            val timing=if (seconds==0) "95% TV, 90% anime" else "${seconds}s left"
+            action("Without credit markers  ·  $timing","next_seconds") {
                 val next=listOf(10,20,30,45,60,90).firstOrNull { it>seconds }
                 val edit=settings.edit()
                 if (next==null) edit.remove("next_seconds") else edit.putInt("next_seconds",next)
@@ -193,7 +193,7 @@ internal class SettingsActivity : ServiceScreen() {
             }
             cycle("still_every","Ask if still watching after episodes",listOf(1,2,3,4,5,6,8,10,0),5)
             option("skip_controls","Show Skip Intro and Skip Outro",true)
-            note("Onibi looks for named chapters in the current file. Skips only happen when you press Select.")
+            note("Credits chapters take priority over community timestamps and the countdown. Skip Intro leaves the last second of the opening. Press Select to skip.")
             option("online_segments","Look up community timestamps",true)
             note("For verified episodes, sends the IMDb ID, season and episode to IntroDB, or the MyAnimeList ID, episode and runtime to AniSkip. No account tokens or stream links are sent.")
             action("Back to settings") { inNextOptions=false; showSettings() }

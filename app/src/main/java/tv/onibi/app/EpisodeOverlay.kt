@@ -78,16 +78,15 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
     private val tv=TvStyle(context)
     private val box=tv.column().apply {
         visibility=View.GONE
-        setPadding(tv.dp(16),tv.dp(12),tv.dp(16),tv.dp(12))
         background=tv.shape(0xd6100d1b.toInt(),14,0x40cfbcff)
         elevation=tv.dp(5).toFloat()
     }
-    private val kicker=tv.label("",14,tv.accent,true)
-    private val title=tv.label("",19,tv.text,true).apply {
+    private val kicker=tv.label("",13,tv.accent,true)
+    private val title=tv.label("",16,tv.text,true).apply {
         maxLines=1
         ellipsize=TextUtils.TruncateAt.END
     }
-    private val detail=tv.label("",15,tv.muted).apply {
+    private val detail=tv.label("",13,tv.muted).apply {
         maxLines=1
         ellipsize=TextUtils.TruncateAt.END
     }
@@ -100,8 +99,8 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
 
     init {
         box.addView(kicker)
-        box.addView(title,tv.wrap().apply { topMargin=tv.dp(5) })
-        box.addView(detail,tv.wrap().apply { topMargin=tv.dp(3) })
+        box.addView(title,tv.wrap().apply { topMargin=tv.dp(3) })
+        box.addView(detail,tv.wrap().apply { topMargin=tv.dp(1) })
         box.addView(actions)
         root.addView(box,FrameLayout.LayoutParams(-2,-2,Gravity.END or Gravity.TOP).apply {
             marginEnd=tv.dp(28)
@@ -151,7 +150,10 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
         showingNext=next!=null
         val params=box.layoutParams as FrameLayout.LayoutParams
         params.gravity=Gravity.END or if (showingNext) Gravity.TOP else Gravity.BOTTOM
-        params.width=if (showingNext) minOf(tv.dp(508),contextWidth()-tv.dp(56)) else -2
+        val horizontal=tv.dp(if (showingNext) 10 else 16)
+        val vertical=tv.dp(if (showingNext) 8 else 12)
+        box.setPadding(horizontal,vertical,horizontal,vertical)
+        params.width=if (showingNext) minOf(tv.dp(376),contextWidth()-tv.dp(56)) else -2
         box.layoutParams=params
         for (label in listOf(kicker,title,detail)) label.visibility=if (showingNext) View.VISIBLE else View.GONE
         actions.removeAllViews()
@@ -161,8 +163,9 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
             return
         }
         actions.layoutParams=LinearLayout.LayoutParams(if (showingNext) -1 else -2,-2).apply {
-            if (showingNext) topMargin=tv.dp(12)
+            if (showingNext) topMargin=tv.dp(8)
         }
+        val buttonHeight=tv.dp(if (showingNext) 34 else 40)
         for (action in available) {
             val button=tv.control(action.label).apply {
                 background=android.graphics.drawable.StateListDrawable().apply {
@@ -173,17 +176,22 @@ internal class EpisodeOverlay(context: Context,root: FrameLayout,private val cho
                 isFocusable=true
                 isFocusableInTouchMode=true
                 setSingleLine()
-                textSize=if (contextWidth()<tv.dp(760) || available.size>=4) 12f else 14f
+                minHeight=buttonHeight
+                if (showingNext) {
+                    setAutoSizeTextTypeUniformWithConfiguration(10,if (available.size>=4) 12 else 13,1,
+                        android.util.TypedValue.COMPLEX_UNIT_SP)
+                } else textSize=if (contextWidth()<tv.dp(760)) 12f else 14f
                 setPadding(tv.dp(if (showingNext) 3 else 18),0,tv.dp(if (showingNext) 3 else 18),0)
                 setOnClickListener { if (visible && action in buttons) choose(action) }
             }
             val weight=when (action) {
-                EpisodeAction.FINISH -> 1.65f
-                EpisodeAction.CANCEL -> 1.38f
+                EpisodeAction.FINISH -> 1.8f
+                EpisodeAction.CANCEL -> 1.48f
+                EpisodeAction.OUTRO -> 1.12f
                 else -> 1f
             }
-            actions.addView(button,LinearLayout.LayoutParams(if (showingNext) 0 else -2,tv.dp(40),
-                if (showingNext) weight else 0f).apply { if (actions.childCount>0) marginStart=tv.dp(6) })
+            actions.addView(button,LinearLayout.LayoutParams(if (showingNext) 0 else -2,buttonHeight,
+                if (showingNext) weight else 0f).apply { if (actions.childCount>0) marginStart=tv.dp(4) })
         }
         box.visibility=View.VISIBLE
         val preferred=when {

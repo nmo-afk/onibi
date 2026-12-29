@@ -1,5 +1,11 @@
 # Onibi — Changelog
 
+## 1.0.7 RC7 · 29 December 2026
+
+- Reduce the Up Next popup and keep the remote controls available when Skip Outro appears.
+- Follow a valid closing chapter first, then a verified community marker. Without either, use 95% of the runtime for TV and 90% for anime. Keep custom countdowns and wait for the episode to finish before automatic playback.
+- Leave the final second of the opening when skipping an intro on TV or anime. A late press cannot seek backward. Skip Outro and watched thresholds stay unchanged.
+
 ## 1.0.7 RC6 · 29 December 2026
 
 - Use current language codes for Yiddish, Hebrew and Indonesian even when Android lists legacy aliases first.
