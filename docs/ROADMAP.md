@@ -2,7 +2,7 @@
 
 ## 1.0.7 progress
 
-The current checkpoint is [1.0.7-RC5](BUILD_1.0.7-RC5.md), version code 10025. Build and push both signed packages to main for each step. Retain application IDs and the signing key. Increment the version code for upgrades. Owner verification on Fire TV remains pending.
+The current checkpoint is [1.0.7-RC5](BUILD_1.0.7-RC5.md), version code 10025. Maintain both signed packages for release checkpoints. Each push to main also [publishes Playback automatically](PLAYBACK_UPDATES.md) after successful checks. Retain application IDs and the signing key. Increment the version code for upgrades. Owner verification on Fire TV remains pending.
 
 Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step 11 follows Step 8. Step 11.1 addresses Live TV navigation, guide imports, logos, catalogue paging and Spotlight size. Step 12 produced RC1. RC2 incorporates the next round of owner feedback. RC3 addresses incomplete catalogues, row navigation, episode dates and anime playback feedback. RC4 addresses the catalogue audit and removes EZTV. RC5 connects to the dedicated Onibi service. Production access passed verification. Retest on Fire TV. Use the Android version code for upgrades.
 

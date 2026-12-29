@@ -1,0 +1,161 @@
+name: Publish Onibi Playback
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep the last published APK live while another one builds.
+concurrency:
+  group: onibi-playback-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'nmo-afk/onibi' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      floor: ${{ steps.version.outputs.floor }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Determine minimum update version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$last" =~ ^playback-([0-9]+)- ]] || { echo "Unexpected latest release $last"; exit 1; }
+          echo "floor=$((10#${BASH_REMATCH[1]} + 1))" >> "$GITHUB_OUTPUT"
+
+      - name: Test the metadata service
+        run: node --test backend/test/*.test.js
+
+      - name: Build and test the Fire TV variant
+        id: build
+        env:
+          FLOOR: ${{ steps.version.outputs.floor }}
+          TRAKT_ID: ${{ secrets.ONIBI_TRAKT_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$TRAKT_ID" =~ ^[A-Za-z0-9_-]{16,128}$ ]]
+          printf 'traktClientId=%s\n' "$TRAKT_ID" > .onibi-local.properties
+          unset TRAKT_ID
+          trap 'rm -f .onibi-local.properties' EXIT
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt" || ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-35"
+          fi
+          ./gradlew --no-daemon --stacktrace --max-workers=2 \
+            -Dorg.gradle.jvmargs="-Xmx4096m -Dfile.encoding=UTF-8" \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            -PonibiPlaybackVersionFloor="$FLOOR" \
+            :app:assemblePlayback :app:testPlaybackUnitTest :app:lintPlayback
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          reports = [ET.parse(file).getroot() for file in Path("app/build/test-results/testPlaybackUnitTest").glob("TEST-*.xml")]
+          count = sum(int(r.get("tests", 0)) - int(r.get("skipped", 0)) for r in reports)
+          if count < 1 or any(int(r.get(x, 0)) for r in reports for x in ("failures", "errors")):
+              raise SystemExit("A passing Playback test suite is required")
+          print(f"{count} Android tests passed")
+          PY
+          file=app/build/outputs/apk/playback/app-playback-unsigned.apk
+          test -s "$file"
+          echo "digest=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playback-unsigned
+          path: app/build/outputs/apk/playback/app-playback-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+    steps:
+      # Use a clean runner without a source checkout or any Gradle processes.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: playback-unsigned
+      - name: Verify the package and upgrade version
+        id: inspect
+        env:
+          FLOOR: ${{ needs.build.outputs.floor }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          apk=app-playback-unsigned.apk
+          [[ "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          echo "$DIGEST  $apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/aapt" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/aapt" dump badging "$apk" > manifest.txt
+          grep -F "package: name='tv.onibi.app.playback'" manifest.txt
+          grep -F 'leanback-launchable-activity:' manifest.txt
+          grep -Fx "sdkVersion:'26'" manifest.txt
+          if grep -q '^application-debuggable' manifest.txt; then exit 1; fi
+          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" manifest.txt)
+          [[ "$code" =~ ^[0-9]+$ && "$FLOOR" =~ ^[0-9]+$ ]]
+          (( code >= FLOOR && code <= 2100000000 ))
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          "$tools/zipalign" -f -p 4 "$apk" aligned.apk
+      - name: Sign and verify the existing Playback identity
+        env:
+          KEYSTORE: ${{ secrets.ONIBI_SIGNING_P12_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.ONIBI_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/onibi.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          unset KEYSTORE
+          apksigner sign --ks "$key" --ks-type PKCS12 --ks-pass env:SIGNING_PASSWORD \
+            --v4-signing-enabled false --out onibi.apk aligned.apk
+          unset SIGNING_PASSWORD
+          apksigner verify --verbose --print-certs onibi.apk > cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 5baa7cf2bc26479172635f99e82833778341fa07a3e2be45e88f2cd0d28e7940' cert.txt
+          zipalign -c -p 4 onibi.apk
+          aapt dump badging onibi.apk > signed.txt
+          cmp manifest.txt signed.txt
+      - name: Publish only after the uploaded APK matches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.inspect.outputs.code }}
+        run: |
+          set -euo pipefail
+          check_target() {
+            local head latest
+            head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+            [[ "$head" == "$GITHUB_SHA" ]] || { echo "A newer commit is on main"; exit 1; }
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            [[ "$latest" =~ ^playback-([0-9]+)- ]] && (( CODE > 10#${BASH_REMATCH[1]} )) || { echo "Refusing a duplicate or downgrade"; exit 1; }
+          }
+          check_target
+          tag="playback-$CODE-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          digest=$(sha256sum onibi.apk | cut -d' ' -f1)
+          printf 'Fire TV update for Onibi Playback (tv.onibi.app.playback). Install over your existing Playback app.\n\nVersion code %s · Commit %s\n\nSHA-256 `%s`\n' "$CODE" "$GITHUB_SHA" "$digest" > release.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Onibi Playback · $CODE" --notes-file release.md onibi.apk
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern onibi.apk --dir check
+          cmp onibi.apk check/onibi.apk
+          check_target
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest

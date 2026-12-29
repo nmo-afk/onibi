@@ -70,6 +70,19 @@ android {
     }
 }
 
+// The release workflow can raise Playback's code above the last published update.
+// Local builds and the standard app retain the version declared above.
+androidComponents {
+    val playbackFloor = providers.gradleProperty("onibiPlaybackVersionFloor").map(String::toInt)
+    onVariants(selector().withBuildType("playback")) { variant ->
+        if (playbackFloor.isPresent) {
+            val next = maxOf(requireNotNull(android.defaultConfig.versionCode), playbackFloor.get())
+            require(next in 1..2_100_000_000)
+            variant.outputs.forEach { it.versionCode.set(next) }
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
