@@ -28,7 +28,15 @@ internal fun traktFilter(category: MediaItem): String {
             val language=java.util.Locale.getISOLanguages().firstOrNull {
                 java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH).equals(label,true)
             } ?: throw ServiceError("Unknown original language.")
-            "languages=$language"
+            // Some Android versions enumerate legacy ISO aliases first. The
+            // catalogue APIs accept the current codes for these same languages.
+            val code=when (language) {
+                "ji" -> "yi"
+                "iw" -> "he"
+                "in" -> "id"
+                else -> language
+            }
+            "languages=$code"
         }
         "certificate" -> "certifications="+OnibiHttp.encode(slug ?: label.lowercase())
         "genre" -> "genres="+OnibiHttp.encode(slug ?: searchText(label).replace(" ","-"))

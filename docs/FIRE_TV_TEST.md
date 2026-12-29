@@ -1,5 +1,14 @@
 # Fire TV test plan
 
+## 1.0.7 RC6 · Next episode timing
+
+Install [the latest Playback build](https://github.com/nmo-afk/onibi/releases/latest/download/onibi.apk) over Onibi Playback. In **Settings → Next episode and skipping**, check the timing choice. A previously selected fixed countdown stays selected.
+
+1. Select **90% or earlier credits** and use episodes with a verified successor. Check a 24-minute anime episode at 21:36 and a 45-minute TV episode at 40:30. Record the file length, the time the prompt appeared and any earlier credits marker.
+2. Resume just before and just after 90%. Confirm the prompt appears once playback and the next episode are verified. Seek back before the prompt and return. The countdown should track the remaining playback time.
+3. Test an early outro and a late one. Skip Outro should appear only during the marked interval. Pause, resume and let playback finish. Confirm autoplay waits for the end. Repeat with Play Now and Cancel Autoplay.
+4. Set a 30-second countdown and play a file without markers. Check the override and then return to the default.
+
 ## 1.0.7 RC4 · Catalogue and source checks
 
 Update the installed variant in place using [Onibi-Playback-1.0.7-RC4.apk](../dist/Onibi-Playback-1.0.7-RC4.apk) or [Onibi-1.0.7-RC4.apk](../dist/Onibi-1.0.7-RC4.apk). Keep app data. Stop if prompted to uninstall.

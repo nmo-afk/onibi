@@ -23,8 +23,17 @@ internal data class EpisodeSegments(val intro: Segment?=null,val outro: Segment?
         return EpisodeSegments(start,end,creditsAt?.takeIf { it in duration*3/5 until duration })
     }
 
-    fun promptAt(duration: Long,seconds: Int,anime: Boolean=false) = outro?.start ?: creditsAt ?:
-        (duration-minOf(duration/(if (anime) 10 else 3),seconds*1000L)).coerceAtLeast(0)
+    // Zero selects the default. Round up to the first millisecond at 90%.
+    // This moves the prompt only. Skip Outro still uses the actual segment.
+    fun promptAt(duration: Long,seconds: Int,anime: Boolean=false): Long {
+        if (seconds==0) {
+            val threshold=duration-duration/10
+            return minOf(threshold,outro?.start ?: threshold,creditsAt ?: threshold)
+        }
+        // Keep the existing credits-first behavior for a custom countdown.
+        return outro?.start ?: creditsAt ?:
+            (duration-minOf(duration/(if (anime) 10 else 3),seconds*1000L)).coerceAtLeast(0)
+    }
 
     fun withFallback(other: EpisodeSegments) = EpisodeSegments(intro ?: other.intro,outro ?: other.outro,creditsAt ?: other.creditsAt)
 }

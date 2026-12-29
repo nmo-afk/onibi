@@ -137,9 +137,10 @@ internal class PlayerUiTest {
         b.recycle()
         println("LAYOUT $name ${root.width} x ${root.height} focus=$focused labels=${texts()}")
     }
-    fun start(manual:Boolean=false,run:Int=1,verified:Boolean=true,autoplay:Boolean=true,episode:Boolean=true,preload:Boolean=false) {
+    fun start(manual:Boolean=false,run:Int=1,verified:Boolean=true,autoplay:Boolean=true,episode:Boolean=true,preload:Boolean=false,anime:Boolean=false,seconds:Int=0) {
         app.getSharedPreferences("onibi_settings",0).edit().clear().apply {
             if (!autoplay) putBoolean("next_automatic",false)
+            if (seconds>0) putInt("next_seconds",seconds)
         }.commit()
         LocalProgress(app).remember(listOf(cur,after))
         val i=Intent(app,PreviewActivity::class.java)
@@ -147,7 +148,15 @@ internal class PlayerUiTest {
             .putExtra("title",if (episode) cur.title else "A movie").putExtra("subtitle",cur.subtitle)
             .putExtra("source_options",Bundle().apply { putBoolean("manual",manual) })
             .putExtra(RUN_NUMBER,run)
-        if (episode) i.copyIdentity(cur).putExtra("verified_episode",verified)
+        if (anime) {
+            i.putExtra("native_anime",51).putExtra("native_episode",8)
+                .putExtra("anime_playback",true).putExtra("verified_episode",verified)
+                .putExtra("anime_scope",AnimeProgress(app).scope)
+            i.getBundleExtra("source_options")!!.apply {
+                putInt("anime_number",8)
+                putInt("anilist_next",9)
+            }
+        } else if (episode) i.copyIdentity(cur).putExtra("verified_episode",verified)
             .putExtra("trakt_imdb",cur.imdbId).putExtra("season",1).putExtra("episode",8)
         ctrl=Robolectric.buildActivity(PreviewActivity::class.java,i).create()
         f("player").set(a,fake)
@@ -187,14 +196,20 @@ internal class PlayerUiTest {
         baseTime=SystemClock.elapsedRealtime()
         loop.idleFor(2100,TimeUnit.MILLISECONDS)
         assertTrue((f("viewingMs").get(a) as Long)>=1000)
-        at(31)
+        elapsed=false
+        pos=duration-duration/10-1
+        tick()
         (f("episodeJob").get(a) as? Future<*>)?.get(4,TimeUnit.SECONDS)
         loop.idle()
         assertTrue("metadata lookup",ep.lookedUp)
         assertEquals("S1E9",after.providerId,ep.following?.tv?.providerId)
-        assertFalse("not yet in final 30s",overlay.hasNext)
+        assertFalse("one millisecond before 90%",overlay.hasNext)
+        pos++
+        tick()
+        assertTrue("expected the next episode popup at 90%",overlay.hasNext)
+        assertFalse(ep.advanced)
         at(30)
-        assertTrue("expected the next episode popup",overlay.hasNext)
+        assertTrue("prompt remains available through the credits",overlay.hasNext)
     }
     fun end() {
         pos=duration
@@ -429,21 +444,71 @@ internal class PlayerUiTest {
 
     @Test fun actualSegmentStartDrivesBothSkipAndTheEarlyCreditsPrompt() {
         episode(preload=true)
-        ep.community=EpisodeSegments(Segment(10_000,100_000),Segment(duration-105_000,duration-15_000))
+        ep.community=EpisodeSegments(Segment(10_000,100_000),Segment(duration-300_000,duration-15_000))
         pos=12_000
         tick()
         assertTrue(texts().toString(),"Skip Intro" in texts())
         send(KEYCODE_DPAD_CENTER)
         assertEquals(100_000L,playhead)
-        at(106)
+        at(301)
         assertFalse(overlay.hasNext)
-        at(105)
-        assertTrue("Next should appear 105 seconds before the end",overlay.hasNext)
+        at(300)
+        assertTrue("Next should appear on early credits, before 90%",overlay.hasNext)
         assertTrue(playing)
     }
 
+    @Test fun animeResumedNearNinetyPercentShowsNextBeforeLateOutroWithoutSkippingIt() {
+        duration=1_440_000
+        pos=1_291_000
+        elapsed=true
+        start(anime=true)
+        ep.community=EpisodeSegments(outro=Segment(duration-30_000,duration-8_000))
+        (f("episodeJob").get(a) as? Future<*>)?.get(4,TimeUnit.SECONDS)
+        loop.idleFor(2500,TimeUnit.MILLISECONDS)
+        assertEquals(9,ep.following?.number)
+        assertFalse(overlay.hasNext)
+        at(144)
+        assertTrue(overlay.hasNext)
+        assertTrue(texts().any { it.endsWith("2:24") })
+        assertFalse("Skip Outro" in texts())
+        assertFalse(ep.advanced)
+        at(145)
+        assertFalse(overlay.hasNext)
+        at(30)
+        assertTrue(overlay.hasNext)
+        assertTrue("Skip Outro" in texts())
+        assertFalse(ep.advanced)
+        end()
+        assertTrue(ep.advanced)
+        assertEquals(1,releases)
+    }
+
+    @Test fun resumingPastNinetyPercentDoesNotWaitForTheLastThreeMinutes() {
+        duration=3_600_000
+        pos=3_300_000
+        elapsed=true
+        start()
+        (f("episodeJob").get(a) as? Future<*>)?.get(4,TimeUnit.SECONDS)
+        loop.idleFor(2500,TimeUnit.MILLISECONDS)
+        assertTrue(ep.lookedUp)
+        assertTrue(overlay.hasNext)
+        assertTrue(playing)
+        assertFalse(ep.advanced)
+    }
+
+    @Test fun explicitThirtySecondPromptIsPreserved() {
+        start(preload=true,seconds=30)
+        elapsed=true
+        baseTime=SystemClock.elapsedRealtime()
+        loop.idleFor(2100,TimeUnit.MILLISECONDS)
+        at(31)
+        assertFalse(overlay.hasNext)
+        at(30)
+        assertTrue(overlay.hasNext)
+    }
+
     @Test fun scheduledPromptFreezesOnPauseAndAdvancesAtEnd() {
-        pos=duration-36_000
+        pos=duration-duration/10-6_000
         elapsed=true
         start()
         // Deliver the Media3 events batch that follows the first-frame listener callback.
@@ -472,7 +537,7 @@ internal class PlayerUiTest {
         send(KEYCODE_MEDIA_PLAY_PAUSE)
         listener.onIsPlayingChanged(true)
         listener.onEvents(fake,Player.Events(androidx.media3.common.FlagSet.Builder().add(Player.EVENT_IS_PLAYING_CHANGED).build()))
-        loop.idleFor(29500,TimeUnit.MILLISECONDS)
+        loop.idleFor(duration/10-500,TimeUnit.MILLISECONDS)
         assertFalse(ep.advanced)
         assertTrue(overlay.hasNext)
         assertTrue(duration-playhead in 1..999)

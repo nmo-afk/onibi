@@ -64,6 +64,14 @@ internal class CatalogueRecoveryTest {
         val es=client.browse(true,1,category=tile("language/Spanish","Spanish"))
         assertTrue("with_original_language=es" in urls.last())
         assertEquals(listOf(2),es.items.map { it.tmdbId })
+        for ((label,code) in listOf("Yiddish" to "yi","Hebrew" to "he","Indonesian" to "id")) {
+            val language=tile("language/$label",label)
+            assertEquals("languages=$code",traktFilter(language))
+            for (tv in listOf(true,false)) {
+                client.browse(tv,1,category=language)
+                assertTrue("with_original_language=$code" in urls.last())
+            }
+        }
         client.browse(true,1,query="One")
         assertTrue("%2Fsearch%2Ftv" in urls.last())
         client.browse(false,1,query="One")

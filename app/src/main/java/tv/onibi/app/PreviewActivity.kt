@@ -958,9 +958,12 @@ class PreviewActivity : Activity() {
             val data=episodeState
             if (!options.prompt && !options.skip) return
             if (episodeJob==null && hasWindowFocus() && (active.isPlaying || ended)) {
+                // On a late resume, prepare the successor before the 90% boundary.
+                // Deliver it before waiting on an optional online timestamp request.
+                val nearPrompt=options.seconds==0 && remaining<=duration/10+30_000L
                 val needNext=options.prompt && !data.lookedUp && data.choice!=EndChoice.CANCEL &&
-                    (viewingMs>=10_000 || remaining<=180_000L)
-                val needSegments=options.online && !data.readOnline && !ended
+                    (viewingMs>=10_000 || remaining<=180_000L || nearPrompt)
+                val needSegments=!needNext && options.online && !data.readOnline && !ended
                 if (needNext || needSegments) lookupEpisode(active,duration,needNext,needSegments)
             }
             // Keep the countdown independent of the auto-hiding transport panel.
@@ -979,9 +982,9 @@ class PreviewActivity : Activity() {
             val segments=data.segments(duration,options.online)
             // A seek back before the intro is a new opportunity to skip it.
             if (position<(data.dismissed?.start ?: 0L)) data.dismissed=null
-            val atCredits=position>=segments.promptAt(duration,options.seconds,animeId!=null)
-            if (!atCredits && data.choice==EndChoice.DEFAULT) data.offered=false
-            val next=data.following?.takeIf { atCredits && options.prompt && data.choice!=EndChoice.CANCEL && viewingMs>=1000 }
+            val promptDue=position>=segments.promptAt(duration,options.seconds,animeId!=null)
+            if (!promptDue && data.choice==EndChoice.DEFAULT) data.offered=false
+            val next=data.following?.takeIf { promptDue && options.prompt && data.choice!=EndChoice.CANCEL && viewingMs>=1000 }
             if (next!=null && ended && options.automatic(runNumber,data.choice,data.offered)) {
                 continueEpisode(active,next)
                 return

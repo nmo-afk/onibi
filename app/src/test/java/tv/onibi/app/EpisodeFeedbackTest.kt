@@ -61,19 +61,43 @@ internal class EpisodeFeedbackTest {
         assertEquals("Upcoming",line.copy(airDate=episodeDate("unknown")).state)
     }
 
-    @Test fun creditsAndPreferencesOverrideTheEarlierAnimePromptAndTvIsUnchanged() {
+    @Test fun defaultPromptStartsAtNinetyPercentForTvAndAnime() {
         val prefs=app.getSharedPreferences("timing_fixture",0)
-        val tv=EpisodeOptions.read(prefs,false,false)
-        val anime=EpisodeOptions.read(prefs,true,false)
-        assertEquals(30,tv.seconds)
-        assertEquals(90,anime.seconds)
-        val file=1440000L
-        assertEquals(file-90000,EpisodeSegments().promptAt(file,anime.seconds,true))
-        assertEquals(file-30000,EpisodeSegments().promptAt(file,tv.seconds))
-        assertEquals(file-45000,EpisodeSegments(creditsAt=file-45000).promptAt(file,anime.seconds,true))
-        assertEquals(54000L,EpisodeSegments().promptAt(60000,anime.seconds,true))
+        for (anime in listOf(false,true)) {
+            val seconds=EpisodeOptions.read(prefs,anime,false).seconds
+            val markers=EpisodeSegments()
+            assertEquals(0,seconds)
+            assertEquals(1_296_000L,markers.promptAt(1_440_000,seconds,anime)) // 21:36 of 24:00
+            assertEquals(2_430_000L,markers.promptAt(2_700_000,seconds,anime)) // 40:30 of 45:00
+            assertEquals(3_240_000L,markers.promptAt(3_600_000,seconds,anime)) // 54:00 of 60:00
+            assertEquals(54_001L,markers.promptAt(60_001,seconds,anime))
+        }
+    }
+
+    @Test fun earlierMarkersWinButLateCreditsCannotDelayTheDefaultPromptOrMoveASkip() {
+        val file=1_440_000L
+        val late=Segment(file-30_000,file-8_000)
+        val early=Segment(file-180_000,file-30_000)
+        val segments=EpisodeSegments(outro=late).checked(file)
+        assertEquals(1_296_000L,segments.promptAt(file,0,true))
+        assertEquals(late,segments.outro)
+        assertEquals(early.start,EpisodeSegments(outro=early).promptAt(file,0))
+        assertEquals(early.start,segments.copy(creditsAt=early.start).promptAt(file,0))
+        assertEquals(1_296_000L,EpisodeSegments(creditsAt=late.start).promptAt(file,0))
+    }
+
+    @Test fun explicitCountdownStillUsesMarkersAndCanBeResetToTheDefault() {
+        val prefs=app.getSharedPreferences("timing_custom",0)
         prefs.edit().putInt("next_seconds",45).apply()
-        assertEquals(45,EpisodeOptions.read(prefs,true,false).seconds)
+        val file=1_440_000L
+        for (anime in listOf(false,true)) {
+            val seconds=EpisodeOptions.read(prefs,anime,false).seconds
+            assertEquals(45,seconds)
+            assertEquals(file-45_000,EpisodeSegments().promptAt(file,seconds,anime))
+            assertEquals(file-75_000,EpisodeSegments(creditsAt=file-75_000).promptAt(file,seconds,anime))
+        }
+        prefs.edit().remove("next_seconds").apply()
+        assertEquals(0,EpisodeOptions.read(prefs,false,false).seconds)
     }
 
     @Test fun resumeUsesOnlyAnExactIntroAndHonorsOfflineMode() {

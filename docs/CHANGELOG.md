@@ -1,5 +1,12 @@
 # Onibi — Changelog
 
+## 1.0.7 RC6 · 29 December 2026
+
+- Use current language codes for Yiddish, Hebrew and Indonesian even when Android lists legacy aliases first.
+- Show Up Next at 90% for TV and anime, or earlier when credits start sooner. Keep custom countdown choices, Skip Outro timestamps and end-of-file autoplay.
+- On a late resume, check for the following episode before requesting optional community timestamps.
+- Publish signed Playback updates to the [same download link](PLAYBACK_UPDATES.md) after the automatic checks pass.
+
 ## 1.0.7 RC5 · 29 December 2026
 
 - Switch the built-in movie and TV metadata URL to Onibi's own Vercel project. Keep direct TMDb connections and custom backend overrides available.

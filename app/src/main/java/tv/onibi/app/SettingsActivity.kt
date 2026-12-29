@@ -183,8 +183,8 @@ internal class SettingsActivity : ServiceScreen() {
             option("next_automatic","Play when finished by default",true)
             note("When off, choose Play Now or Play When Finished in the prompt. Manual source selection always waits for your choice.")
             val seconds=settings.getInt("next_seconds",0)
-            val timing=if (seconds==0) "TV 30s, anime 90s" else "${seconds}s"
-            action("Without credit markers  ·  $timing","next_seconds") {
+            val timing=if (seconds==0) "90% or earlier credits" else "Credits or ${seconds}s left"
+            action("Next episode prompt  ·  $timing","next_seconds") {
                 val next=listOf(10,20,30,45,60,90).firstOrNull { it>seconds }
                 val edit=settings.edit()
                 if (next==null) edit.remove("next_seconds") else edit.putInt("next_seconds",next)
