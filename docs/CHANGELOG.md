@@ -1,5 +1,14 @@
 # Onibi — Changelog
 
+## 1.0.7 RC4 · 29 December 2026
+
+- Remove the EZTV preset and reject results attributed to it. Keep unrelated saved index profiles on upgrade.
+- Load the network directory independently of the home timeout. Preserve each network ID, label shared names by market or ID, and include UK HBO Max and the other missing provider entries.
+- Keep the selected filters when splitting large years and decades. Check the original language, combine duplicate US rating choices and page through saved Trakt lists. Remove fixed result counts from channel searches.
+- Use the updated metadata service for network IDs, date ranges, provider directories and media-specific searches when supported. Older deployments keep the fallback paths.
+
+[Build and verification](BUILD_1.0.7-RC4.md) · [Device checks](FIRE_TV_TEST.md)
+
 ## 1.0.7 RC3 · 28 December 2026
 
 - Load the provider and network directories independently of preview titles. Refresh supported genres and ratings, expand anime tags and studios, and correct the HBO Max, Paramount+, NOW and Discovery+ availability queries.

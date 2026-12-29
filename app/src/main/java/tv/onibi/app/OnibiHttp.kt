@@ -53,6 +53,7 @@ internal object OnibiHttp {
         val maxSize = if (indexSearch) 2 * 1024 * 1024 else MAX_RESPONSE_SIZE
         var location = parseUrl(url)
         repeat(4) {
+            if (SourceSafety.blockedHost(location.host)) throw ServiceError("This source is blocked.")
             val connection = location.toURL().openConnection() as HttpURLConnection
             try {
                 group?.attach(connection)

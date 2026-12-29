@@ -16,7 +16,7 @@ internal class CatalogueProviderTest {
 
     @Test fun eachNetworkAndStudioUsesItsOwnTraktIdAndPaginationHeaders() {
         val names=CatalogueBrands.networks(emptySequence()).map { it.title }
-        fun networkKey(name: String)=OnibiHttp.encode(if (name=="ITV1") "ITV" else name)
+        fun networkKey(name: String)=OnibiHttp.encode(when(name) { "ITV1" -> "ITV"; "Prime Video" -> "Amazon"; else -> name })
         val directory=names.mapIndexed { i,name -> """{"name":"$name","ids":{"trakt":${i+10}}}""" }.joinToString(",","[","]")
         val paths=mutableListOf<String>()
         val client=TraktClient(app) { request ->

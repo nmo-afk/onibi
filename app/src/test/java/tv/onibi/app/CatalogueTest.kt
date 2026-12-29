@@ -88,10 +88,11 @@ class CatalogueTest {
     }
 
     @Test fun decadesPageAcrossYearsAndResumeAtTheExactYearAfterFailure() {
-        val years=DecadePages(2020,2022)
+        val years=DiscoverPages.decade(2020,2022)
         var failed=false
         val pager=CataloguePager {
-            years.read { year,page ->
+            years.read { page,part ->
+                val year=requireNotNull(part.year)
                 if (year==2021 && !failed) { failed=true; throw java.io.IOException() }
                 CatalogueBatch((1..15).map { title(year*100+(page-1)*15+it) },page<2,"Year")
             }

@@ -1,5 +1,15 @@
 # Fire TV test plan
 
+## 1.0.7 RC4 · Catalogue and source checks
+
+Update the installed variant in place using [Onibi-Playback-1.0.7-RC4.apk](../dist/Onibi-Playback-1.0.7-RC4.apk) or [Onibi-1.0.7-RC4.apk](../dist/Onibi-1.0.7-RC4.apk). Keep app data. Stop if prompted to uninstall.
+
+1. Open the TV network row on a fresh launch. Check Left from the first tile, Right from the last and navigation through several screen widths. Find both ABC and ABC · AU, and separate HBO Max and Max entries. A Trakt result marked “by name” may combine regions until the shared service updates.
+2. In TV Shows and Movies, open both HBO Max and HBO Max · GB under Providers. Check three 7 × 7 pages, a title and Back. The network row can have a different count.
+3. Check Spanish under Original languages, a recent year, the 2020s, a genre and a rating. Check that Not Rated appears only once. Retry a failed page and confirm that Previous page returns the same posters.
+4. Check that EZTV is absent and other saved index settings remain in place. Do not reopen any retired source.
+5. Repeat the episode and remote checks below on RC4.
+
 ## 1.0.7 RC3 · Retest on Fire TV
 
 Update the installed variant in place with [Onibi-Playback-1.0.7-RC3.apk](../dist/Onibi-Playback-1.0.7-RC3.apk) or [Onibi-1.0.7-RC3.apk](../dist/Onibi-1.0.7-RC3.apk). Keep app data. Stop if prompted to uninstall.

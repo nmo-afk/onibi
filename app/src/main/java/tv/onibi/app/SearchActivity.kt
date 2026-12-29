@@ -25,7 +25,7 @@ internal fun searchRank(term: String, title: String): Int {
     }
 }
 
-/** Scan the whole list before trimming so exact numbers on late pages still win. */
+/** Rank all matches. The UI handles pagination after ranking. */
 internal fun stationMatches(stations: List<XtreamChannel>,query: String): List<XtreamChannel> {
     val term=searchText(query)
     if (term.isEmpty()) return emptyList()
@@ -44,9 +44,9 @@ internal fun stationMatches(stations: List<XtreamChannel>,query: String): List<X
             tokens.size>1 && tokens.all { " $it " in " $text " } -> 5
             else -> continue
         }
-        if (buckets[rank].size<300) buckets[rank].add(c)
+        buckets[rank].add(c)
     }
-    return buckets.flatten().take(300)
+    return buckets.flatten()
 }
 
 internal fun android.content.Context.liveSearch(feed: String?=null,group: String?=null,label: String?=null,ids: Array<String>?=null) =

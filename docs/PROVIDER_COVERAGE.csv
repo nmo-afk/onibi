@@ -24,7 +24,7 @@ dmm,Yes,Yes,,,,Dmm Setup,No direct adapter,N/A,A separately configured Zilean in
 easynews,,,Yes,Yes,Yes,,Account search,On after setup,Separate Easynews membership. Member video search and direct playback. The account data allowance applies.,Untested
 external,,,Yes,,,,Dispatcher,N/A,Routes requests to other modules in Kodi. No additional provider.,N/A
 extto,,Yes,,,,Providers,No direct adapter,N/A,The supplied integration depends on external access cookies and a separate link lookup. No verified native route.,N/A
-eztv,Yes,Yes,,,,Pack Providers,Built-in preset,On,TV by IMDb ID,Untested
+eztv,Yes,Yes,,,,Pack Providers,Removed,Off,Blocked since RC4,Removed
 filemood,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested
 folders,,,Yes,,,,Local library,On after setup,Existing selected folder access and explicit scan.,Untested
 glodls,,Yes,,,,Providers,Single-page preset,On,"One named hash or magnet from the result page. No page traversal, scripts or challenges.",Untested

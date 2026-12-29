@@ -79,7 +79,11 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
     fun filterPage(show: Boolean,category: MediaItem,page: Int): TraktTitlePage {
         val filter=traktFilter(category)
         val kind=if (show) "shows" else "movies"
-        return pageOf(catalogueRequest("$kind/watched/all?$filter&extended=full,images&page=$page&limit=49"),page,"filter",show)
+        val result=pageOf(catalogueRequest("$kind/watched/all?$filter&extended=full,images&page=$page&limit=49"),page,"filter",show)
+        // Trakt's languages filter also includes secondary spoken languages.
+        if (!filter.startsWith("languages=")) return result
+        val code=filter.substringAfter('=')
+        return result.copy(items=result.items.filter { it.language==code })
     }
 
     fun studios(imdb: String,show: Boolean): List<MediaItem> {
@@ -103,6 +107,8 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         return Directory.cached(app,"trakt/$path",{ Directory.filters(it,genres) }) { catalogueRequest(path).body }
     }
 
+    fun networkEntries()=traktPages("networks",::catalogueRequest,NetworkDirectory::parsePage)
+
     fun networkDirectory(): List<String> {
         fun read()=traktPages("networks",::catalogueRequest,Directory::networkNames)
         if (publicRequest!=null) return read()
@@ -111,16 +117,32 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         }
     }
 
-    fun networkPage(name: String,page: Int): TraktTitlePage {
+    fun networkPage(name: String,page: Int,country: String?=null): TraktTitlePage {
         fun key(value: String)=searchText(CatalogueBrands.find(value)?.name ?: value)
         // Trakt silently ignores network_ids and returns an unfiltered popularity list.
         // The all-time chart accepts the network's display name, including spaces.
         if (name.isBlank() || name.length>160) throw NetworkUnavailable()
-        val network=if (name=="ITV1") "ITV" else name
+        val network=when (name) {
+            "ITV1" -> "ITV"
+            "Prime Video" -> "Amazon"
+            else -> name
+        }
         val reply=catalogueRequest("shows/watched/all?networks=${OnibiHttp.encode(network)}&extended=full,images&page=$page&limit=49")
         if (reply.pageNumber!=null && reply.pageNumber!=page) throw NetworkUnavailable()
         val batch=pageOf(reply,page,"network",true)
-        val matches=batch.items.filter { key(it.network.orEmpty())==key(name) }
+        // Unknown names can silently return the global all-time chart. Check the
+        // actual IDs before accepting an unusually large response as filtered.
+        if (page==1 && (reply.itemCount ?: 0)>=30_000 && batch.items.isNotEmpty()) {
+            val control=pageOf(catalogueRequest("shows/watched/all?extended=full,images&page=1&limit=49"),1,"network",true)
+            if (batch.items.map { it.title.imdbId to it.tmdbId }==control.items.map { it.title.imdbId to it.tmdbId })
+                throw NetworkUnavailable()
+        }
+        val target=key(name)
+        val matches=batch.items.filter {
+            val returned=it.network.orEmpty()
+            val label=if (country.isNullOrBlank()) returned else returned.removeSuffix(" ($country)")
+            key(label)==target
+        }
         if (page==1 && matches.isEmpty() && !batch.more && batch.items.isNotEmpty()) throw NetworkUnavailable()
         return batch.copy(items=matches)
     }
@@ -189,11 +211,13 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
     fun disconnect() = synchronized(refreshLock) { forgetSession() }
 
     fun userLists(): List<Pair<Long,String>> {
-        val array = JSONArray(get("users/me/lists?limit=50"))
-        return (0 until minOf(array.length(),50)).mapNotNull { i ->
-            val row = array.optJSONObject(i) ?: return@mapNotNull null
-            val id = row.optJSONObject("ids")?.optLong("trakt")?.takeIf { it>0 } ?: return@mapNotNull null
-            id to row.optString("name","My list").take(100)
+        val owner=connectionKey() ?: return emptyList()
+        return traktPages("users/me/lists",{ url -> response(url,expected=owner) }) { array ->
+            (0 until array.length()).mapNotNull { i ->
+                val row = array.optJSONObject(i) ?: return@mapNotNull null
+                val id = row.optJSONObject("ids")?.optLong("trakt")?.takeIf { it>0 } ?: return@mapNotNull null
+                id to row.optString("name","My list").take(100)
+            }
         }
     }
 

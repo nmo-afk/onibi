@@ -36,7 +36,7 @@ internal data class ConnectedShelves(
         }
         HomeCollections.row(name,catalogue,section)?.let { list ->
             val all=if (name==HomeCollections.RATINGS)
-                (rows[name].orEmpty()+list).distinctBy { searchText(it.title) } else list
+                (rows[name].orEmpty()+list).distinctBy { traktFilter(it) } else list
             return if (all.isEmpty()) null else row.copy(items=all)
         }
         if (name in listOf("Genres","Genres & Tags","Anime Genres")) {
@@ -147,8 +147,7 @@ internal class ConnectedShelfLoader(context: Context) {
                 })
             }
         }
-        if (public && !tmdb.usingBackend) add(Feed("Providers") { tmdb.providerDirectory(app,tv) })
-        if (tv) add(Feed("Networks") { CatalogueBrands.networks(trakt.networkDirectory().asSequence()) })
+        if (public) add(Feed("Providers") { tmdb.providerDirectory(app,tv) })
         val owner = trakt.connectionKey()
         val store = LocalProgress(app,owner)
         val progressSlot = if (tv) "In Progress Episodes" else "In Progress"
@@ -287,6 +286,15 @@ internal class ConnectedShelfLoader(context: Context) {
         val byRow = cached?.rows.orEmpty().toMutableMap()
         if (section in setOf("tv","movies") && tmdb.connected)
             byRow.putIfAbsent("Providers",if (section=="tv") tvProviders else movieProviders)
+        if (section=="tv" || section=="movies") {
+            Directory.bundledFilters(app,section=="tv").forEach { (slot,entries) ->
+                if (slot !in hidden) byRow.putIfAbsent(slot,entries)
+            }
+        }
+        if (section=="tv" && "Networks" !in hidden) {
+            byRow["Networks"]=NetworkDirectory.load(app)
+            if (!personalOnly) NetworkDirectory.refresh(app,trakt)
+        }
         val labels = cached?.labels.orEmpty().toMutableMap()
         var featured = cached?.spotlight
         var picks = cached?.featured.orEmpty()
@@ -294,20 +302,9 @@ internal class ConnectedShelfLoader(context: Context) {
         var rank = if (personalOnly) Int.MAX_VALUE else 0
         var failed = false
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(24)
-        var networkIds=byRow["Networks"].orEmpty().mapTo(hashSetOf()) { it.id }
         fun snapshot(): ConnectedShelves {
             val active = byRow.toMutableMap()
-            if (section=="tv") {
-                tvRows(active,progress,localEpisodes,finished)
-                val complete=byRow["Networks"].orEmpty()
-                val onShelves=byRow.asSequence().filter { it.key!="Networks" && it.key!="Providers" }
-                    .flatMap { it.value.asSequence() }.mapNotNull { it.network }
-                if (complete.isEmpty()) active["Networks"]=CatalogueBrands.networks(onShelves)
-                else {
-                    val extra=CatalogueBrands.networks(onShelves).filterNot { it.id in networkIds }
-                    if (extra.isNotEmpty()) active["Networks"]=complete+extra
-                }
-            }
+            if (section=="tv") tvRows(active,progress,localEpisodes,finished)
             return ConnectedShelves(featured,active,labels.toMap(),source,failed,progress,picks)
         }
         try {
@@ -315,7 +312,6 @@ internal class ConnectedShelfLoader(context: Context) {
                 for (feed in calls) {
                     val items = feed.cached?.invoke()?.takeIf { it.isNotEmpty() } ?: continue
                     byRow[feed.slot] = items
-                    if (feed.slot=="Networks") networkIds=items.mapTo(hashSetOf()) { it.id }
                     labels[feed.slot] = feed.label
                     if (featured == null) {
                         featured = items.firstOrNull { it.backdropUrl != null } ?: items.first()
@@ -347,8 +343,8 @@ internal class ConnectedShelfLoader(context: Context) {
                 if (section=="tv" && feed.slot=="Next Episodes") localEpisodes=loaded
                 val items = tvResult?.shows ?: loaded
                 if (feed.slot != SPOTLIGHT) {
-                    byRow[feed.slot] = items
-                    if (feed.slot=="Networks") networkIds=items.mapTo(hashSetOf()) { it.id }
+                    byRow[feed.slot] = if (feed.slot=="Genres" || feed.slot==HomeCollections.RATINGS)
+                        (items+byRow[feed.slot].orEmpty()).distinctBy { it.id } else items
                     labels[feed.slot] = feed.label
                 }
                 if (items.isNotEmpty() && items.first().kind!=ItemKind.CATEGORY && (featured == null || feed.spotlightPriority > rank)) {

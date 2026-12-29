@@ -2,9 +2,9 @@
 
 ## 1.0.7 progress
 
-The current checkpoint is [1.0.7-RC3](BUILD_1.0.7-RC3.md), version code 10023. Build and push both signed packages to main for each step. Retain application IDs and the signing key. Increment the version code for upgrades. Owner verification on Fire TV remains pending.
+The current checkpoint is [1.0.7-RC4](BUILD_1.0.7-RC4.md), version code 10024. Build and push both signed packages to main for each step. Retain application IDs and the signing key. Increment the version code for upgrades. Owner verification on Fire TV remains pending.
 
-Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step 11 follows Step 8. Step 11.1 addresses Live TV navigation, guide imports, logos, catalogue paging and Spotlight size. Step 12 produced RC1. RC2 incorporates the next round of owner feedback. RC3 addresses incomplete catalogues, row navigation, episode dates and anime playback feedback. Device verification remains open. Use the Android version code for upgrades.
+Steps 9 and 10 were built ahead of Steps 7 and 8. Step 7 follows Step 10.2. Step 11 follows Step 8. Step 11.1 addresses Live TV navigation, guide imports, logos, catalogue paging and Spotlight size. Step 12 produced RC1. RC2 incorporates the next round of owner feedback. RC3 addresses incomplete catalogues, row navigation, episode dates and anime playback feedback. RC4 addresses the catalogue audit and removes EZTV. Verify the shared metadata deployment and retest on Fire TV. Use the Android version code for upgrades.
 
 1. **Built, testing pending.** TorBox first for manual source selection and autoplay. Keep the separate direct library route.
 2. **Built, testing pending.** Season pack continuity, consistent quality and size ordering, compact provider rows and bounded fallback. Prefer an exact working pack, then TorBox, then other providers. Prefer compatible 4K within each tier. Never warm streams or retry a paused account.

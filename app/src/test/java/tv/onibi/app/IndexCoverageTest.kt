@@ -18,6 +18,39 @@ class IndexCoverageTest {
     private val title = "Example.2021.S01E01.1080p"
     private val file = "$title.mkv"
 
+    @Test fun retiredIndexDoesNotInvalidateOtherSavedSettings() {
+        assertFalse(IndexFormat.values().any { it.name=="EZTV" })
+        val safe=IndexProfile(IndexFormat.ZILEAN,address="https://index.example.org").encode()
+        val old="""[{"type":"EZTV","id":"index/eztv"},$safe,
+            {"type":"RSS","id":"other","address":"https://sub.eztvx.to/feed?q={query}"}]"""
+        assertEquals(IndexFormat.ZILEAN,IndexProfiles.decode(old).single().format)
+        assertTrue(SourceSafety.blockedHost("WWW.EZTV.re."))
+        assertFalse(SourceSafety.blockedHost("noteztv.example.org"))
+        assertThrows(ServiceError::class.java) {
+            IndexProfile(IndexFormat.ZILEAN,address="https://eztvx.to").validate()
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            IndexProfiles.decode("""[{"type":"UNKNOWN","id":"other","address":"https://index.example.org"}]""")
+        }
+    }
+
+    @Test fun externalResultsExcludeRetiredSourcesArchivesAndExecutablesBeforeRanking() {
+        val body="""[{"title":"$title","infoHash":"$hash","indexer":"EZTV"},
+            {"title":"$title","infoHash":"$hash","source":"feed.eztvx.to"},
+            {"title":"$title.zip","infoHash":"$hash"},
+            {"title":"$title","infoHash":"$second","indexer":"Other"}]"""
+        assertEquals("magnet:?xt=urn:btih:$second",
+            IndexResults.read(IndexProfile(IndexFormat.PROWLARR),tv,body).single().magnet)
+        val offers=StreamSources.parse("Example","""{"streams":[
+            {"name":"EZTV","title":"$title","infoHash":"$hash"},
+            {"title":"$title","url":"https://example.org/test%2EZIP?key=1"},
+            {"title":"$title","url":"https://example.org/file","behaviorHints":{"filename":"film.mkv.lnk"}},
+            {"title":"$title","url":"https://example.org/file","filename":"movie.EXE"},
+            {"title":"$title","url":"https://example.org/film.mkv"}]}""")
+        assertEquals("https://example.org/film.mkv",offers.single().url)
+        assertTrue(SourceSafety.blockedMagnet("magnet:?xt=urn:btih:$hash&dn=Example%2Ezip"))
+    }
+
     @Test fun upgradeStartsOnButLaterChoicesStick() {
         val app = RuntimeEnvironment.getApplication()
         val prefs = app.getSharedPreferences("discovery_sources",0)

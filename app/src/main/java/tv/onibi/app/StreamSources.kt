@@ -248,6 +248,10 @@ internal class StreamSources(
             val choices = (0 until minOf(streams.length(), 60)).mapNotNull { index ->
                 val item = streams.optJSONObject(index) ?: return@mapNotNull null
                 val raw = item.optString("url").takeIf { !it.equals("null", true) }.orEmpty()
+                if (SourceSafety.blocked(provider,item.optString("name"),item.optString("title"),item.optString("description"),
+                        item.optString("filename"),item.optJSONObject("behaviorHints")?.optString("filename").orEmpty(),
+                        item.optString("indexer"),item.optString("source"),item.optString("provider")) ||
+                    SourceSafety.blockedUrl(raw) || SourceSafety.blockedMagnet(raw)) return@mapNotNull null
                 val uri = runCatching { OnibiHttp.parseUrl(raw) }.getOrNull()
                 val direct = uri?.takeIf { it.scheme=="https" && !it.host.trimEnd('.').equals("api.torbox.app",true) }?.toString()
                 val magnet = raw.takeIf { it.matches(magnetPrefix) } ?: item.optString("infoHash")

@@ -53,15 +53,16 @@ internal object CatalogueBrands {
         Brand("Sky Atlantic",29,1063,"GB","/fBHHXKC34ffxAsQvDe0ZJbvmTEQ.jpg"),
         Brand("Showtime",37,67,"US","/4kL33LoKd99YFIaSOoOPMQOSw1A.jpg"),
         Brand("History",155,65,"US","/m6pLJ0l6MQJiKg1yxEs1holRSiq.jpg"),
-        Brand("Freeform",211,null,"US","/rgpmwMkXqFYch9cway9qWMw0uXu.jpg"),
+        Brand("Freeform",211,1267,"US","/rgpmwMkXqFYch9cway9qWMw0uXu.jpg"),
         Brand("Syfy",215,77,"US","/f7iqKjWYdVoYVIvKP3nboULcrM2.jpg"),
         Brand("USA Network",322,30,"US","/ldU2RCgdvkcSEBWWbttCpVO450z.jpg"),
         Brand("TNT",363,41,"US","/gJnQ40Z6T7HyY6fbmmI6qKE0zmK.jpg"),
         Brand("Bravo",365,74,"US","/cezAIHmsUVvgAahfCR7J0z30y1N.jpg"),
-        Brand("Food Network",366,null,"US","/auXCWejtQmZL7DplgokLXYq73Ed.jpg"),
-        Brand("BBC America",397,null,"US","/ukSXbR5qFjO2qCHpc6ZhcGPSjTJ.jpg"),
-        Brand("Paramount Network",418,null,"US","/hG3NOo8CJJTq7CQMj44kLFHoWOi.jpg")
+        Brand("Food Network",366,143,"US","/auXCWejtQmZL7DplgokLXYq73Ed.jpg"),
+        Brand("BBC America",397,493,"US","/ukSXbR5qFjO2qCHpc6ZhcGPSjTJ.jpg"),
+        Brand("Paramount Network",418,2076,"US","/hG3NOo8CJJTq7CQMj44kLFHoWOi.jpg")
     )
+    val pinnedNetworks=(broadcast+featured).filter { it.network!=null }
     private val entries=featured+broadcast
     private fun key(s: String)=searchText(s.replace("+"," plus "))
     private val aliases=mapOf("amazon prime video" to "prime video","amazon" to "prime video","disney" to "disney plus",

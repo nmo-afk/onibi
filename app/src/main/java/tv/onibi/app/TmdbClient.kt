@@ -238,10 +238,29 @@ internal class TmdbClient(
         }
     }
 
+    // Old proxies silently ignore unknown filters. Probe once per session and retry
+    // transient failures later. Never trust an unfiltered chart as a network.
+    @Volatile private var catalogueVersion=0
+    @Volatile private var checkAgain=0L
+    @Synchronized fun supportsFilters(): Boolean {
+        if (savedToken) return true
+        if (backend==null) return false
+        if (catalogueVersion>=1) return true
+        if (System.currentTimeMillis()<checkAgain) return false
+        catalogueVersion=try { get(null,"/onibi/catalogue")?.optInt("version") ?: 0 }
+        catch (e: java.io.IOException) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            0
+        }
+        checkAgain=System.currentTimeMillis()+300_000
+        return catalogueVersion>=1
+    }
+
     fun providerDirectory(context: Context,tv: Boolean): List<MediaItem> {
-        val token=currentToken() ?: return Directory.bundled(context,tv)
+        val token=currentToken()
+        if (token==null && !supportsFilters()) return Directory.bundled(context,tv)
         val kind=if (tv) "tv" else "movie"
-        return Directory.cached(context,"providers/$kind",{ Directory.parseProviders(JSONObject(it)) }) {
+        return Directory.cached(context,"providers/$kind",{ Directory.parseProviders(JSONObject(it),context,tv) }) {
             val result=get(token,"/watch/providers/$kind") ?: throw ServiceError("No provider directory.")
             if (token!=currentToken()) throw InterruptedException()
             result.toString()
@@ -249,17 +268,19 @@ internal class TmdbClient(
     }
 
     fun browse(tv: Boolean,page: Int,query: String?=null,category: MediaItem?=null,
-               provider: Brand?=null,genre: Int?=null,discoverYear: Int?=null): CatalogueBatch {
+               provider: Brand?=null,genre: Int?=null,discoverYear: Int?=null,
+               window: DiscoverWindow=DiscoverWindow(discoverYear)): CatalogueBatch {
         require(page in 1..500)
         val token=currentToken()
         val connection=token?.let(::keyFor) ?: backendKey ?: throw ServiceError("Connect TMDb first.")
         val type=if (tv) "tv" else "movie"
         val params=mutableListOf("page=$page")
         var source="TMDb"
+        var language: String?=null
         val path=if (query!=null) {
             require(query.isNotBlank() && query.length<=200)
             params+="query="+OnibiHttp.encode(query.trim())
-            if (token==null) "/search/multi" else "/search/$type"
+            if (supportsFilters()) "/search/$type" else "/search/multi"
         } else if (category?.id?.startsWith("related/")==true && category.tmdbId!=null) {
             "/$type/${category.tmdbId}/recommendations"
         } else if (category?.id=="chart/trending") {
@@ -270,26 +291,23 @@ internal class TmdbClient(
             var sort="popularity.desc"
             when {
                 genre!=null -> params+="with_genres=$genre"
-                field=="network" && token!=null && provider?.network!=null ->
+                field=="network" && tv && provider?.network!=null && supportsFilters() ->
                     params+="with_networks=${provider.network}"
                 field=="provider" && provider!=null -> {
                     params+="with_watch_providers="+OnibiHttp.encode(provider.providerIds.joinToString("|"))
                     params+="watch_region=${provider.region}"
                     source="JustWatch via TMDb · ${provider.name} · ${provider.region}"
                 }
-                field=="year" -> {
-                    val year=requireNotNull(item.title.toIntOrNull()?.takeIf { it in 1800..2200 })
-                    params+=if (tv) "first_air_date_year=$year" else "primary_release_year=$year"
-                }
+                field=="year" || field=="decade" -> require(window.year!=null || item.title.toIntOrNull()!=null)
                 field=="chart" && item.id=="chart/popular" -> Unit
                 field=="sort" -> sort=when(item.id) {
                     "sort/year" -> if (tv) "first_air_date.desc" else "primary_release_date.desc"
                     "sort/rating" -> "vote_average.desc"
                     else -> if (tv) "name.asc" else "title.asc"
                 }
-                field=="language" && token!=null -> {
-                    val iso=java.util.Locale.getISOLanguages().first { java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH)==item.title }
-                    params+="with_original_language=$iso"
+                field=="language" && supportsFilters() -> {
+                    language=traktFilter(item).substringAfter('=')
+                    params+="with_original_language=$language"
                 }
                 field=="certificate" && token!=null -> {
                     params+="certification_country=US"
@@ -297,23 +315,35 @@ internal class TmdbClient(
                 }
                 else -> throw ServiceError("This collection uses your saved shelves.")
             }
-            if (discoverYear!=null) {
-                require(field!="year" && discoverYear in 1800..2200)
-                params+=if (tv) "first_air_date_year=$discoverYear" else "primary_release_year=$discoverYear"
+            val year=window.year ?: item.title.toIntOrNull()?.takeIf { field=="year" }
+            if (year!=null) {
+                require(year in 1800..2200)
+                if (window.start!=null && window.end!=null) {
+                    require(supportsFilters() && window.start.year==year && window.end.year==year)
+                    val date=if (tv) "first_air_date" else "primary_release_date"
+                    params+="$date.gte=${window.start}"
+                    params+="$date.lte=${window.end}"
+                } else params+=if (tv) "first_air_date_year=$year" else "primary_release_year=$year"
             }
+            window.minRuntime?.let { params+="with_runtime.gte=$it" }
+            window.maxRuntime?.let { params+="with_runtime.lte=$it" }
+            if (window.reverse) sort=if (sort.endsWith(".desc")) sort.removeSuffix(".desc")+".asc"
+                else sort.removeSuffix(".asc")+".desc"
             params+="sort_by=$sort"
             "/discover/$type"
         }
         val encoded=params.joinToString("&")
-        val body=(if (token==null && query!=null) mixedPage(query,page,encoded) else get(token,path,encoded))
+        val body=(if (path=="/search/multi") mixedPage(requireNotNull(query),page,encoded) else get(token,path,encoded))
             ?: throw ServiceError("Catalogue unavailable.")
         if (body.optInt("page",page)!=page) throw ServiceError("The catalogue returned the wrong page.")
         val data=body.optJSONArray("results") ?: throw ServiceError("Incomplete results.")
-        val list=parseDiscovery(data,images(token,connection),tv).map { discoveryItem(it,tv) }
+        val list=parseDiscovery(data,images(token,connection),tv)
+            .filter { language==null || it.language==language }.map { discoveryItem(it,tv) }
         if (token!=currentToken()) throw InterruptedException()
         val total=body.optInt("total_pages",if (data.length()>=20) page+1 else page)
         return CatalogueBatch(list,page<minOf(500,total),source,numbered=body.has("page") && body.has("total_pages"),
-            overflow=page==500 && total>500 && path.startsWith("/discover/"))
+            overflow=page==500 && total>500 && path.startsWith("/discover/"),
+            oversized=total>500 && path.startsWith("/discover/"))
     }
 
     fun search(query: String, isTv: Boolean): List<TmdbTitle> {

@@ -27,7 +27,6 @@ internal enum class IndexFormat(val label: String, val root: String = "", val an
     NEKOBT("NekoBT","https://nekobt.to",true),
     TSUKIHIME("Tsukihime","https://api.tsukihime.org",true),
     SUBSPLEASE("SubsPlease","https://subsplease.org",true),
-    EZTV("EZTV","https://eztvx.to"),
     YTS("YTS","https://yts.mx"),
     CSV("Torrents.csv","https://torrents-csv.com"),
     TORRENTDOWNLOADS("TorrentDownloads","https://www.torrentdownloads.pro"),
@@ -70,7 +69,6 @@ internal enum class IndexFormat(val label: String, val root: String = "", val an
     val page get() = this in listOf(BITLORD,BITSEARCH,KNABEN,BITTORRENTED,BITCQ,GLODLS,RUTOR,TORRENTKITTY,ZEROMAG,KICKASS,BTDIG,FILEMOOD,MAGNETDL,TORRENTDOWNLOAD,LIMETORRENTS)
     fun accepts(category: VideoCategory) = when {
         animeOnly -> category==VideoCategory.ANIME
-        this==EZTV -> category==VideoCategory.TV
         this==YTS || this==ZOOQLE -> category==VideoCategory.MOVIES
         else -> true
     }
@@ -90,7 +88,6 @@ internal enum class IndexFormat(val label: String, val root: String = "", val an
             page -> "Reads named hashes and magnets from one search page. No scripts, second pages, file downloads or sign-in challenges are followed."
             streams -> "Searches the public stream interface by IMDb ID and episode. Only torrent metadata is used here. For direct streams install your own compatible manifest."
             animeOnly -> "Searches the English or romaji title and checks the AniList number. Title-only listings require manual selection. A cached file must match the episode."
-            this==EZTV -> "Searches for TV episodes by series IMDb ID."
             this==YTS -> "Searches the movie catalogue by IMDb ID."
             else -> "Searches the release index by title."
         }
@@ -110,6 +107,7 @@ internal class IndexProfile(
         if (address.isBlank() || address.length>4096) throw ServiceError("Enter the HTTPS address of your index.")
         val uri = OnibiHttp.parseUrl(address.replace("{query}","sample"))
         val host = uri.host.trimEnd('.').lowercase()
+        if (SourceSafety.blockedHost(host) || SourceSafety.blocked(label)) throw ServiceError("This source is blocked.")
         if (uri.scheme!="https" || uri.port==0 || host=="torbox.app" || host.endsWith(".torbox.app") ||
             host.isBlank() || '\\' in address)
             throw ServiceError("Use a trusted HTTPS index address outside TorBox.")
@@ -180,7 +178,6 @@ internal class IndexProfile(
             IndexFormat.NEKOBT -> "$base/api/v1/torrents/search?query=$name"
             IndexFormat.TSUKIHIME -> "$base/v1/search/torrents?q=$name&limit=60"
             IndexFormat.SUBSPLEASE -> "$base/api/?f=search&tz=UTC&s=$name"
-            IndexFormat.EZTV -> "$base/api/get-torrents?limit=100&page=1&imdb_id=${imdbId().removePrefix("tt")}"
             IndexFormat.YTS -> "$base/api/v2/list_movies.json?query_term=${imdbId()}"
             IndexFormat.CSV -> "$base/service/search?size=50&q=$query"
             IndexFormat.TORRENTDOWNLOADS -> "$base/rss.xml?new=1&type=search&cid=${if (t.series) 8 else 4}&search=$query"
@@ -253,11 +250,22 @@ internal class IndexProfiles(app: Context) {
     fun read(): List<IndexProfile> {
         val text = secrets.read(key) ?: if (prefs.contains(key))
             throw ServiceError("Unable to read saved index settings.") else return emptyList()
-        val values = JSONArray(text)
-        return (0 until values.length()).map { i ->
-            val item = values.getJSONObject(i)
-            IndexProfile(IndexFormat.valueOf(item.getString("type")),item.getString("id"),item.getString("label"),
-                item.getString("address"),item.getString("token"),true).also { it.validate() }
+        return decode(text)
+    }
+
+    companion object {
+        private val lock = Any()
+
+        internal fun decode(text: String): List<IndexProfile> {
+            val values = JSONArray(text)
+            return (0 until values.length()).mapNotNull { i ->
+                val item = values.getJSONObject(i)
+                if (item.optString("type").equals("EZTV",true) || item.optString("id").equals("index/eztv",true) ||
+                    SourceSafety.blockedUrl(item.optString("address").replace("{query}","sample")) ||
+                    SourceSafety.blocked(item.optString("label"))) return@mapNotNull null
+                IndexProfile(IndexFormat.valueOf(item.getString("type")),item.getString("id"),item.getString("label"),
+                    item.getString("address"),item.getString("token"),true).also { it.validate() }
+            }
         }
     }
 
@@ -311,5 +319,4 @@ internal class IndexProfiles(app: Context) {
         rest.forEach { rows.put(it.encode()) }
         secrets.write(key,rows.toString())
     }
-    companion object { private val lock = Any() }
 }

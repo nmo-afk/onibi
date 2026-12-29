@@ -15,7 +15,9 @@ internal object Directory {
         return Brand(name.trim(),id,null,region,icon.takeIf(logo::matches).orEmpty())
     }
 
-    fun bundled(context: Context,tv: Boolean): List<MediaItem> {
+    fun bundled(context: Context,tv: Boolean)=CatalogueBrands.providerTiles(bundledBrands(context,tv))
+
+    private fun bundledBrands(context: Context,tv: Boolean): List<Brand> {
         val format=if (tv) 't' else 'm'
         val rows=context.resources.openRawResource(R.raw.provider_directory).bufferedReader().useLines { lines ->
             lines.mapNotNull { line ->
@@ -24,10 +26,10 @@ internal object Directory {
                 brand(fields[2],fields[1].toIntOrNull() ?: 0,fields[0],fields[3])
             }.toList()
         }
-        return CatalogueBrands.providerTiles(rows)
+        return rows
     }
 
-    fun parseProviders(data: JSONObject): List<MediaItem> {
+    fun parseProviders(data: JSONObject,context: Context?=null,tv: Boolean=true): List<MediaItem> {
         val array=data.getJSONArray("results")
         val brands=buildList {
             for (index in 0 until array.length()) {
@@ -40,7 +42,15 @@ internal object Directory {
             }
         }
         if (brands.isEmpty()) throw ServiceError("No regional providers available.")
-        return CatalogueBrands.providerTiles(brands)
+        // Some plans only appear in per-title availability, even in a fresh directory.
+        return CatalogueBrands.providerTiles(brands+if (context!=null) bundledBrands(context,tv) else emptyList())
+    }
+
+    fun bundledFilters(context: Context,tv: Boolean): Map<String,List<MediaItem>> {
+        val raw=context.resources.openRawResource(R.raw.catalogue_filters).bufferedReader().use { it.readText() }
+        val data=JSONObject(raw).getJSONObject(if (tv) "tv" else "movie")
+        return mapOf("Genres" to filters(data.getJSONArray("genres").toString(),true),
+            HomeCollections.RATINGS to filters(data.getJSONObject("ratings").toString(),false))
     }
 
     fun filters(body: String,genres: Boolean): List<MediaItem> {

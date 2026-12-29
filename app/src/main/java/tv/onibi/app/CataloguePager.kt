@@ -2,7 +2,8 @@ package tv.onibi.app
 
 /** Provider pages, filtered search pages and the 7 x 7 screen have different boundaries. */
 internal data class CatalogueBatch(val items: List<MediaItem>,val more: Boolean,val source: String,
-                                   val numbered: Boolean=false,val overflow: Boolean=false)
+                                   val numbered: Boolean=false,val overflow: Boolean=false,
+                                   val oversized: Boolean=false)
 internal data class PosterPage(val index: Int,val items: List<MediaItem>,val more: Boolean,val source: String,
                               val retry: Boolean=false,val sparse: Boolean=false)
 
@@ -84,39 +85,72 @@ internal fun MediaRow.withCatalogue(section: String,slot: String,label: String?)
     return copy(items=items+link)
 }
 
-/** TMDb only accepts pages 1..500 of one discover query, even when it reports
- * more. Preserve the original ordering up to that boundary, then keep the
- * provider/genre/etc. filter and narrow by year. The outer pager deduplicates
- * the overlap. Advance the cursor only after a successful response. */
-internal class DiscoverPages(currentYear: Int=java.time.LocalDate.now().year) {
-    private var year: Int?=null
-    private val newest=currentYear+1
-    private var page=1
-    fun read(fetch: (Int,Int?)->CatalogueBatch): CatalogueBatch {
-        val part=year
-        val block=fetch(page,part)
-        when {
-            block.more -> page++
-            part!=null -> { year=part-1; page=1 }
-            block.overflow -> { year=newest; page=1 }
-            else -> return block
+/** A discover query is capped at 500 service pages. Split only overflowing
+ * partitions and keep all the selection's other filters on every child. */
+internal data class DiscoverWindow(val year: Int?=null,
+    val start: java.time.LocalDate?=null,val end: java.time.LocalDate?=null,
+    val minRuntime: Int?=null,val maxRuntime: Int?=null,val reverse: Boolean=false) {
+
+    fun split(dates: Boolean): List<DiscoverWindow> {
+        val y=year ?: return emptyList()
+        if (minRuntime==null && dates) {
+            val from=start ?: java.time.LocalDate.of(y,1,1)
+            val to=end ?: java.time.LocalDate.of(y,12,31)
+            if (from<to) {
+                val mid=from.plusDays((to.toEpochDay()-from.toEpochDay())/2)
+                return listOf(copy(start=from,end=mid),copy(start=mid.plusDays(1),end=to))
+            }
         }
-        return block.copy(more=year?.let { it>=1870 } ?: true,numbered=block.numbered || part!=null,
-            source=if (part==null) block.source else "${block.source} · $part")
+        // Older shared backends understand runtime but silently discard date ranges.
+        // Include zero (unknown runtime) and keep the last interval open-ended.
+        if (minRuntime==null) return listOf(copy(minRuntime=0,maxRuntime=0),
+            copy(minRuntime=1,maxRuntime=29),copy(minRuntime=30,maxRuntime=89),copy(minRuntime=90))
+        val high=maxRuntime ?: 1440
+        if (minRuntime>=high) return emptyList()
+        val mid=(minRuntime+high)/2
+        return listOf(copy(maxRuntime=mid),copy(minRuntime=mid+1))
     }
 }
 
-/** Exhaust each supported year query before moving to the next. Never send a date range
- * that the shared metadata backend will silently discard. */
-internal class DecadePages(first: Int,current: Int=java.time.LocalDate.now().year) {
-    private val oldest=first
-    private var year=minOf(first+9,current)
+internal class DiscoverPages(private val currentYear: Int=java.time.LocalDate.now().year,
+                             years: IntProgression?=null,private val dates: ()->Boolean={ false }) {
+    private val pending=ArrayDeque<DiscoverWindow>()
     private var page=1
-    init { require(first in 1800..current) }
-    fun read(fetch: (Int,Int)->CatalogueBatch): CatalogueBatch {
-        val result=fetch(year,page)
-        if (result.more) page++ else { year--; page=1 }
-        return result.copy(more=year>=oldest,numbered=true)
+    private var limited=false
+    init {
+        if (years==null) pending.add(DiscoverWindow())
+        else for (year in years) pending.add(DiscoverWindow(year))
+    }
+
+    fun read(fetch: (Int,DiscoverWindow)->CatalogueBatch): CatalogueBatch {
+        val part=pending.first()
+        val result=fetch(page,part)
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        // Don't scan ten thousand titles and then repeat nearly all of them for a
+        // year known to be too big. The poster pager removes first-page overlap.
+        val split=if (part.year!=null && !part.reverse &&
+            (result.overflow || (page==1 && result.oversized))) part.split(dates()) else emptyList()
+        if (result.more && split.isEmpty()) page++
+        else {
+            pending.removeFirst()
+            page=1
+            when {
+                split.isNotEmpty() -> split.asReversed().forEach { pending.addFirst(it) }
+                result.overflow && part.year==null ->
+                    for (year in currentYear+1 downTo 1870) pending.add(DiscoverWindow(year))
+                result.overflow && !part.reverse -> pending.addFirst(part.copy(reverse=true))
+                result.overflow -> limited=true
+            }
+        }
+        val label=if (limited) " · Source limit reached" else part.year?.let { " · $it" }.orEmpty()
+        return result.copy(more=pending.isNotEmpty(),numbered=result.numbered || part.year!=null,source=result.source+label)
+    }
+
+    companion object {
+        fun decade(first: Int,current: Int=java.time.LocalDate.now().year,dates: ()->Boolean={ false }): DiscoverPages {
+            require(first in 1800..current)
+            return DiscoverPages(current,minOf(first+9,current) downTo first,dates)
+        }
     }
 }
 
@@ -141,7 +175,11 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
     val anime=section.startsWith("anime-")
     val kind=category?.id.orEmpty().substringBefore('/').substringBefore(':')
     val tag=if (kind=="chart") requireNotNull(category).id.substringAfter('/') else category?.title.orEmpty()
-    val brand=if (kind=="provider" && category!=null) CatalogueBrands.provider(category) else CatalogueBrands.find(tag)
+    val brand=when {
+        kind=="network" && category!=null -> NetworkDirectory.brand(category)
+        kind=="provider" && category!=null -> CatalogueBrands.provider(category)
+        else -> CatalogueBrands.find(tag)
+    }
     val genre=if (kind=="genre" && category?.id?.startsWith("genre/")!=true) CatalogueBrands.genre(tag,tv) else null
     val metadata=metadataConnection
     val owner=connectionKey(section)
@@ -153,9 +191,17 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
     if (query==null && kind !in setOf("related","genre","tag","directory","chart","calendar","network","provider","decade","year","studio","sort","language","certificate"))
         return CataloguePager.local(local)
     if (query!=null && !anime && metadata==null) return CataloguePager.local(local)
-    val decade=if (kind=="decade" && !anime && metadata!=null) DecadePages(tag.removeSuffix("s").toInt()) else null
-    val discover=if (query==null && !anime && metadata!=null && (kind in setOf("provider","network","genre","language","certificate","sort")
-        || category?.id=="chart/popular")) DiscoverPages() else null
+    // These checks can perform I/O. Resolve them on the page worker and keep the
+    // same routing decision for the whole life of this pager.
+    val filtered by lazy { metadata!=null && tmdb.supportsFilters() }
+    val discover=when {
+        query!=null || anime || metadata==null -> null
+        kind=="decade" -> DiscoverPages.decade(tag.removeSuffix("s").toInt()) { filtered }
+        kind=="year" -> DiscoverPages(years=tag.toInt()..tag.toInt()) { filtered }
+        kind in setOf("provider","network","genre","language","certificate","sort") ||
+            category?.id=="chart/popular" -> DiscoverPages { filtered }
+        else -> null
+    }
     val startsAt=epochNow()
     return CataloguePager { n ->
         if (connectionKey(section)!=owner) throw ServiceError("The connection changed. Open this list again.")
@@ -164,21 +210,19 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
                 anime && category?.id=="directory/studios" -> aniList.studios(n)
                 anime && kind=="calendar" -> aniList.airing(n,startsAt,::media)
                 anime -> aniList.browse(n,query,tag,kind=="genre",::media,category)
-                decade!=null -> decade.read { year,page ->
-                    tmdb.browse(tv,page,category=requireNotNull(category).copy(id="year/$year",title=year.toString()))
-                }
-                kind=="network" && (metadata==null || tmdb.usingBackend || brand?.network==null) -> {
-                    val (items,more,numbered)=trakt.networkPage(tag,n)
-                    CatalogueBatch(items.map(::media),more,"Trakt · $tag",numbered)
+                kind=="network" && (brand?.network==null || !filtered) -> {
+                    val name=category?.network ?: tag
+                    val (items,more,numbered)=trakt.networkPage(name,n,brand?.region)
+                    CatalogueBatch(items.map(::media),more,"Trakt · $name (by name)",numbered)
                 }
                 kind=="studio" || kind=="genre" && genre==null ||
-                    (kind in setOf("certificate","language") && (tmdb.usingBackend || tv && kind=="certificate")) ||
-                    metadata==null -> {
+                    (kind=="certificate" && (tmdb.usingBackend || tv)) ||
+                    (kind=="language" && !filtered) || metadata==null -> {
                     val (items,more,numbered)=trakt.filterPage(tv,requireNotNull(category),n)
                     CatalogueBatch(items.map(::media),more,"Trakt · $tag",numbered)
                 }
-                discover!=null -> discover.read { page,year ->
-                    tmdb.browse(tv,page,category=category,provider=brand,genre=genre,discoverYear=year)
+                discover!=null -> discover.read { page,window ->
+                    tmdb.browse(tv,page,category=category,provider=brand,genre=genre,window=window)
                 }
                 else -> tmdb.browse(tv,n,query,category,brand,genre)
             }

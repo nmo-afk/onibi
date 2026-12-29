@@ -294,7 +294,8 @@ internal class SourceRegistry(private val app: Context) {
                     SourceKind.FOLDERS -> FolderVideos.lookup(app,t)
                     SourceKind.DEVICE -> DeviceVideos.lookup(app,t)
                 }
-                val safe = result.offers.filterNot { it.match.blocked }
+                val external = source.kind==SourceKind.MANIFEST || source.kind==SourceKind.INDEX
+                val safe = result.offers.filterNot { it.match.blocked || (external && SourceSafety.blocked(it)) }
                 val capped = safe.filter { cap==0 || (it.resolution ?: 0)<=cap }
                 val offers = if (pack!=null && (source.kind==SourceKind.MANIFEST || source.kind==SourceKind.INDEX))
                     capped.map { memory.preferVerified(it,pack,torrentOwner) } else capped

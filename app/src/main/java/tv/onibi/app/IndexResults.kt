@@ -82,6 +82,7 @@ internal object IndexResults {
             val hash = hashes.map { btih(it) }.distinct().singleOrNull() ?: continue
             if (hash.all { it=='0' }) continue
             supported = true
+            if (SourceSafety.blocked(source.label,r.title,r.indexer) || hashes.any(SourceSafety::blockedMagnet)) continue
             val title = r.title.cleanLabel(450)
             val file = r.stream?.fileName.orEmpty()
             val description = "$file $title".trim()
@@ -228,7 +229,7 @@ internal object IndexResults {
             IndexFormat.PROWLARR, IndexFormat.ZILEAN, IndexFormat.ANIMETOSHO, IndexFormat.PIRATEBAY -> JSONArray(body)
             IndexFormat.AIO, IndexFormat.NEKOBT -> JSONObject(body).getJSONObject("data").getJSONArray("results")
             IndexFormat.TORZ -> JSONObject(body).getJSONObject("data").getJSONArray("items")
-            IndexFormat.CSV, IndexFormat.EZTV, IndexFormat.YOUPLEX -> JSONObject(body).getJSONArray("torrents")
+            IndexFormat.CSV, IndexFormat.YOUPLEX -> JSONObject(body).getJSONArray("torrents")
             IndexFormat.TORRENTFUNK, IndexFormat.RARBGDUMP -> JSONObject(body).getJSONArray("results")
             IndexFormat.CLEANBAY -> JSONObject(body).getJSONArray("data")
             IndexFormat.TSUKIHIME -> JSONObject(body).getJSONArray("results")
@@ -237,6 +238,8 @@ internal object IndexResults {
         return entries.rows().mapNotNull { row ->
             if (row.optBoolean("deleted") || row.optBoolean("hidden") || row.optBoolean("trash") ||
                 row.optBoolean("adult") || row.text("protocol").equals("usenet",true)) return@mapNotNull null
+            if (SourceSafety.blocked(row.text("source"),row.text("provider"),row.text("tracker"),
+                    row.text("filename"),row.text("fileName"))) return@mapNotNull null
             if (format==IndexFormat.PIRATEBAY && row.text("id")=="0") return@mapNotNull null
             val release = when (format) {
                 IndexFormat.ANIMETOSHO -> row.text("torrent_name","title")

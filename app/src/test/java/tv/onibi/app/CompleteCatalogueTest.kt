@@ -91,7 +91,8 @@ internal class CompleteCatalogueTest {
         val requests=mutableListOf<Pair<Int,Int?>>()
         val cursor=DiscoverPages(2026)
         repeat(503) {
-            cursor.read { page,year ->
+            cursor.read { page,part ->
+                val year=part.year
                 requests.add(page to year)
                 CatalogueBatch(emptyList(),page<(if (year==null) 500 else 2),"Source",
                     numbered=true,overflow=year==null && page==500)

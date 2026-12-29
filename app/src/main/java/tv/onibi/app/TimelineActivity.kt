@@ -314,7 +314,7 @@ internal class TimelineActivity : ServiceScreen() {
                 val text=field.text.toString().trim()
                 if (searchText(text).isBlank()) return@setPositiveButton
                 val current=stations
-                load("Finding channels…", { stationMatches(current,text).take(100) }) { hits ->
+                load("Finding channels…", { stationMatches(current,text) }) { hits ->
                     val box=AlertDialog.Builder(this).setTitle(groupName)
                     if (hits.isEmpty()) box.setMessage("No matching channels in this list.")
                     else box.setItems(hits.map { listOfNotNull(it.number,it.name).joinToString("   ") }.toTypedArray()) { _,i ->
