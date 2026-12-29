@@ -12,6 +12,19 @@ import org.junit.Test
 
 class TmdbClientTest {
     @Test
+    fun unavailableServerDoesNotExposeTheUpstreamErrorOrClaimSupport() {
+        val client = TestStore().client(backendUrl = BACKEND) { _, headers ->
+            assertTrue(headers.isEmpty())
+            OnibiHttp.Response(503, """{"error":"private diagnostic"}""")
+        }
+        assertFalse(client.supportsFilters())
+        val failure = runCatching { client.verify() }.exceptionOrNull()
+        assertTrue(failure is ServiceError)
+        assertTrue(failure?.message.orEmpty().contains("on this device"))
+        assertFalse(failure?.message.orEmpty().contains("private diagnostic"))
+    }
+
+    @Test
     fun connectionVerifiesBeforeReplacingTheSavedToken() {
         val store = TestStore()
         val attemptedUrls = mutableListOf<String>()

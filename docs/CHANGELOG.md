@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 1.0.7 RC5 · 29 December 2026
+
+- Switch the built-in movie and TV metadata URL to Onibi's own Vercel project. Keep direct TMDb connections and custom backend overrides available.
+- Validate the filters that Android sends for providers, networks, languages and dates. Block account paths and prevent caller credentials from reaching TMDb.
+- Explain the on-device token option when the metadata service is unavailable.
+
+[Service setup](../backend/README.md) · [Build and verification](BUILD_1.0.7-RC5.md)
+
 ## 1.0.7 RC4 · 29 December 2026
 
 - Remove the EZTV preset and reject results attributed to it. Keep unrelated saved index profiles on upgrade.

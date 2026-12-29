@@ -15,7 +15,8 @@ val traktClientId = onibiProperties.getProperty("traktClientId", "").trim()
 require(traktClientId.isEmpty() || traktClientId.matches(Regex("[A-Za-z0-9_-]{16,128}"))) {
     "Set traktClientId in .onibi-local.properties to a valid public Trakt client ID."
 }
-val tmdbBackendUrl = onibiProperties.getProperty("tmdbBackendUrl", "").trim()
+// The APK only contains the public Onibi endpoint. Private credentials stay on the server.
+val tmdbBackendUrl = onibiProperties.getProperty("tmdbBackendUrl", "https://onibi-metadata.vercel.app/api/tmdb").trim()
 if (tmdbBackendUrl.isNotEmpty()) {
     val uri = runCatching { URI(tmdbBackendUrl) }.getOrNull()
     require(uri != null && uri.scheme == "https" && uri.host != null && uri.port in listOf(-1, 443) &&
@@ -32,8 +33,8 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10024
-        versionName = "1.0.7-RC4"
+        versionCode = 10025
+        versionName = "1.0.7-RC5"
         resValue("string", "app_name", "Onibi")
         // Both APKs use the same public discovery and pairing settings.
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")

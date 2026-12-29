@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Offline_tests_passed-blue)
-![Version](https://img.shields.io/badge/Version-1.0.7--RC4-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--RC5-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -16,9 +16,9 @@
 
 Onibi is a personal media application for Fire TV designed around the remote. Movies, television, anime and live TV share one application, with configurable horizontal shelves across TV Shows, Movies and Anime. Empty rows stay hidden.
 
-**[Onibi Playback 1.0.7-RC4](dist/Onibi-Playback-1.0.7-RC4.apk)** updates the Playback installation. Use the standard APK if you have the original Onibi app. Keep your existing app data. RC4 removes EZTV and expands the built-in network and provider directories. Exact network filters on the shared service require the [metadata update](docs/BUILD_1.0.7-RC4.md). Fire TV and signed-in checks remain open.
+**[Onibi Playback 1.0.7-RC5](dist/Onibi-Playback-1.0.7-RC5.apk)** uses Onibi's dedicated [metadata backend](backend/README.md). For the original Onibi installation, choose the standard APK below. Use **Settings → TMDb metadata → Verify read access** to check catalogue access. The [service](https://onibi-metadata.vercel.app/api/tmdb?path=%2Fonibi%2Fstatus) is active. You can browse without entering a TMDb token on the device. Keep your app data when upgrading.
 
-[Standard APK](dist/Onibi-1.0.7-RC4.apk) · [RC4 changes and signing](docs/BUILD_1.0.7-RC4.md) · [RC3 changes and signing](docs/BUILD_1.0.7-RC3.md) · [Device checks](docs/FIRE_TV_TEST.md) · [RC2 changes and signing](docs/BUILD_1.0.7-RC2.md) · [Anime review](docs/OTAKU_AUDIT_RC2.md) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-RC5.apk) · [RC5 checks and signing](docs/BUILD_1.0.7-RC5.md) · [RC4 changes and signing](docs/BUILD_1.0.7-RC4.md) · [RC3 changes and signing](docs/BUILD_1.0.7-RC3.md) · [Device checks](docs/FIRE_TV_TEST.md) · [RC2 changes and signing](docs/BUILD_1.0.7-RC2.md) · [Anime review](docs/OTAKU_AUDIT_RC2.md) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -182,9 +182,9 @@ On Linux or macOS, run `./gradlew :app:assembleRelease`. Sign `app/build/outputs
 
 The separate test plan is in [FIRE_TV_TEST.md](docs/FIRE_TV_TEST.md).
 
-Debug, playback and release APKs include the public defaults configured in `.onibi-local.properties` at the repository root. Git ignores this file. Anyone with the APK can read these two values. Keep account tokens, client secrets and signing passwords out of them.
+Debug, playback and release APKs use Onibi's public metadata URL unless overridden in `.onibi-local.properties` at the repository root. Git ignores this file. Anyone with the APK can read these two values. Keep account tokens, client secrets and signing passwords out of them.
 
-- Set `tmdbBackendUrl=https://YOUR-SITE.netlify.app/api/tmdb` to your own Mokumokuren-compatible public endpoint for signed-out movie and TV discovery. Keep `TMDB_READ_TOKEN` on the server. A token saved on the Fire TV takes precedence and enables direct IMDb ID lookups. With no endpoint or connected account, Movies and TV Shows offer setup.
+- Remove any old `tmdbBackendUrl` override to use the dedicated Onibi service. A custom HTTPS endpoint must use the same /api/tmdb path. Set the property to an empty value to disable the server. A personal TMDb token saved on Fire TV takes precedence and enables direct IMDb ID lookups.
 - Set `traktClientId=YOUR_PUBLIC_CLIENT_ID` to prefill Trakt pairing. If omitted, enter the public ID on the Fire TV.
 
 Before distributing the signed APK, check Movies and TV Shows on a fresh installation without signing in. Confirm that real titles and posters load and that Trakt shows the intended public client ID.

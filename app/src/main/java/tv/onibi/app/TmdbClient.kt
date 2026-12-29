@@ -215,10 +215,8 @@ internal class TmdbClient(
         }.orEmpty()
     }
 
-    /** The shared backend accepts multi-search and provider/genre filters. It
-     * does not forward with_networks. Never issue an unfiltered network query. */
-    // With the shared metadata backend a single page contains both movies and shows.
-    // Split it in memory, sharing only the current search between the two result tabs.
+    // Legacy custom endpoints can return both media types in the same search.
+    // Keep only the active query and share it between its two result tabs.
     private val mixedPages=linkedMapOf<Int,JSONObject>()
     private var lastQuery=""
     private var expires=0L
@@ -407,6 +405,8 @@ internal class TmdbClient(
             404 -> if (allowMissing) return null else throw ServiceError("TMDB could not find this resource.")
             429 -> throw ServiceError("TMDB is limiting requests. Try again shortly.")
             else -> when {
+                token == null && response.code == 503 ->
+                    throw ServiceError("Onibi metadata is unavailable. Retry later or use a TMDb token on this device.")
                 token == null -> throw ServiceError("The TMDB metadata backend is unavailable (HTTP ${response.code}).")
                 response.code in listOf(401, 403) ->
                     throw ServiceError("TMDB rejected the read token. Check it or connect again.")
