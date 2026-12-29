@@ -151,6 +151,9 @@ internal class PlayerUiTest {
             .putExtra("trakt_imdb",cur.imdbId).putExtra("season",1).putExtra("episode",8)
         ctrl=Robolectric.buildActivity(PreviewActivity::class.java,i).create()
         f("player").set(a,fake)
+        // Supply community markers locally. A live IntroDB request for the synthetic
+        // IMDb ID would race the cached following-episode lookup on the same worker.
+        ep.readOnline=true
         if (preload) { ep.lookedUp=true; ep.following=FollowingEpisode("Crossing","S1 E9   ·   The return",after) }
         ctrl!!.start().resume().visible().windowFocusChanged(true)
         assertFalse(a.isFinishing)
@@ -426,7 +429,6 @@ internal class PlayerUiTest {
 
     @Test fun actualSegmentStartDrivesBothSkipAndTheEarlyCreditsPrompt() {
         episode(preload=true)
-        ep.readOnline=true
         ep.community=EpisodeSegments(Segment(10_000,100_000),Segment(duration-105_000,duration-15_000))
         pos=12_000
         tick()
