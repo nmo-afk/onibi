@@ -55,6 +55,7 @@
 !/dist/Onibi-Playback-1.0.7-RC5.apk
 !/dist/Onibi-1.0.7-RC5.apk
 !/dist/Onibi-1.0.7-RC7.apk
+!/dist/Onibi-1.0.7-RC8.apk
 
 /backend/.vercel/
 /backend/.env*

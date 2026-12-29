@@ -33,8 +33,8 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10028
-        versionName = "1.0.7-RC7"
+        versionCode = 10029
+        versionName = "1.0.7-RC8"
         resValue("string", "app_name", "Onibi")
         // Both APKs use the same public discovery and pairing settings.
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")

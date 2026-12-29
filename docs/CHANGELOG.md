@@ -1,5 +1,9 @@
 # Onibi — Changelog
 
+## 1.0.7 RC8 · 29 December 2026
+
+- Halve the original width and height of Up Next. Scale all actions inside the popup, including Skip Outro. Keep standalone skip buttons at their usual size.
+
 ## 1.0.7 RC7 · 29 December 2026
 
 - Reduce the Up Next popup and keep the remote controls available when Skip Outro appears.

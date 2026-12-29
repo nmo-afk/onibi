@@ -277,11 +277,13 @@ internal class PlayerUiTest {
         val row=(root.findFocus() as TextView).parent as LinearLayout
         val box=row.parent as View
         val density=app.resources.displayMetrics.density
-        assertTrue(box.width>0 && box.width<=376*density)
-        assertTrue(box.height>0 && box.height<=120*density)
+        assertEquals(254f,box.width/density,1f)
+        assertEquals(70f,box.height/density,5f)
         assertEquals(count,row.childCount)
         for (i in 0 until count) {
             val button=row.getChildAt(i) as TextView
+            assertEquals(20f,button.height/density,1f)
+            assertEquals(1,button.lineCount)
             val space=button.width-button.paddingLeft-button.paddingRight
             assertTrue("Clipped action: ${button.text}",button.paint.measureText(button.text.toString())<=space+1)
         }
@@ -389,6 +391,8 @@ internal class PlayerUiTest {
         assertFalse(ep.advanced)
         assertTrue(overlay.hasNext)
         assertTrue(texts().contains("Stay Here"))
+        loop.idleFor(50,TimeUnit.MILLISECONDS)
+        assertCompactPrompt(2)
     }
     @Test fun disabledAutoplayNeedsExplicitChoice() {
         episode(autoplay=false)
@@ -463,6 +467,8 @@ internal class PlayerUiTest {
         pos=12_000
         tick()
         assertTrue(texts().toString(),"Skip Intro" in texts())
+        loop.idleFor(50,TimeUnit.MILLISECONDS)
+        assertEquals(40f,requireNotNull(root.findFocus()).height/app.resources.displayMetrics.density,1f)
         send(KEYCODE_DPAD_CENTER)
         assertEquals(99_000L,playhead)
         tick()
@@ -472,7 +478,7 @@ internal class PlayerUiTest {
         at(300)
         assertTrue("Next should appear on early credits, before 95%",overlay.hasNext)
         assertTrue(playing)
-        snap("Onibi-RC7-UpNext-Outro")
+        snap("Onibi-UpNext-Outro")
         assertCompactPrompt(4)
         send(KEYCODE_DPAD_RIGHT)
         send(KEYCODE_DPAD_RIGHT)
