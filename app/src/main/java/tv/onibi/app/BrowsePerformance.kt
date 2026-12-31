@@ -77,9 +77,27 @@ internal class DiagnosticsActivity : ServiceScreen() {
         display()
     }
 
+    @androidx.annotation.RequiresApi(30)
+    private fun lastExit():String?=runCatching {
+        val manager=getSystemService(ActivityManager::class.java) ?: return null
+        val events=manager.getHistoricalProcessExitReasons(packageName,0,12)
+        events.firstNotNullOfOrNull { event ->
+            val type=when (event.reason) {
+                android.app.ApplicationExitInfo.REASON_CRASH -> "App crash"
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
+                android.app.ApplicationExitInfo.REASON_ANR -> "App stopped responding"
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Low memory"
+                else -> return@firstNotNullOfOrNull null
+            }
+            val time=java.text.DateFormat.getDateTimeInstance().format(java.util.Date(event.timestamp))
+            "Last reported exit  ·  $type  ·  $time"
+        }
+    }.getOrNull()
+
     private fun display() {
         val stats = BrowsePerformance
-        screen("Browsing diagnostics", "This session only  ·  Onibi ${BuildConfig.VERSION_NAME}") {
+        screen("Browsing diagnostics", "Onibi ${BuildConfig.VERSION_NAME}") {
+            if(android.os.Build.VERSION.SDK_INT>=30) lastExit()?.let { note(it) }
             note("Catalogue  ·  ${stats.catalogue}")
             note("Images shown  ·  ${stats.pictures}    Alternate images  ·  ${stats.substitutes}    Failed  ·  ${stats.unavailable}")
             note("Remote navigation  ·  ${stats.frames.summary()}")

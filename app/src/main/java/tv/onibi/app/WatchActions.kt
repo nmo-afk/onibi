@@ -58,6 +58,10 @@ internal object WatchActions {
     }
 
     fun watchlist(host: Activity,m: MediaItem,options: MutableMap<String,()->Unit>) {
+        if (m.animeId()!=null) {
+            options["Change AniList status"]={ openAnimeList(host,m) }
+            return
+        }
         options["Add to watchlist"]={ changeList(host,m,true) }
         options["Remove from watchlist"]={ changeList(host,m,false) }
     }
@@ -77,7 +81,12 @@ internal object WatchActions {
             .setNegativeButton("Cancel",null).show()
     }
 
-    private fun changeList(host: Activity,m: MediaItem,add: Boolean) {
+    fun resolve(app:Context,m:MediaItem,show:Boolean)=m.playbackTitle() ?: m.tmdbId?.let { id ->
+        TmdbClient(app).title(id,null,show)?.imdbId?.let { m.copy(imdbId=it).playbackTitle() }
+            ?: TraktClient(app).lookupTmdb(id,show)
+    } ?: throw ServiceError("Couldn’t verify the exact title.")
+
+    fun changeList(host: Activity,m: MediaItem,add: Boolean,changed:()->Unit={}) {
         val app=host.applicationContext
         val anime=m.animeId()
         val owner=if (anime!=null) AniListClient(app).connectionKey() else TraktClient(app).connectionKey()
@@ -88,10 +97,7 @@ internal object WatchActions {
             } else {
                 val show=m.kind!=ItemKind.MOVIE
                 val client=TraktClient(app)
-                val t=m.playbackTitle() ?: m.tmdbId?.let { id ->
-                    TmdbClient(app).title(id,null,show)?.imdbId?.let { m.copy(imdbId=it).playbackTitle() }
-                        ?: client.lookupTmdb(id,show)
-                } ?: throw ServiceError("Couldn’t verify the exact title.")
+                val t=resolve(app,m,show)
                 if (client.connectionKey()!=owner || !client.allowed(t,show)) throw ServiceError("Title or account changed.")
                 if (owner==null) {
                     val local=WatchLater(app)
@@ -106,7 +112,7 @@ internal object WatchActions {
             }
             ShelfChanges.changed(anime!=null)
             host.runOnUiThread { Toast.makeText(host,(if (add) "Saved to " else "Removed from ")+service,Toast.LENGTH_SHORT).show() }
-        }) {}
+        },changed)
     }
 
     fun toggle(host: Activity,m: MediaItem,done: Boolean,refresh: ()->Unit) {

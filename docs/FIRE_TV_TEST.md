@@ -1,5 +1,15 @@
 # Fire TV test plan
 
+## 1.1.0 · Installation and remote checks
+
+1. Use Downloader **3067054** to update Playback in place. Check the version under ONIBI, saved accounts and settings. Try **Settings → Check for updates**. On the next release, check **Later**, reopen the manual check and confirm the system installer. Check that playback is uninterrupted.
+2. Focus each section without pressing Select. Press Right twice from Live TV to reach the gear, open More and check Search and Settings. Holding Right should stop at Live TV.
+3. Move quickly between rows. Check the heading, count, focus outline, stable poster widths and artwork after stopping. No header should obstruct the current row.
+4. Highlight Information. Move Right to the title actions, Up to check focus stays out of Season 1, Left back to Information and Down to Related titles. Check artwork and metadata on short and long titles.
+5. On a test title, confirm Trakt membership and watched state separately. For anime, check the AniList status selector and verify the episode progress remains intact after switching lists. Cancel removal. Verify short lists have no redundant View all. A long Plan to Watch list should show a stable sample of 20 per load and an alphabetical full list across page boundaries.
+6. Check the Live TV landing tiles fit without scrolling. Search and Options belong on that screen. Check that Prime, Peacock and sports folders stay regional while explicitly marked 24/7 folders appear in 24/7.
+7. If the app closes unexpectedly, note the screen and last remote action. Check **Settings → Browsing diagnostics** after relaunch. Exit details depend on OS support.
+
 ## 1.0.7 RC8 · Next episode timing and size
 
 Install [the latest Playback build](https://github.com/nmo-afk/onibi/releases/latest/download/onibi.apk) over Onibi Playback. In **Settings → Next episode and skipping**, check the timing choice. A previously selected fixed countdown stays selected.

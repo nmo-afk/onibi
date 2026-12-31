@@ -53,11 +53,14 @@ internal class AnimeEpisodeBrowser(
         (list.adapter as? BaseAdapter)?.notifyDataSetChanged()
     }
     fun display() {
-        val season=tv.control("Season 1",selected=true).apply {
+        val season=tv.control("Season 1").apply {
             isFocusable=true
             setOnClickListener { infoRail?.hide(); center(selected) }
             setOnKeyListener { _,key,event ->
-                if (key!=KeyEvent.KEYCODE_DPAD_RIGHT) false else {
+                if (key==KeyEvent.KEYCODE_DPAD_UP) {
+                    if (event.action==KeyEvent.ACTION_DOWN) infoRail?.button?.requestFocus()
+                    true
+                } else if (key!=KeyEvent.KEYCODE_DPAD_RIGHT) false else {
                     if (event.action==KeyEvent.ACTION_DOWN) performClick()
                     true
                 }
@@ -83,7 +86,7 @@ internal class AnimeEpisodeBrowser(
                 isFocusable=true
                 tag=BrowsingActivity.TOP_EDGE
                 setPadding(tv.dp(14),tv.dp(6),tv.dp(14),tv.dp(6))
-                setOnClickListener { click() }
+                setOnClickListener { infoRail?.hide(); click() }
             }
             bar.addView(b,tv.wrap().apply { marginEnd=tv.dp(10) })
         }
@@ -129,7 +132,10 @@ internal class AnimeEpisodeBrowser(
             }
         }
         val body=tv.row()
-        infoRail=InformationRail(host,tv,body,list,::media).also { it.mount(season,options.railWidth) }
+        infoRail=InformationRail(host,tv,body,list,::media).also { it.mount(season,options.railWidth) { visible ->
+            bar.visibility=if(visible) View.GONE else View.VISIBLE
+            root.getChildAt(root.childCount-1)?.visibility=if (visible) View.GONE else View.VISIBLE
+        } }
         root.addView(body,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
         root.addView(tv.label("Select to play   ·   Menu for options   ·   Back to return",13,tv.muted),
             tv.wrap().apply { topMargin=tv.dp(8) })

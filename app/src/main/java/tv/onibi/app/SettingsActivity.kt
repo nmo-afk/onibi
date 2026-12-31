@@ -6,6 +6,11 @@ import android.widget.LinearLayout
 internal class SettingsActivity : ServiceScreen() {
     private val settings by lazy { getSharedPreferences("onibi_settings", MODE_PRIVATE) }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) PlaybackUpdates.offer(this)
+    }
+
     override fun onResume() {
         super.onResume()
         // Preserve a previous explicit source-picker choice on upgrade. From here
@@ -22,6 +27,9 @@ internal class SettingsActivity : ServiceScreen() {
 
     private fun showSettings() {
         screen("Settings", "Onibi ${BuildConfig.VERSION_NAME}   ·   Accounts, sources and playback") {
+            if (packageName == PlaybackUpdates.PACKAGE) action("Check for updates","updates") {
+                PlaybackUpdates.check(this@SettingsActivity,true)
+            }
             action("Connections and start screen","connections") {
                 startActivity(Intent(this@SettingsActivity,MediaHubActivity::class.java).putExtra("page","setup"))
             }

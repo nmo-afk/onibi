@@ -55,7 +55,7 @@ internal class ShelfPages(
             if (slot==HomeCollections.STUDIOS) return MediaItem("directory/studios","Studios","","",ItemKind.CATEGORY)
             val last=row.items.lastOrNull() ?: return null
             if (last.kind!=ItemKind.CATEGORY || last.title!="View all") return null
-            if (last.id.startsWith("shelf/") || last.id in setOf("trakt/In Progress Episodes","trakt/In Progress",
+            if (last.id=="chart/Plan to Watch" || last.id.startsWith("shelf/") || last.id in setOf("trakt/In Progress Episodes","trakt/In Progress",
                     "trakt/Next Episodes","trakt/progress")) return null
             return last
         }

@@ -45,9 +45,19 @@ class MovieActivity: BrowsingActivity() {
     }
 }
 
+internal fun titleMetadata(m:MediaItem):String {
+    val tags=m.tags.map { it.trim() }.filter(String::isNotBlank)
+    val pieces=listOfNotNull(m.year?.toString())+
+        m.subtitle.split('·').map { it.trim() }.filterNot { part -> tags.any { it.equals(part,true) } }+
+        listOfNotNull(m.network,m.animeFormat,m.total?.let { "$it episodes" },m.language,m.certificate,
+            m.rating?.let { String.format(Locale.ROOT,"★ %.1f",it) })+tags
+    return pieces.filter(String::isNotBlank).distinctBy { it.lowercase(Locale.ROOT) }.joinToString("   ·   ")
+}
+
 /** Lazy information panel shared by series and films. Each poster uses its own title identity. */
 internal class TitleInformation(private val host: Activity,private val tv: TvStyle,
-                                private var item: MediaItem,private val film: Boolean=false) {
+                                private var item: MediaItem,private val film: Boolean=false,
+                                private val rail:View?=null) {
     private companion object { val worker=Executors.newFixedThreadPool(2) }
     private val app=host.applicationContext
     private val column=tv.column()
@@ -61,6 +71,15 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
     private val picture=FrameLayout(host)
     private var done=marks.state(item)?.watched==true
     private val watch=tv.control(WatchActions.label(done))
+    private val listButton=tv.control("Watchlist")
+    private val lists=TitleListControl(host,listButton) { state ->
+        if (WatchDecisions(app)[item]==null) {
+            done=state
+            watch.text=WatchActions.label(done)
+        }
+    }
+    private var previous:View?=null
+    private var relatedFirst:View?=null
     private val api=ConnectedShelfLoader(app)
     private var resolved=false
     private var waiting:Boolean?=null
@@ -71,16 +90,77 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
         meta.text=metadata(m)
         synopsis.text=m.description
         picture.removeAllViews()
-        picture.addView(TmdbArtworkView(host,Artwork.spotlight(m),ArtRole.SPOTLIGHT),FrameLayout.LayoutParams(-1,-1))
+        // Keep the source aspect ratio and position faces away from the title.
+        picture.addView(TmdbArtworkView(host,Artwork.spotlight(m),ArtRole.SPOTLIGHT).apply {
+            scaleType=ImageView.ScaleType.FIT_END
+        },FrameLayout.LayoutParams(-1,-1))
+        picture.addView(View(host).apply {
+            background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(tv.panel,tv.panel,0xb0201a2d.toInt(),0x00201a2d))
+        },FrameLayout.LayoutParams(-1,-1))
         marks.draw(tv,banner,m)
         watch.visibility=if (m.canMark()) View.VISIBLE else View.GONE
     }
-    private fun metadata(m:MediaItem)=listOfNotNull(m.year?.toString(),m.subtitle,m.network,m.animeFormat,
-        m.total?.let { "$it episodes" },m.language,m.certificate,m.rating?.let { String.format(Locale.ROOT,"★ %.1f",it) },
-        m.tags.joinToString(" · ")).distinct().filter(String::isNotBlank).joinToString("   ·   ")
+    private fun metadata(m:MediaItem)=titleMetadata(m)
+    private fun anchorRelated() {
+        scroll.post {
+            if (!related.hasFocus() || !scroll.isAttachedToWindow) return@post
+            val h=scroll.height-scroll.paddingTop-scroll.paddingBottom
+            val bottom=related.bottom
+            column.setPadding(0,0,0,(h+banner.bottom-bottom).coerceAtLeast(0))
+            scroll.post { if (related.hasFocus()) scroll.scrollTo(0,maxOf(banner.bottom,bottom-h)) }
+        }
+    }
+    private fun relatedKeys(v:View,first:Boolean) {
+        v.setOnKeyListener { _,code,event ->
+            when {
+                code==KeyEvent.KEYCODE_DPAD_UP -> {
+                    if(event.action==KeyEvent.ACTION_DOWN) (previous ?: actions.getChildAt(0)).requestFocus()
+                    true
+                }
+                first && code==KeyEvent.KEYCODE_DPAD_LEFT && rail!=null -> {
+                    if(event.action==KeyEvent.ACTION_DOWN) rail.requestFocus()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
     private fun action(b:TextView,key:String,click:()->Unit) {
         b.tag="detail:$key"
         b.isFocusable=true
+        b.setSingleLine()
+        b.ellipsize=android.text.TextUtils.TruncateAt.END
+        b.setPadding(tv.dp(11),0,tv.dp(11),0)
+        b.setOnFocusChangeListener { _,focused ->
+            if (focused) {
+                previous=b
+                column.setPadding(0,0,0,0)
+                scroll.scrollTo(0,0)
+                scroll.post { if (b.hasFocus()) scroll.scrollTo(0,0) }
+            }
+        }
+        b.setOnKeyListener { _,code,event ->
+            when {
+                code==KeyEvent.KEYCODE_DPAD_UP -> {
+                    if(event.action==KeyEvent.ACTION_DOWN) scroll.scrollTo(0,0)
+                    true
+                }
+                code==KeyEvent.KEYCODE_DPAD_LEFT && actions.getChildAt(0)===b && rail!=null -> {
+                    if(event.action==KeyEvent.ACTION_DOWN) rail.requestFocus()
+                    true
+                }
+                code==KeyEvent.KEYCODE_DPAD_DOWN && relatedFirst!=null -> {
+                    if(event.action==KeyEvent.ACTION_DOWN) {
+                        val bottom=scroll.scrollY+scroll.height-scroll.paddingTop-scroll.paddingBottom
+                        if (synopsis.bottom>bottom+tv.dp(10)) scroll.scrollBy(0,minOf(scroll.height/2,synopsis.bottom-bottom))
+                        else relatedFirst?.requestFocus()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
         b.setOnClickListener { click() }
         actions.addView(b,tv.wrap().apply { marginEnd=tv.dp(9) })
     }
@@ -100,18 +180,21 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
     }
     init {
         tv.outlineClip(banner,14)
+        banner.setBackgroundColor(tv.panel)
         banner.addView(picture,FrameLayout.LayoutParams(-1,-1))
         banner.addView(tv.label(item.title,if (film) 30 else 21,tv.text,true).apply {
-            setBackgroundColor(0x99070b16.toInt())
+            maxLines=3
+            ellipsize=android.text.TextUtils.TruncateAt.END
+            maxWidth=tv.dp((host.resources.configuration.screenWidthDp*(if(film) .48f else .40f)).toInt())
             setPadding(tv.dp(15),tv.dp(10),tv.dp(15),tv.dp(10))
-        },FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        },FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_VERTICAL or Gravity.START))
         column.addView(banner,LinearLayout.LayoutParams(-1,tv.dp(if (film) 230 else 124)))
         column.addView(meta,space(9))
         if (film) {
             action(tv.control(if (item.progressPercent!=null) "Resume" else "Play",primary=true),"play") { play(false) }
             action(tv.control("Choose Source"),"manual") { play(true) }
         }
-        action(tv.control("Add / Remove from Watchlist"),"watchlist") { WatchActions.chooseList(host,item) }
+        action(listButton,"watchlist") { lists.select() }
         action(watch,"watched") {
             WatchActions.toggle(host,item,done) {
                 if (scroll.isAttachedToWindow) {
@@ -119,6 +202,7 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
                     done=fresh.state(item)?.watched==true
                     watch.text=WatchActions.label(done)
                     fresh.draw(tv,banner,item)
+                    lists.refresh(item)
                 }
             }
         }
@@ -127,7 +211,7 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
         column.addView(related,space(16))
         paint()
         scroll.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
-            override fun onViewDetachedFromWindow(v:View) { job?.cancel(true); waiting=null }
+            override fun onViewDetachedFromWindow(v:View) { job?.cancel(true); waiting=null; lists.detach() }
             override fun onViewAttachedToWindow(v:View) { resolve() }
         })
     }
@@ -148,6 +232,7 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
                 done=CardMarks(host).state(result)?.watched==true
                 watch.text=WatchActions.label(done)
                 resolved=true
+                lists.refresh(result)
                 if (result!=seed) paint()
                 waiting?.let { waiting=null; if (host.hasWindowFocus()) play(it) }
             }
@@ -171,8 +256,9 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
             }
             val titles=page.items.filter { it.id!=item.id && it.isCatalogueTitle() }
             if (titles.isEmpty()) return@runOnUiThread
+            relatedFirst=null
             related.removeAllViews()
-            val title=tv.label("Related titles",20,tv.text,true)
+            val title=tv.label("Related titles",20,tv.text,true).apply { setSingleLine(); ellipsize=android.text.TextUtils.TruncateAt.END }
             val plot=tv.label("",14,tv.muted).apply { maxLines=3; ellipsize=android.text.TextUtils.TruncateAt.END }
             val row=tv.row()
             related.addView(title)
@@ -181,6 +267,8 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
             fun turn(label:String,n:Int) {
                 row.addView(tv.control(label).apply {
                     isFocusable=true
+                    relatedKeys(this,row.childCount==0)
+                    setOnFocusChangeListener { _,focused -> if(focused) anchorRelated() }
                     setOnClickListener { job=worker.submit { load(pager,n,true) } }
                 },tv.wrap().apply { marginEnd=tv.dp(10) })
             }
@@ -196,8 +284,11 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
                 shell.addView(TmdbArtworkView(host,Artwork.forItem(m,false)),FrameLayout.LayoutParams(-1,-1))
                 shell.setOnClickListener { host.openTitlePage(m) }
                 marks.draw(tv,shell,m)
+                if (relatedFirst==null) relatedFirst=shell
+                relatedKeys(shell,row.childCount==0)
                 shell.setOnFocusChangeListener { _,active ->
                     if (active) {
+                        anchorRelated()
                         title.text=m.title
                         plot.text=listOf(metadata(m),m.description).filter(String::isNotBlank).joinToString("\n")
                     }
@@ -216,21 +307,36 @@ internal class InformationRail(private val host: Activity,private val tv: TvStyl
     val button=tv.control("Information").apply { isFocusable=true; tag="series:information" }
     private var page: TitleInformation?=null
     val visible get()=page?.scroll?.visibility==View.VISIBLE
-    fun mount(rail:View,width:Int) {
+    private var leave:()->Unit={}
+    private var update:(Boolean)->Unit={}
+    fun mount(rail:View,width:Int,changed:(Boolean)->Unit={}) {
+        update=changed
         val side=tv.column()
         side.addView(button,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=tv.dp(8) })
         side.addView(rail,LinearLayout.LayoutParams(-1,0,1f))
         body.addView(side,LinearLayout.LayoutParams(tv.dp(width),-1).apply { marginEnd=tv.dp(14) })
         body.addView(episodes,LinearLayout.LayoutParams(0,-1,1f))
-        button.setOnClickListener {
-            episodes.visibility=View.GONE
-            val info=page ?: TitleInformation(host,tv,media()).also {
+        fun show():TitleInformation {
+            if(visible) return requireNotNull(page)
+            val info=page ?: TitleInformation(host,tv,media(),rail=button).also {
                 page=it
                 body.addView(it.scroll,LinearLayout.LayoutParams(0,-1,1f))
             }
+            episodes.visibility=View.GONE
             info.scroll.visibility=View.VISIBLE
-            info.enter()
+            update(true)
+            return info
         }
+        leave={ rail.requestFocusFromTouch() }
+        button.setOnFocusChangeListener { _,focused ->
+            if(focused) show().scroll.scrollTo(0,0)
+            button.background=when {
+                focused -> tv.shape(tv.focusColor,12)
+                visible -> tv.shape(0xff302440.toInt(),12,tv.accent)
+                else -> tv.shape(tv.panel,12)
+            }
+        }
+        button.setOnClickListener { show().enter() }
         button.setOnKeyListener { _,key,event ->
             when (key) {
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
@@ -238,7 +344,7 @@ internal class InformationRail(private val host: Activity,private val tv: TvStyl
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (event.action==KeyEvent.ACTION_DOWN) { hide(); rail.requestFocus() }
+                    if (event.action==KeyEvent.ACTION_DOWN) leave()
                     true
                 }
                 else -> false
@@ -251,13 +357,15 @@ internal class InformationRail(private val host: Activity,private val tv: TvStyl
         }
     }
     fun hide() {
-        page?.scroll?.visibility=View.GONE
+        if (!visible) return
         episodes.visibility=View.VISIBLE
+        page?.scroll?.visibility=View.GONE
+        button.background=tv.shape(tv.panel,12)
+        update(false)
     }
     fun back():Boolean {
         if (!visible) return false
-        hide()
-        button.requestFocus()
+        if (button.hasFocus()) leave() else button.requestFocus()
         return true
     }
 }

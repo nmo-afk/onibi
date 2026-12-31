@@ -26,7 +26,7 @@ internal class LiveNavigationTest {
         else -> emptyList()
     }
 
-    @Test fun searchFollowsLiveTvAndFirstUseStillOffersBothConnections() {
+    @Test fun gearFollowsLiveTvAndFirstUseStillOffersBothConnections() {
         // Inspect the initial screen before onResume starts remote shelf refreshes.
         val main=Robolectric.buildActivity(MainActivity::class.java).create()
         val setup=Robolectric.buildActivity(LivePlaylistActivity::class.java).create()
@@ -34,7 +34,9 @@ internal class LiveNavigationTest {
             val host=main.get()
             val live=requireNotNull(host.item("nav:live"))
             val group=live.parent as ViewGroup
-            assertSame(host.item("nav:search"),group.getChildAt(group.indexOfChild(live)+1))
+            assertNull(host.item("nav:search"))
+            assertNull(host.item("nav:settings"))
+            assertSame(host.item("nav:more"),group.getChildAt(group.indexOfChild(live)+1))
             assertNull(host.item("nav:sports"))
             assertTrue(live.performClick())
             assertEquals(LivePlaylistActivity::class.java.name,shadowOf(host).nextStartedActivity.component?.className)

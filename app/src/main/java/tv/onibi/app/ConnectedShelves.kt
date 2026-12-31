@@ -23,8 +23,16 @@ internal data class ConnectedShelves(
     val source: String = "",
     val incomplete: Boolean = false,
     val tvProgress: TraktTvProgress = TraktTvProgress(),
-    val featured: List<MediaItem> = emptyList()
+    val featured: List<MediaItem> = emptyList(),
+    val additionalAnime: Set<String> = emptySet()
 ) {
+    fun animePreview(row:MediaRow,slot:String):MediaRow {
+        val personal=slot in setOf("Plan to Watch","Current","On Hold","Rewatching","Next Up") && labels[slot]!="Top Rated"
+        val capped=personal && row.items.size>20
+        val sample=if(capped) row.copy(items=row.items.take(20)) else row
+        if (!capped && slot !in additionalAnime && slot!=HomeCollections.CALENDAR) return sample
+        return sample.withCatalogue("anime-otaku",slot,labels[slot])
+    }
     private val catalogue by lazy { HomeCollections.titles(rows.values.asSequence().flatten()) }
     fun homeRow(row: MediaRow,section: String?=null): MediaRow? {
         val name = row.title
@@ -111,15 +119,22 @@ internal class ConnectedShelfLoader(context: Context) {
         val slot: String, val label: String = slot, val spotlightPriority: Int = 0,
         val cached: (() -> List<MediaItem>)? = null,
         val progress: (() -> TraktTvProgress)? = null,
+        val additional: () -> Boolean = { false },
         val load: () -> List<MediaItem>
     )
 
     private fun feeds(section: String): List<Feed> = buildList {
         if (section == "anime-otaku") {
+            fun chart(slot:String,query:String,label:String=slot,rank:Int=0) {
+                var more=false
+                add(Feed(slot,label,rank,additional={ more }) {
+                    aniList.list(query) { more=it }.map(::media)
+                })
+            }
             val signedIn = aniList.connected
             if (signedIn) {
                 // Next Up and Current are two views of the same AniList query.
-                val current by lazy { aniList.list("Current") }
+                val current by lazy { aniList.personal("Current") }
                 add(Feed("Next Up") {
                     current.mapNotNull { item ->
                         val n=item.next ?: return@mapNotNull null
@@ -130,12 +145,15 @@ internal class ConnectedShelfLoader(context: Context) {
                 })
                 add(Feed("Current") { current.map(::media) })
             }
-            add(Feed("Airing This Season", spotlightPriority=1) { aniList.list("Airing This Season").map(::media) })
-            add(Feed("Anime Trending","Trending on AniList",2) { aniList.list("Trending").map(::media) })
+            chart("Airing This Season","Airing This Season",rank=1)
+            chart("Anime Trending","Trending","Trending on AniList",2)
             add(Feed(SPOTLIGHT,"Trending This Year",3) { aniList.list("Trending This Year").map(::media) })
             if (signedIn) {
-                for (label in listOf("Rewatching","Plan to Watch","On Hold")) add(Feed(label) { aniList.list(label).map(::media) })
-            } else add(Feed("Current","Top Rated") { aniList.list("Top Rated").map(::media) })
+                for (label in listOf("Rewatching","Plan to Watch","On Hold")) add(Feed(label) {
+                    val all=aniList.personal(label).map(::media)
+                    if (label=="Plan to Watch" && all.size>20) all.shuffled() else all
+                })
+            } else chart("Current","Top Rated","Top Rated")
             add(Feed("Genres & Tags") { aniList.directory() })
             return@buildList
         }
@@ -288,6 +306,7 @@ internal class ConnectedShelfLoader(context: Context) {
         val localStore=if (section=="tv") LocalProgress(app) else null
         val finished=localStore?.latest(true).orEmpty().filter { it.forTrakt && it.progressPercent==null && localStore?.finished(it)==true }.mapTo(hashSetOf()) { it.providerId }
         var localEpisodes=localStore?.upcoming().orEmpty().map(::progressCard)
+        val additional=cached?.additionalAnime.orEmpty().toMutableSet()
         val byRow = cached?.rows.orEmpty().toMutableMap()
         if (section in setOf("tv","movies") && tmdb.connected)
             byRow.putIfAbsent("Providers",if (section=="tv") tvProviders else movieProviders)
@@ -310,7 +329,7 @@ internal class ConnectedShelfLoader(context: Context) {
         fun snapshot(): ConnectedShelves {
             val active = byRow.toMutableMap()
             if (section=="tv") tvRows(active,progress,localEpisodes,finished)
-            return ConnectedShelves(featured,active,labels.toMap(),source,failed,progress,picks)
+            return ConnectedShelves(featured,active,labels.toMap(),source,failed,progress,picks,additional.toSet())
         }
         try {
             if (cached == null) {
@@ -347,6 +366,7 @@ internal class ConnectedShelfLoader(context: Context) {
                 }
                 if (section=="tv" && feed.slot=="Next Episodes") localEpisodes=loaded
                 val items = tvResult?.shows ?: loaded
+                if(feed.additional()) additional.add(feed.slot) else additional.remove(feed.slot)
                 if (feed.slot != SPOTLIGHT) {
                     byRow[feed.slot] = if (feed.slot=="Genres" || feed.slot==HomeCollections.RATINGS)
                         (items+byRow[feed.slot].orEmpty()).distinctBy { it.id } else items
@@ -435,3 +455,6 @@ internal fun MediaItem.withTmdbDetails(details: TmdbTitle): MediaItem {
         tags = (tags + details.genres).distinct()
     )
 }
+
+internal fun List<MediaItem>.titleCount()=size-if(lastOrNull()?.let { it.kind==ItemKind.CATEGORY && it.title=="View all" }==true) 1 else 0
+internal fun List<MediaItem>.alphabetical()=sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER,MediaItem::title).thenBy { it.id })

@@ -53,14 +53,43 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
         shell.addView(text, FrameLayout.LayoutParams(tv.dp(width), WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
     }
 
+    private var waiting:Runnable?=null
+    private fun cancelReveal() {
+        waiting?.let(shell::removeCallbacks)
+        waiting=null
+        shell.animate().cancel()
+    }
+
+    // Allocate the final header height in the same layout pass as the row change.
+    // Painting it later must not move the selected card or its heading.
+    fun prepare(card:View,align:()->Unit,paint:()->Unit) {
+        cancelReveal()
+        pending?.let(shell::removeCallbacks)
+        pending=null
+        displayed=null
+        shell.alpha=0f
+        resize(true)
+        waiting=Runnable {
+            waiting=null
+            if (!card.isAttachedToWindow || !card.isFocused || !shell.isAttachedToWindow) return@Runnable
+            align()
+            val visible=android.graphics.Rect()
+            if (!card.getGlobalVisibleRect(visible) || visible.height()<card.height-1) return@Runnable
+            paint()
+            shell.alpha=0f
+            shell.animate().alpha(1f).setDuration(125).start()
+        }.also { shell.postDelayed(it,155) }
+    }
+
     fun hide() {
+        cancelReveal()
         pending?.let(shell::removeCallbacks)
         pending=null
         displayed=null
         shell.visibility=View.GONE
     }
 
-    fun show(item: MediaItem, source: String, browsing: Boolean) {
+    private fun resize(browsing:Boolean) {
         shell.visibility=View.VISIBLE
         pending?.let(shell::removeCallbacks)
         pending = null
@@ -93,6 +122,11 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
                 }
             }
         }
+    }
+    fun show(item: MediaItem, source: String, browsing: Boolean) {
+        cancelReveal()
+        resize(browsing)
+        shell.alpha=1f
         // Focus and the action must refer to the same title even on a fast key repeat.
         displayed = item
         val tile=item.kind==ItemKind.SEARCH || (item.kind==ItemKind.CATEGORY && item.id!="loading" && item.id!="setup")
@@ -132,7 +166,7 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
             images.alpha = 1f
         }
         pending = update
-        if (browsing && art.choices.isNotEmpty()) shell.postDelayed(update, 200) else update.run()
+        update.run()
     }
 
     // A quick Select can detach Home inside the delay. Restore only the current selection.
@@ -144,6 +178,7 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
     }
 
     fun detach() {
+        cancelReveal()
         pending?.let(shell::removeCallbacks)
     }
 }

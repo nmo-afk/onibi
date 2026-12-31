@@ -66,7 +66,7 @@ internal class SeasonBrowser(
         override fun hasStableIds()=true
         override fun getView(position: Int,convert: View?,parent: ViewGroup): View {
             val item=getItem(position)
-            val active=item.number==season
+            val active=item.number==season && infoRail?.visible!=true
             val row=(convert as? TextView) ?: tv.label("",15,tv.text,true).apply {
                 layoutParams=AbsListView.LayoutParams(-1,tv.dp(51))
                 gravity=Gravity.CENTER_VERTICAL
@@ -122,15 +122,16 @@ internal class SeasonBrowser(
                 if (key!=KeyEvent.KEYCODE_DPAD_DOWN) false
                 else {
                     if (event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {
-                        if (lines.isEmpty()) focusRail() else center(episodes.selectedItemPosition.coerceAtLeast(0))
+                        if (infoRail?.visible==true) infoRail?.button?.requestFocus()
+                        else if (lines.isEmpty()) focusRail() else center(episodes.selectedItemPosition.coerceAtLeast(0))
                     }
                     true
                 }
             }
             heading.addView(button,tv.wrap().apply { marginStart=tv.dp(9) })
         }
-        jump.setOnClickListener { if (lines.isEmpty()) open(season,true) else jump() }
-        resume.setOnClickListener { center(current()) }
+        jump.setOnClickListener { infoRail?.hide(); if (lines.isEmpty()) open(season,true) else jump() }
+        resume.setOnClickListener { infoRail?.hide(); center(current()) }
         exit.setOnClickListener { back() }
         root.addView(heading,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=tv.dp(16) })
         val body=tv.row()
@@ -140,14 +141,19 @@ internal class SeasonBrowser(
         info.gravity=Gravity.CENTER
         panel.addView(info,LinearLayout.LayoutParams(-1,0,1f))
         panel.addView(episodes,LinearLayout.LayoutParams(-1,0,1f))
+        val footer=tv.row()
         val media=information
-        if (media!=null) infoRail=InformationRail(host,tv,body,panel,media).also { it.mount(rail,options.railWidth) }
+        if (media!=null) infoRail=InformationRail(host,tv,body,panel,media).also { it.mount(rail,options.railWidth) { visible ->
+            if (visible) { enterWhenReady=false; cancelPreview() }
+            summary.visibility=if (visible) View.GONE else View.VISIBLE
+            footer.visibility=if (visible) View.GONE else View.VISIBLE
+            railAdapter.notifyDataSetChanged()
+        } }
         else {
             body.addView(rail,LinearLayout.LayoutParams(tv.dp(options.railWidth),-1).apply { marginEnd=tv.dp(14) })
             body.addView(panel,LinearLayout.LayoutParams(0,-1,1f))
         }
         root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
-        val footer=tv.row()
         footer.addView(tv.label(if (actions!=null) "Left  ·  Seasons      Select  ·  Open      Menu  ·  Options"
             else "Left  ·  Seasons      Select  ·  Open      Menu  ·  Jump",13,tv.muted).apply {
             setSingleLine(); ellipsize=TextUtils.TruncateAt.END

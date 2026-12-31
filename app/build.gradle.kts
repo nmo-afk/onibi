@@ -33,8 +33,8 @@ android {
         applicationId = "tv.onibi.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10030
-        versionName = "1.0.7-RC9"
+        versionCode = 10031
+        versionName = "1.1.0"
         resValue("string", "app_name", "Onibi")
         // Both APKs use the same public discovery and pairing settings.
         buildConfigField("String", "TRAKT_CLIENT_ID", "\"$traktClientId\"")
@@ -78,7 +78,14 @@ androidComponents {
         if (playbackFloor.isPresent) {
             val next = maxOf(requireNotNull(android.defaultConfig.versionCode), playbackFloor.get())
             require(next in 1..2_100_000_000)
-            variant.outputs.forEach { it.versionCode.set(next) }
+            // CI supplies last published code + 1. Failed attempts never consume a patch.
+            val baseline = requireNotNull(android.defaultConfig.versionCode)
+            val name = requireNotNull(android.defaultConfig.versionName)
+            val patch = name.substringAfterLast('.').toInt() + (next - baseline)
+            variant.outputs.forEach { output ->
+                output.versionCode.set(next)
+                output.versionName.set(name.substringBeforeLast('.') + "." + patch)
+            }
         }
     }
 }

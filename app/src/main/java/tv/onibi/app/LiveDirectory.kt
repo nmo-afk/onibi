@@ -16,6 +16,24 @@ internal object LiveDirectory {
         val name=if ('|' in group) group.substringBefore('|').trim() else ""
         return name.ifBlank { "Other" }.uppercase(Locale.ROOT)
     }
+    // Station-only markers contribute to All 24/7, never to the folder index.
+    class Index(private val names:Map<String?,XtreamGroup>) {
+        private val roots=linkedMapOf<String,MutableMap<String,XtreamGroup>>()
+        val nonstop=ArrayList<XtreamChannel>()
+        fun add(c:XtreamChannel) {
+            val g=names[c.groupId] ?: XtreamGroup(c.groupId,c.groupName.ifBlank { c.groupId.ifBlank { "Other" } })
+            val folder=prefix(g.name)
+            if (folder==ALL_DAY || continuous(c)) nonstop.add(c)
+            roots.getOrPut(folder) { linkedMapOf() }[c.groupId]=g
+        }
+        fun folders()=roots.mapValues { it.value.values.sortedBy { g -> g.name.lowercase() } }
+    }
+
+    fun landingHeight(height:Int,count:Int,cols:Int):Int {
+        val rows=((count+cols-1)/cols).coerceAtLeast(1)
+        return ((height-184-(rows-1)*12)/rows).coerceIn(32,128)
+    }
+
     fun category(group:String)=group.substringAfter('|').trim().ifBlank { group }
     fun title(raw:String,group:String=""):String {
         var label=around.replace(raw," ").trim()

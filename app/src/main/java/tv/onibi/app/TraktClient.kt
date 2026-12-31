@@ -335,6 +335,24 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         }
     }
 
+    fun onWatchlist(title:PlaybackTitle,show:Boolean,owner:String):Boolean {
+        val kind=if (show) "show" else "movie"
+        return traktPages("sync/watchlist/"+kind+"s",{ response(it,expected=owner) }) { rows ->
+            (0 until rows.length()).mapNotNull { index ->
+                rows.optJSONObject(index)?.optJSONObject(kind)?.optJSONObject("ids")?.let { ids ->
+                    ids.optString("imdb")==title.imdbId || (title.tmdbId!=null && title.tmdbId==ids.optInt("tmdb"))
+                }
+            }
+        }.any { it }
+    }
+
+    fun finishedTitle(title:PlaybackTitle,show:Boolean,owner:String):Boolean? {
+        if (!show) return JSONArray(get("sync/history/movies/${title.imdbId}?limit=1",expected=owner)).length()>0
+        val progress=JSONObject(get("shows/${title.imdbId}/progress/watched?specials=false",expected=owner))
+        val aired=progress.optInt("aired")
+        return if(aired>0) progress.getInt("completed")>=aired else null
+    }
+
     fun watchedIds(tv:Boolean):Set<Int> {
         val owner=connectionKey() ?: return emptySet()
         val kind=if (tv) "show" else "movie"

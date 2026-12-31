@@ -1,14 +1,16 @@
 # Updating Onibi Playback on Fire TV
 
-Use the [permanent APK download](https://github.com/nmo-afk/onibi/releases/latest/download/onibi.apk) in Downloader. Bookmark that address or create one code for it. The subsequent redirects point to a particular release and expire, so keep the original address. Run Downloader again to get each update and choose **Install** over the existing **Onibi Playback** app. Keep the app installed to preserve its data.
+Enter **3067054** in Downloader or use the [permanent APK download](https://github.com/nmo-afk/onibi/releases/latest/download/onibi.apk). Choose **Install** over **Onibi Playback** and check the small version number under ONIBI. Keep your existing app installed so it retains your data. Save the original link or code, since the final redirect expires.
 
-This download targets `tv.onibi.app.playback`. The standard Onibi app uses `tv.onibi.app` and keeps separate data. Both can remain installed. A new release changes the file that Downloader retrieves. Fire TV still asks you to install the update.
+Starting with 1.1.0, Playback checks GitHub when the home screen gains focus. After a successful check it waits an hour before checking automatically again in the same process. New releases download in the background. Onibi checks the file size, SHA-256 digest, app identity, higher version code and matching signing certificate before offering the update. Choose **Install** or **Later**. If Fire TV asks, allow installs from Onibi Playback and confirm the update in the system installer. You can return to **Settings → Check for updates** to retry or use Downloader as a fallback.
+
+This feed targets `tv.onibi.app.playback`. Standard Onibi uses `tv.onibi.app` with separate data and manual APK updates. Both can remain installed.
 
 ## Publishing
 
-Every push to main starts [Publish Onibi Playback](../.github/workflows/playback-release.yml). The build job tests the backend, builds Playback and runs its Android tests and lint. The standard package and local builds retain their declared version. The workflow uses the higher of the source version code and the last published Playback code plus one.
+Every push to main starts [Publish Onibi Playback](../.github/workflows/playback-release.yml). The build job tests the backend, builds Playback and runs its Android tests and lint. The standard package and local builds retain their declared version. The workflow uses the higher of the source version code and the last published Playback code plus one. The 1.1.0 baseline is code 10031. Published Playback builds increment the last version component with the code, so 10032 becomes 1.1.1. Failed builds do not consume a version.
 
-The publishing job starts on a clean runner. It checks the unsigned file digest, package name, Fire TV launcher, minimum SDK and version before signing. It verifies the RC4 and RC5 signing certificate, alignment and signed manifest. It uploads `onibi.apk` to a draft with its own tag, then downloads the draft asset for a byte comparison. The job checks the branch head and current release code again before making the draft the latest public release.
+The publishing job starts on a clean runner. It checks the unsigned file digest, package name, Fire TV launcher, minimum SDK and version before signing. It verifies the existing Onibi signing certificate, alignment and signed manifest. It uploads `onibi.apk` to a draft with its own tag, then downloads the draft asset for a byte comparison. The job checks the branch head and current release code again before making the draft the latest public release.
 
 Keep the latest release reserved for Playback. The workflow reads its `playback-<code>-…` tag and fails closed on an unexpected format. A failed run leaves the previous release in place. A failed upload can leave an unpublished draft. Review the [Actions log](https://github.com/nmo-afk/onibi/actions/workflows/playback-release.yml), correct the issue and rerun the workflow from main. A manual dispatch is also available on main.
 

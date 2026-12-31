@@ -132,7 +132,7 @@ class MainActivity : BrowsingActivity() {
         }
         currentConnection = shelfLoader.connectionKey(section.id)
         layoutRevision = HomeLayout(this).revision
-        render(savedInstanceState?.getString("focus"))
+        render(savedInstanceState?.getString("focus") ?: intent.getStringExtra("from_live")?.let { "nav:$it" })
     }
 
     override fun onResume() {
@@ -167,6 +167,11 @@ class MainActivity : BrowsingActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) PlaybackUpdates.check(this)
+    }
+
     override fun onPause() {
         if (ShelfChanges.listener===onActivityChanged) ShelfChanges.listener=null
         reminderHandler.removeCallbacks(due)
@@ -177,6 +182,7 @@ class MainActivity : BrowsingActivity() {
 
     override fun onDestroy() {
         homeSpotlight?.detach()
+        homeSpotlight=null
         clearArtworkRequests()
         artworkThread.shutdownNow()
         progressWorker.shutdownNow()
@@ -277,9 +283,9 @@ class MainActivity : BrowsingActivity() {
         }
     }
 
-    private fun switchTo(next: Section) {
+    private fun switchTo(next: Section, keepNav:Boolean=false) {
         if (page == Page.Home && section == next) {
-            focusViews["spotlight"]?.requestFocus()
+            focusViews[if (keepNav) "nav:${next.id}" else "spotlight"]?.requestFocus()
             return
         }
         section = next
@@ -289,7 +295,7 @@ class MainActivity : BrowsingActivity() {
         backStack.clear()
         savedHome = null
         page = Page.Home
-        render()
+        render(if (keepNav) "nav:${next.id}" else null)
         refreshShelves()
     }
 
@@ -387,23 +393,26 @@ class MainActivity : BrowsingActivity() {
             .putExtra("section",section.id.takeIf { page in listOf("continue","later","next","history") }))
     }
 
-    private fun liveDestination() {
+    private fun liveDestination(hover:Boolean=false) {
         val playlist=M3uProfile.current(this)!=null
         val provider=xtream()!=null
+        if (hover && !playlist && !provider) return
         val target=if (playlist || provider) LiveBrowserActivity::class.java else LivePlaylistActivity::class.java
-        startActivity(Intent(this,target).putExtra("playlist",playlist && (!provider || preferences.getBoolean("live_playlist",false))))
+        startActivity(Intent(this,target).putExtra("header",hover).putExtra("playlist",playlist && (!provider || preferences.getBoolean("live_playlist",false))))
     }
 
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
         val target=intent.getStringExtra("from_live") ?: return
         if (target=="more") homeOptions()
-        else DemoCatalog.sections.firstOrNull { it.id==target }?.let { switchTo(it) }
+        else DemoCatalog.sections.firstOrNull { it.id==target }?.let { switchTo(it,true) }
     }
 
     private fun homeOptions(status:String="") {
         val anime=section.id.startsWith("anime-")
         val options=linkedMapOf<String,()->Unit>(
+            "Search" to { startActivity(Intent(this,SearchActivity::class.java)) },
+            "Settings" to { startActivity(Intent(this,SettingsActivity::class.java)) },
             "Browse rows" to { jumpToShelf() },
             "Browse teams" to { startActivity(liveSearch()) },
             "Search "+tabLabel(section) to { open(Page.Search()) },
@@ -502,7 +511,11 @@ class MainActivity : BrowsingActivity() {
             setPadding(tv.dp(MARGIN), tv.dp(12), tv.dp(MARGIN), tv.dp(28))
             clipChildren = true
         }
-        val scroll = ScrollView(this).apply {
+        val homeRows = page==Page.Home
+        val scroll = object:ScrollView(this@MainActivity) {
+            override fun computeScrollDeltaToGetChildRectOnScreen(rect:Rect):Int =
+                if(homeRows) 0 else super.computeScrollDeltaToGetChildRectOnScreen(rect)
+        }.apply {
             isFocusable = false
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -524,9 +537,9 @@ class MainActivity : BrowsingActivity() {
         val generation = remoteGeneration
         val view = focusViews[restoreFocus] ?: resolveFocus(restoreShelf) ?: default
         fun focusAfterLayout() {
-            if (this.screen !== screen || generation!=remoteGeneration || !view.isAttachedToWindow || nowPlayingFocused()) return
+            if (this.screen !== screen || generation!=remoteGeneration || !view.isAttachedToWindow || nowPlayingFocused() || isDestroyed || isFinishing) return
             val bounds=Rect(0,0,view.width,view.height)
-            if (current is Page.Category || current is Page.Search) {
+            if ((current is Page.Category || current is Page.Search) && view !in navigation) {
                 // An off-screen poster must be visible before ScrollView restores focus.
                 val target=Rect(bounds)
                 scroll.offsetDescendantRectToMyCoords(view,target)
@@ -551,22 +564,17 @@ class MainActivity : BrowsingActivity() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         header.addView(logo, LinearLayout.LayoutParams(tv.dp(33), tv.dp(33)))
-        header.addView(tv.label("ONIBI", 23, bold = true).apply { letterSpacing = 0.17f },
-            tv.wrap().apply { marginStart = tv.dp(8); marginEnd = tv.dp(26) })
+        header.addView(tv.wordmark(),tv.wrap().apply { marginStart=tv.dp(8); marginEnd=tv.dp(18) })
         val controls = tv.row()
-        val buttons = DemoCatalog.sections.map { target ->
-            val selected = page != Page.Live && target == section
-            navButton(tabLabel(target), "nav:${target.id}", selected) { switchTo(target) }
-        } + navButton("Live TV", "nav:live", page == Page.Live) {
-            liveDestination()
-        } + navButton("Search","nav:search",false) {
-            startActivity(Intent(this,SearchActivity::class.java))
-        } + navButton("More","nav:more",false) { homeOptions() } + navButton("Settings", "nav:settings", false) {
-            startActivity(Intent(this, SettingsActivity::class.java))
+        val buttons=sectionControls(this,tv,if(page==Page.Live) "live" else section.id) { key,hover ->
+            when(key) {
+                "more" -> homeOptions()
+                "live" -> liveDestination(hover)
+                else -> switchTo(DemoCatalog.sections.first { it.id==key },hover)
+            }
         }
-        for (button in buttons) {
-            controls.addView(button, tv.wrap().apply { marginEnd = tv.dp(7) })
-        }
+        buttons.forEach { focusViews[it.tag as String]=it }
+        tv.addSections(controls,buttons)
         header.addView(horizontal(controls), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
         if (resources.configuration.screenWidthDp >= 900) {
             header.addView(android.widget.TextClock(this).apply {
@@ -581,20 +589,6 @@ class MainActivity : BrowsingActivity() {
     }
 
     private fun tabLabel(target: Section) = target.label.substringBefore(" ·")
-
-    private fun navButton(label: String, key: String, selected: Boolean, onClick: () -> Unit): View =
-        bind(tv.control(label, selected).apply {
-            setSingleLine()
-            val pad=if (resources.configuration.screenWidthDp<1000) 10 else 16
-            setPadding(tv.dp(pad),0,tv.dp(pad),0)
-            if (!selected) {
-                val drawable=background as? android.graphics.drawable.StateListDrawable
-                background=android.graphics.drawable.StateListDrawable().apply {
-                    addState(intArrayOf(android.R.attr.state_focused),drawable)
-                    addState(intArrayOf(),android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-                }
-            }
-        }, key, onClick)
 
     private fun previewTitle(item:MediaItem,slot:String):Boolean =
         item.kind in setOf(ItemKind.MOVIE,ItemKind.SHOW) && item.absolute==null &&
@@ -674,17 +668,17 @@ class MainActivity : BrowsingActivity() {
             true
         }
         val artCheck = Runnable {
-            if (homeSpotlight === hero && !isDestroyed) requestVisibleArtwork(media, hero)
+            if (homeSpotlight === hero && !isDestroyed && !isFinishing && !artworkThread.isShutdown) requestVisibleArtwork(media, hero)
         }
         checkArtwork = artCheck
         val ahead = Runnable {
-            if (homeSpotlight !== hero || isDestroyed || !hasWindowFocus() || BrowsePerformance.light) return@Runnable
+            if (homeSpotlight !== hero || isDestroyed || isFinishing || !hasWindowFocus() || BrowsePerformance.light) return@Runnable
             val selected = shelfFocus() ?: return@Runnable
             val bounds = Rect()
             val viewport = Rect()
             val upcoming = nearbyCards(cards.map { it.size }, selected.row, selected.column, direction)
                 .mapNotNull { (row, column) ->
-                    val card = cards[row][column]
+                    val card = cards.getOrNull(row)?.getOrNull(column) ?: return@mapNotNull null
                     val window = card.parent?.parent as? View ?: return@mapNotNull null
                     if (card.getGlobalVisibleRect(bounds) && window.getGlobalVisibleRect(viewport) &&
                         bounds.intersect(viewport)) return@mapNotNull null
@@ -710,11 +704,14 @@ class MainActivity : BrowsingActivity() {
             if (scroll.scrollY != y) scroll.scrollTo(0, y)
         }
         scroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> alignRow() }
+        content.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> alignRow() }
         scroll.setOnScrollChangeListener { _, _, _, _, _ ->
             if (homeSpotlight === hero) deferArt()
         }
         (navigation + hero.action).forEach { button ->
-            button.setOnFocusChangeListener { _, focused ->
+            val prior=button.onFocusChangeListener
+            button.setOnFocusChangeListener { v, focused ->
+                prior?.onFocusChange(v,focused)
                 if (focused && hero === homeSpotlight) {
                     spotlight()
                     if (button.tag=="nav:${section.id}") scroll.scrollTo(0,0)
@@ -791,13 +788,17 @@ class MainActivity : BrowsingActivity() {
                         } else row
                     }
                 }
-                val base=preview?.withCatalogue(section.id,widget.title,data?.labels?.get(widget.title))
+                val base=preview?.let { row ->
+                    if(section.id.startsWith("anime-") && data!=null) data.animePreview(row,widget.title)
+                    else row.withCatalogue(section.id,widget.title,data?.labels?.get(widget.title))
+                }
                 val tail=tails[index]
                 if (tail!=null && (base==null || !tail.matches(base,currentConnection))) tails.remove(index)
                 val full=base?.let { tails[index]?.display(it) ?: it }
                 val link=base?.let { ShelfPages.link(it,widget.title) }
                 val key = "row:${section.id}:${widget.title}"
                 val all=full?.items.orEmpty()
+                val count=all.titleCount()
                 fullRows[index]=all
                 val anchor=if (saved?.row==index) moveTo ?: media[focus]?.let { "$key:${it.id}" } else null
                 val target=if (anchor==null) -1 else all.indexOfFirst { "$key:${it.id}"==anchor }
@@ -814,7 +815,7 @@ class MainActivity : BrowsingActivity() {
                 slot.removeAllViews()
                 boundRows[index] = next
                 cards[index] = if (next == null) emptyList() else {
-                    mediaRow(slot, next.title, next.items, next.style, key,all.size).also { newCards ->
+                    mediaRow(slot, next.title, next.items, next.style, key,count).also { newCards ->
                         newCards.forEachIndexed { column, card ->
                             val entry = next.items[column]
                             media[card] = entry
@@ -834,40 +835,20 @@ class MainActivity : BrowsingActivity() {
                                 try { updateHome?.invoke() } finally { moveTo=null }
                                 true
                             }
-                            var expand: Runnable? = null
-                            var wide: View? = null
                             val originalFocus=card.onFocusChangeListener
                             card.setOnFocusChangeListener { view, focused ->
                                 originalFocus?.onFocusChange(view,focused)
-                                if (card is FrameLayout && next.style == RowStyle.POSTER) {
-                                    expand?.let(card::removeCallbacks)
-                                    expand = null
-                                    if (!focused && wide != null) {
-                                        card.removeView(wide)
-                                        wide = null
-                                        card.layoutParams = card.layoutParams.apply { width = tv.dp(118) }
-                                    } else if (focused) {
-                                        val action = Runnable {
-                                            if (!card.isAttachedToWindow || !card.isFocused || homeSpotlight !== hero || wide != null) return@Runnable
-                                            val art = Artwork.forItem(decorated(entry),true)
-                                            if (art.first == null || art.first == art.poster || card.getChildAt(0) !is TmdbArtworkView) return@Runnable
-                                            wide = TmdbArtworkView(this,art)
-                                            card.addView(wide,1,FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
-                                            card.layoutParams = card.layoutParams.apply { width = tv.dp(258) }
-                                        }
-                                        expand = action
-                                        card.postDelayed(action,if (BrowsePerformance.light) 260L else 145L)
-                                    }
-                                }
                                 if (focused && homeSpotlight === hero) {
-                                    val target = decorated(entry)
-                                    if (!previewTitle(target,widget.title)) hero.hide()
-                                    else {
-                                    marks.draw(tv,hero.shell,target)
-                                    hero.show(target, target.reason ?: "${next.title}  ·  ${start + column + 1} / ${all.size}", true)
+                                    if (!previewTitle(entry,widget.title)) hero.hide()
+                                    else hero.prepare(card,::alignRow) {
+                                        if (homeSpotlight===hero && card.isFocused) {
+                                            val target=decorated(entry)
+                                            marks.draw(tv,hero.shell,target)
+                                            hero.show(target,target.reason ?: "${next.title}  ·  ${start+column+1} / $count",true)
+                                        }
                                     }
-                                    scroll.post { alignRow() }
                                     if (!scroll.isLayoutRequested) alignRow()
+                                    scroll.post { alignRow() }
                                     deferArt()
                                 }
                             }
@@ -875,7 +856,7 @@ class MainActivity : BrowsingActivity() {
                     }
                 }
             }
-            rowSizes=widgets.indices.associate { widgets[it].title to fullRows[it].size }
+            rowSizes=widgets.indices.associate { widgets[it].title to fullRows[it].titleCount() }
             media.forEach { (v,item) -> if (v is FrameLayout) marks.draw(tv,v,item) }
             rows.clear()
             rows += listOf(hero.action)
@@ -960,7 +941,7 @@ class MainActivity : BrowsingActivity() {
                         if (isCancelled || isDestroyed || session != artGeneration || key != currentConnection ||
                             pendingArt[item.id] !== this || section.id != sectionId) return@runOnUiThread
                         pendingArt.remove(item.id)
-                        val updated = get()
+                        val updated = runCatching { get() }.getOrNull() ?: return@runOnUiThread
                         if (updated.posterUrl!=null || updated.backdropUrl!=null) {
                             if (resolvedArt.size>=250) resolvedArt.remove(resolvedArt.keys.first())
                             resolvedArt[item.id] = updated
@@ -976,7 +957,7 @@ class MainActivity : BrowsingActivity() {
                                 else {
                                     val slot = visibleWidgets.getOrNull(focus.row)?.title ?: return@runOnUiThread
                                     val name = accountShelves()?.labels?.get(slot) ?: slot
-                                    "$name  ·  ${focus.column + 1} / ${homeCards[focus.row].size}"
+                                    "$name  ·  ${focus.column + 1} / ${rowSizes[slot] ?: homeCards.getOrNull(focus.row)?.size ?: 0}"
                                 }
                             val target = media[currentFocus]?.takeIf { it.id==updated.id }?.let(::decorated) ?: updated
                             if (focus==null || previewTitle(target,visibleWidgets.getOrNull(focus.row)?.title.orEmpty()))
@@ -1189,6 +1170,10 @@ class MainActivity : BrowsingActivity() {
         val item=current.item
         heading(content,if (item.title=="View all") item.subtitle else item.title,item.description)
         return wall(content,rows,current,current.wall) {
+            if (item.id=="chart/Plan to Watch" && section.id.startsWith("anime-")) {
+                val full=accountShelves()?.rows?.get("Plan to Watch")
+                if (!full.isNullOrEmpty()) return@wall CataloguePager.local(full.alphabetical())
+            }
             val local=if (item.id.startsWith("shelf/") || item.id.startsWith("trakt/")) {
                 val name=item.tags.firstOrNull() ?: item.id.substringAfter('/')
                 val data=accountShelves()

@@ -13,27 +13,26 @@ internal fun Activity.liveHeader(tv:TvStyle,playlist:Boolean,home:()->Unit):Line
     val row=tv.row().apply { setPadding(tv.dp(26),0,tv.dp(26),0) }
     row.addView(ImageView(this).apply { setImageResource(R.drawable.onibi_icon) },
         LinearLayout.LayoutParams(tv.dp(32),tv.dp(32)))
-    row.addView(tv.label("ONIBI",21,tv.text,true).apply { letterSpacing=.14f },
-        tv.wrap().apply { marginStart=tv.dp(7); marginEnd=tv.dp(18) })
+    row.addView(tv.wordmark(21),tv.wrap().apply { marginStart=tv.dp(7); marginEnd=tv.dp(18) })
     val options=tv.row()
-    fun nav(label:String,tag:String,run:()->Unit) {
-        val b=tv.control(label,selected=tag=="live").apply {
-            this.tag="nav:$tag"
-            isFocusable=true
-            setPadding(tv.dp(12),0,tv.dp(12),0)
-            setOnClickListener { run() }
-        }
-        options.addView(b,tv.wrap().apply { marginEnd=tv.dp(7) })
-    }
     fun main(section:String) {
         startActivity(Intent(this,MainActivity::class.java).putExtra("from_live",section)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
-    for (section in DemoCatalog.sections) nav(section.label.substringBefore(" ·"),section.id) { main(section.id) }
-    nav("Live TV","live",home)
-    nav("Search","search") { startActivity(liveSearch(if (playlist) "M3U" else "Xtream")) }
-    nav("More","more") { main("more") }
-    nav("Settings","settings") { startActivity(Intent(this,SettingsActivity::class.java)) }
+    tv.addSections(options,sectionControls(this,tv,"live") { section,_ ->
+        when (section) {
+            "live" -> home()
+            "more" -> AlertDialog.Builder(this).setTitle("More").setOnKeyListener(RemoteGuard())
+                .setItems(arrayOf("Search","Settings","Browse options")) { _,which ->
+                    when (which) {
+                        0 -> startActivity(liveSearch(if (playlist) "M3U" else "Xtream"))
+                        1 -> startActivity(Intent(this,SettingsActivity::class.java))
+                        else -> main("more")
+                    }
+                }.show()
+            else -> main(section)
+        }
+    })
     row.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(options) },
         LinearLayout.LayoutParams(0,-2,1f))
     if (resources.configuration.screenWidthDp>=900) row.addView(TextClock(this).apply {
@@ -54,7 +53,8 @@ internal class LiveBrowserActivity:ServiceScreen() {
     private var continuous=emptyList<XtreamChannel>()
     private var grid:GridView?=null
     private val images=Executors.newFixedThreadPool(2)
-    private var imageGeneration=0
+    private val pending=mutableMapOf<String,MutableList<java.lang.ref.WeakReference<FrameLayout>>>()
+    @Volatile private var imageGeneration=0
     private val metadata by lazy { TmdbClient(applicationContext) }
     private var dirty=false
     private val refresh:(String)->Unit={ scope ->
@@ -92,6 +92,8 @@ internal class LiveBrowserActivity:ServiceScreen() {
     }
     override fun onDestroy() {
         LiveRefresh.remove(refresh)
+        imageGeneration++
+        pending.clear()
         images.shutdownNow()
         super.onDestroy()
     }
@@ -104,22 +106,18 @@ internal class LiveBrowserActivity:ServiceScreen() {
                 if (account!=null && store.stamp("channels:")==0L)
                     runCatching { store.refreshChannels(account,XtreamGroup(null,"All channels")) { app.xtream()?.scope==feed.scope } }
                 val names=store.savedGroups().associateBy { it.id }
-                val around=ArrayList<XtreamChannel>()
-                val roots=linkedMapOf<String,MutableMap<String,XtreamGroup>>()
-                store.eachEnabledChannel { c ->
-                    val g=names[c.groupId] ?: XtreamGroup(c.groupId,c.groupName.ifBlank { c.groupId.ifBlank { "Other" } })
-                    val nonstop=LiveDirectory.continuous(c)
-                    if (nonstop) around+=c
-                    val prefix=if (nonstop) LiveDirectory.ALL_DAY else LiveDirectory.prefix(g.name)
-                    roots.getOrPut(prefix) { linkedMapOf() }[c.groupId]=g
-                }
-                roots.mapValues { it.value.values.sortedBy { g -> g.name.lowercase() } } to around
+                val index=LiveDirectory.Index(names)
+                store.eachEnabledChannel(index::add)
+                index.folders() to index.nonstop
             }
         }) { (groups,nonstop) ->
             dirty=false
             directory=groups
             continuous=nonstop
-            if (group?.let { it !in groups.keys }==true) { group=null; category=null }
+            if (group?.let { it !in groups && !(it==LiveDirectory.ALL_DAY && nonstop.isNotEmpty()) }==true) {
+                group=null; category=null
+            }
+            if (category!=null && category!="*" && groups[LiveDirectory.ALL_DAY].orEmpty().none { it.id==category }) category=null
             show()
         }
     }
@@ -195,7 +193,11 @@ internal class LiveBrowserActivity:ServiceScreen() {
         }
     }
     private fun show() {
+        val headerTag=(currentFocus?.tag as? String)?.takeIf { it.startsWith("nav:") }
+            ?: if(grid==null && intent.getBooleanExtra("header",false)) "nav:live" else null
+        intent.removeExtra("header")
         imageGeneration++
+        pending.clear()
         val root=tv.column().apply { background=OnibiBackdrop() }
         root.addView(liveHeader(tv,playlist,::home),LinearLayout.LayoutParams(-1,tv.dp(64)))
         val tools=tv.row()
@@ -208,7 +210,7 @@ internal class LiveBrowserActivity:ServiceScreen() {
         tools.addView(search,LinearLayout.LayoutParams(0,tv.dp(48),1f))
         tools.addView(tv.control("Options").apply { isFocusable=true; setOnClickListener { options() } },
             tv.wrap().apply { marginStart=tv.dp(12); height=tv.dp(48) })
-        root.addView(tools,LinearLayout.LayoutParams(-1,-2).apply { marginStart=tv.dp(32); marginEnd=tv.dp(32) })
+        if (group==null) root.addView(tools,LinearLayout.LayoutParams(-1,-2).apply { marginStart=tv.dp(32); marginEnd=tv.dp(32) })
         root.addView(tv.label(group ?: "Live TV",19,tv.text,true),tv.wrap().apply { leftMargin=tv.dp(32); topMargin=tv.dp(12) })
         val items=tiles()
         grid=null
@@ -216,17 +218,22 @@ internal class LiveBrowserActivity:ServiceScreen() {
             root.addView(tv.label("No channels here yet. Check enabled categories in Options.",16,tv.muted),
                 tv.wrap().apply { marginStart=tv.dp(32); topMargin=tv.dp(24) })
             setContentView(root)
-            search.requestFocus()
+            if (group==null) search.requestFocus() else root.findViewWithTag<View>("nav:live")?.requestFocus()
             return
         }
         val posters=category!=null
         val width=resources.configuration.screenWidthDp-64
         val paint=tv.label("",17,tv.text,true).paint
         val longest=if (posters) 0f else items.maxOf { paint.measureText(it.name) } / resources.displayMetrics.density
-        val cols=if (posters) 6 else if (longest>width*.46f) 1 else if (longest>width*.31f) 2 else if (longest>width*.22f) 3 else 4
+        val cols=if (group==null) 4 else if (posters) 6 else if (longest>width*.46f) 1 else if (longest>width*.31f) 2 else if (longest>width*.22f) 3 else 4
         val cardWidth=(width-12*(cols-1))/cols
-        val cardHeight=if (posters) cardWidth*3/2 else maxOf(if (group==null) 118 else 80,
+        val screenHeight=resources.configuration.screenHeightDp-(if (NowPlaying.summary!=null) 54 else 0)
+        val cardHeight=when {
+            group==null -> LiveDirectory.landingHeight(screenHeight,items.size,cols)
+            posters -> minOf(cardWidth*3/2,(screenHeight-150)/2)
+            else -> maxOf(80,
             (kotlin.math.ceil(longest/(cardWidth-28).coerceAtLeast(1)).toInt()+1)*23+20)
+        }
         val wall=GridView(this).apply {
             numColumns=cols
             verticalSpacing=tv.dp(12)
@@ -240,7 +247,7 @@ internal class LiveBrowserActivity:ServiceScreen() {
                 override fun getView(position:Int,convert:View?,parent:ViewGroup):View {
                     val tile=items[position]
                     val v=tv.artwork(tile.name)
-                    v.layoutParams=AbsListView.LayoutParams(-1,-2)
+                    v.layoutParams=AbsListView.LayoutParams(-1,tv.dp(cardHeight))
                     v.minimumHeight=tv.dp(cardHeight)
                     v.contentDescription=tile.c?.name ?: tile.name
                     v.isDuplicateParentStateEnabled=false
@@ -272,7 +279,9 @@ internal class LiveBrowserActivity:ServiceScreen() {
                         true
                     }
                     key==KeyEvent.KEYCODE_DPAD_UP && selectedItemPosition<cols -> {
-                        if (event.action==KeyEvent.ACTION_DOWN) search.requestFocus()
+                        if (event.action==KeyEvent.ACTION_DOWN) {
+                            if (group==null) search.requestFocus() else root.findViewWithTag<View>("nav:live")?.requestFocus()
+                        }
                         true
                     }
                     else -> false
@@ -285,7 +294,7 @@ internal class LiveBrowserActivity:ServiceScreen() {
         })
         setContentView(root)
         val pos=when { posters -> posterPosition; group!=null -> categoryPosition; else -> prefixPosition }
-        wall.requestFocusFromTouch()
+        if(headerTag!=null) root.findViewWithTag<View>(headerTag)?.requestFocus() else wall.requestFocusFromTouch()
         wall.setSelection(pos.coerceIn(items.indices))
     }
     private fun favourite(c:XtreamChannel?) {
@@ -299,32 +308,51 @@ internal class LiveBrowserActivity:ServiceScreen() {
             }.show()
     }
     private fun poster(card:FrameLayout,c:XtreamChannel) {
+        // A readable fallback remains in place for channels without a unique match.
+        val fallback=tv.label(LiveDirectory.title(c.name,c.groupName),15,tv.text,true).apply {
+            gravity=Gravity.CENTER
+            maxLines=4
+            setPadding(tv.dp(8),0,tv.dp(8),tv.dp(38))
+        }
+        card.addView(fallback,FrameLayout.LayoutParams(-1,-1))
         val query=LiveDirectory.poster(c) ?: return
         val cache=getSharedPreferences("continuous_posters",0)
         val key=opaque(query.toString())
-        fun draw(url:String) {
-            if (Artwork.address(url)!=null) card.addView(TmdbArtworkView(this,Artwork(Artwork.address(url),null)),0,
-                FrameLayout.LayoutParams(-1,-1))
-        }
-        val stamp=cache.getLong("time/$key",0L)
-        val cached=cache.getString(key,null)
-        if (epochNow()-stamp in 0L..(if (cached==null) 86400L else 604800L)) {
-            cached?.let(::draw)
-            return
+        fun draw(target:FrameLayout,url:String) {
+            val address=Artwork.address(url) ?: return
+            target.addView(TmdbArtworkView(this,Artwork(address,null)),1,FrameLayout.LayoutParams(-1,-1))
         }
         val current=imageGeneration
         card.postDelayed({
             if (current!=imageGeneration || !card.isShown || images.isShutdown) return@postDelayed
-            images.submit {
-                if (!card.isAttachedToWindow || !metadata.connected) return@submit
-                val url=runCatching {
-                    query.match(metadata.search(query.title,query.tv)) ?: query.match(metadata.search(query.title,!query.tv))
-                }.getOrElse { return@submit }
-                cache.edit().putString(key,url).putLong("time/$key",epochNow()).apply()
-                if (url!=null) runOnUiThread { if (current==imageGeneration && card.isAttachedToWindow) draw(url) }
+            val stamp=cache.getLong("time/$key",0L)
+            val cached=cache.getString(key,null)
+            if (epochNow()-stamp in 0L..(if (cached==null) 86400L else 604800L)) {
+                if (cached!=null) draw(card,cached)
+                return@postDelayed
             }
-        },350)
+            val views=pending.getOrPut(key) { mutableListOf() }
+            views.add(java.lang.ref.WeakReference(card))
+            if (views.size>1) return@postDelayed
+            images.submit {
+                val url=runCatching {
+                    if (!viewsNeedArtwork(current) || !metadata.connected) return@runCatching null
+                    val result=query.match(metadata.search(query.title,query.tv))
+                        ?: query.match(metadata.search(query.title,!query.tv))
+                    cache.edit().putString(key,result).putLong("time/$key",epochNow()).apply()
+                    result
+                }.getOrNull()
+                runOnUiThread {
+                    if(pending[key]!==views) return@runOnUiThread
+                    pending.remove(key)
+                    if (url!=null && current==imageGeneration) views.forEach { ref ->
+                        ref.get()?.takeIf { it.isAttachedToWindow }?.let { draw(it,url) }
+                    }
+                }
+            }
+        },if (cache.contains(key)) 0L else 140L)
     }
+    private fun viewsNeedArtwork(current:Int)=current==imageGeneration && !images.isShutdown
     @Deprecated("Use the standard Back action")
     override fun onBackPressed() {
         when {

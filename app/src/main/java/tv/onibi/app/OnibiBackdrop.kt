@@ -4,25 +4,37 @@ import android.graphics.*
 import android.graphics.drawable.Drawable
 import kotlin.math.abs
 
-/** Shaders are built once per screen size, with no bitmap or animation loop. */
+/** Four low-contrast curves in the original aubergine. No bitmap or render loop. */
 internal class OnibiBackdrop:Drawable() {
-    private val paint=Paint(Paint.DITHER_FLAG)
-    private var shades=emptyList<Shader>()
-    override fun onBoundsChange(b: Rect) {
-        if (b.isEmpty) return
+    private val paint=Paint(Paint.DITHER_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val waves=mutableListOf<Pair<Path,Shader>>()
+    override fun onBoundsChange(b:Rect) {
+        waves.clear()
+        if(b.isEmpty) return
         val w=b.width().toFloat()
         val h=b.height().toFloat()
-        fun glow(x:Float,y:Float,r:Float,color:Int)=RadialGradient(x*w,y*h,r*w,
-            color,color and 0xffffff,Shader.TileMode.CLAMP)
-        shades=listOf(LinearGradient(0f,0f,w,h,intArrayOf(0xff191321.toInt(),0xff100e19.toInt(),
-            0xff100c14.toInt()),null,Shader.TileMode.CLAMP),
-            glow(.03f,.04f,.67f,0x542f508b),glow(.83f,-.1f,.54f,0x64502662),
-            glow(1.04f,.54f,.36f,0x456f3341),glow(.37f,1.35f,.69f,0x45332063))
+        fun wave(start:Float,y1:Float,y2:Float,end:Float,shade:Int) {
+            val line=Path().apply {
+                moveTo(0f,start*h)
+                cubicTo(.32f*w,y1*h,.65f*w,y2*h,w,end*h)
+                lineTo(w,h); lineTo(0f,h); close()
+                offset(b.left.toFloat(),b.top.toFloat())
+            }
+            waves.add(line to LinearGradient(0f,b.top+minOf(start,end)*h,0f,b.bottom.toFloat(),
+                shade,shade and 0xffffff,Shader.TileMode.CLAMP))
+        }
+        wave(.23f,.68f,-.18f,.12f,0x681c1527)
+        wave(.34f,.79f,-.05f,.31f,0x461e1628)
+        wave(.81f,.32f,.95f,.47f,0x701b1425)
+        wave(.64f,.36f,1.13f,.73f,0x5821172d)
     }
     override fun draw(canvas:Canvas) {
-        for (layer in shades) {
-            paint.shader=layer
-            canvas.drawRect(bounds,paint)
+        paint.shader=null
+        paint.color=0xff100d16.toInt()
+        canvas.drawRect(bounds,paint)
+        for ((path,shade) in waves) {
+            paint.shader=shade
+            canvas.drawPath(path,paint)
         }
     }
     override fun setAlpha(value:Int) { paint.alpha=value; invalidateSelf() }

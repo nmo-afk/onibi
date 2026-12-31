@@ -29,6 +29,14 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
         secrets.write(CONNECTION, JSONObject().put("token", value).put("id", id).toString())
     }
 
+    fun editor(owner:String)=AniListEditor(owner) { doc ->
+        val profile=secrets.read(CONNECTION)?.let(::JSONObject)
+        if (profile==null || profile.getInt("id").toString()!=owner) throw ServiceError("AniList account changed.")
+        query(doc,token=profile.getString("token")).also {
+            if(connectionKey()!=owner) throw ServiceError("AniList account changed.")
+        }
+    }
+
     fun plan(id: Int,owner: String,add: Boolean) {
         val profile=secrets.read(CONNECTION)?.let(::JSONObject)
         if (profile?.optInt("id")?.toString()!=owner || id<=0) throw ServiceError("AniList account changed.")
@@ -143,16 +151,33 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
         return AnimeTracking(::connectionKey) { doc,args -> query(doc,args,token) }.sync(owner,id,episode,operation)
     }
 
+    // Read each personal list once per refresh. Shuffle or sort only after all pages arrive.
+    fun personal(row:String):List<AnimeTitle> {
+        val owner=connectionKey() ?: throw ServiceError("Connect AniList first.")
+        val all=linkedMapOf<Int,AnimeTitle>()
+        val pages=mutableSetOf<List<Int>>()
+        var page=1
+        var more=false
+        do {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val results=list(row,page++,50) { more=it }
+            if (connectionKey()!=owner || (results.isNotEmpty() && !pages.add(results.map { it.id })))
+                throw ServiceError("AniList changed during refresh. Try again.")
+            for (entry in results) all[entry.id]=entry
+        } while(more)
+        return all.values.toList()
+    }
+
     fun list(row: String,page: Int=1,limit: Int=20,more: (Boolean)->Unit={}): List<AnimeTitle> {
         val today = LocalDate.now()
         when (row) {
-            "Airing This Season" -> return catalogue(today, status = "RELEASING")
+            "Airing This Season" -> return catalogue(today, status = "RELEASING",page=page,limit=limit,next=more)
             "Airing Last Season" -> return catalogue(today.minusMonths(3))
             "Airing Next Season" -> return catalogue(today.plusMonths(3))
-            "Trending" -> return catalogue(sort = "TRENDING_DESC")
+            "Trending" -> return catalogue(sort = "TRENDING_DESC",page=page,limit=limit,next=more)
             "Trending This Year" -> return catalogue(year = today.year, sort = "TRENDING_DESC")
             "Popular" -> return catalogue(sort = "POPULARITY_DESC")
-            "Top Rated" -> return catalogue(sort = "SCORE_DESC")
+            "Top Rated" -> return catalogue(sort = "SCORE_DESC",page=page,limit=limit,next=more)
             "Favourites" -> return catalogue(sort = "FAVOURITES_DESC")
         }
         val profile = secrets.read(CONNECTION)?.let(::JSONObject)
