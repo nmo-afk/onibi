@@ -74,7 +74,7 @@ internal object NetworkDirectory {
             current ?: run {
                 val saved=PublicMediaCache(context.cacheDir).read(KEY,MAX_BYTES,90)
                 val live=saved?.let { runCatching { read(String(it,Charsets.UTF_8)) }.getOrNull() }.orEmpty()
-                tiles(live+bundled(context)).also { current=it }
+                CatalogueGroups.networks(context,tiles(live+bundled(context))).also { current=it }
             }
         }
     }
@@ -92,7 +92,7 @@ internal object NetworkDirectory {
                 if (records.isEmpty()) return@thread
                 val bytes=records.joinToString("\n") { it.line() }.toByteArray()
                 if (bytes.size>MAX_BYTES) return@thread
-                val combined=tiles(records+bundled(context))
+                val combined=CatalogueGroups.networks(context,tiles(records+bundled(context)))
                 PublicMediaCache(context.cacheDir).write(KEY,bytes,MAX_BYTES)
                 synchronized(this) { current=combined }
                 prefs.edit().putLong(KEY,now+TimeUnit.DAYS.toMillis(7)).apply()

@@ -104,7 +104,7 @@ internal object LiveRefresh {
         try {
             GuideStore(app,scope).use { store ->
                 val listDue=due(store.stamp("channels:"),now,store.stamp("selection"),choice)
-                val guideDue=hasGuide() && due(store.stamp("xml"),now,store.stamp("xml_selection"),choice)
+                val guideDue=hasGuide() && (store.stamp("guide_match_version")<2L || due(store.stamp("xml"),now,store.stamp("xml_selection"),choice))
                 fun supplement() {
                     if (active() && prefs(app).getBoolean("supplement_epg",true)) {
                         val added=try { store.fillGuideGaps(now,active) }
@@ -124,8 +124,8 @@ internal object LiveRefresh {
                     }
                     return
                 }
-                if (!requested && flags.getInt("guide_import",0)==5 && flags.getLong("attempt_selection",0L)==choice.code && now-flags.getLong("attempt",0L) in 0..1799) return
-                flags.edit().putInt("guide_import",5).putLong("attempt",now).putLong("attempt_selection",choice.code)
+                if (!requested && flags.getInt("guide_import",0)==6 && flags.getLong("attempt_selection",0L)==choice.code && now-flags.getLong("attempt",0L) in 0..1799) return
+                flags.edit().putInt("guide_import",6).putLong("attempt",now).putLong("attempt_selection",choice.code)
                     .putString("refresh_status","Updating saved Live TV data…").apply()
                 if (listDue) {
                     try {

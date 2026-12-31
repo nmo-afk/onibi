@@ -165,7 +165,8 @@ internal class TmdbArtworkView @JvmOverloads constructor(
     private fun showBitmap(bitmap: Bitmap, uri: URI) {
         showingArtwork = true
         val usePoster = role == ArtRole.SPOTLIGHT && uri == artwork.poster
-        if (usePoster) setImageDrawable(PosterBackdrop(bitmap)) else {
+        if (role==ArtRole.LOGO && scaleType==ScaleType.FIT_XY) setImageDrawable(BrandArt(bitmap))
+        else if (usePoster) setImageDrawable(PosterBackdrop(bitmap)) else {
             setImageBitmap(bitmap)
             drawable?.setFilterBitmap(true)
         }

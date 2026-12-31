@@ -8,7 +8,7 @@ import java.time.LocalDate
 
 internal data class AnimeTitle(val id: Int, val title: String, val description: String, val subtitle: String,
     val posterUrl: String?, val backdropUrl: String?, val genres: List<String>, val total: Int?=null, val next: Int?=null, val unaired: Int?=null, val romaji: String?=null, val malId: Int?=null,
-    val year: Int?=null,val airingAt: Long?=null,val format: String?=null,val status: String?=null,val studios: Map<Int,String> = emptyMap(),val progressAt: Long?=null)
+    val year: Int?=null,val airingAt: Long?=null,val format: String?=null,val status: String?=null,val studios: Map<Int,String> = emptyMap(),val progressAt: Long?=null,val rating: Double?=null)
 
 internal class AniListClient(context: Context,private val publicQuery: ((String,JSONObject)->JSONObject)?=null) {
     private val secrets = OnibiSecrets(context)
@@ -29,6 +29,64 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
         secrets.write(CONNECTION, JSONObject().put("token", value).put("id", id).toString())
     }
 
+    fun plan(id: Int,owner: String,add: Boolean) {
+        val profile=secrets.read(CONNECTION)?.let(::JSONObject)
+        if (profile?.optInt("id")?.toString()!=owner || id<=0) throw ServiceError("AniList account changed.")
+        val token=profile.getString("token")
+        val data=query("query { Viewer { id } Media(id: $id,type: ANIME) { id mediaListEntry { id status progress repeat notes score private customLists startedAt { year } } } }",token=token)
+        val media=data.optJSONObject("Media")
+        if (connectionKey()!=owner || data.optJSONObject("Viewer")?.optInt("id")?.toString()!=owner || media?.optInt("id")!=id)
+            throw ServiceError("Cannot verify this AniList entry.")
+        val old=media.optJSONObject("mediaListEntry")
+        if (old!=null && old.optString("status")!="PLANNING") throw ServiceError("Already on another AniList list. Your progress is unchanged.")
+        if (add && old==null) {
+            val result=query("mutation { SaveMediaListEntry(mediaId: $id,status: PLANNING) { status } }",token=token)
+            if (result.optJSONObject("SaveMediaListEntry")?.optString("status")!="PLANNING") throw ServiceError("Check AniList Planning.")
+        } else if (!add && old!=null) {
+            val key=old.optInt("id")
+            val custom=old.optJSONObject("customLists")
+            if (key<=0 || old.optInt("progress")>0 || old.optInt("repeat")>0 || old.optDouble("score",0.0)>0 ||
+                !((old.opt("notes") as? String).isNullOrBlank()) || old.optBoolean("private") ||
+                (old.optJSONObject("startedAt")?.optInt("year") ?: 0)>0 ||
+                custom?.keys()?.asSequence()?.any { custom.optBoolean(it) }==true)
+                throw ServiceError("Edit this entry on AniList to preserve your history and notes.")
+            val result=query("mutation { DeleteMediaListEntry(id: $key) { deleted } }",token=token)
+            if (result.optJSONObject("DeleteMediaListEntry")?.optBoolean("deleted")!=true) throw ServiceError("Check AniList Planning.")
+        }
+    }
+
+    fun completedAnime():Map<Int,Set<String>> {
+        val profile=secrets.read(CONNECTION)?.let(::JSONObject) ?: return emptyMap()
+        val viewer=profile.getInt("id")
+        val data=query("""query { MediaListCollection(userId: $viewer,type: ANIME,status: COMPLETED) {
+            lists { entries { media { id title { english romaji } } } }
+        } }""",token=profile.getString("token"))
+        val lists=data.optJSONObject("MediaListCollection")?.optJSONArray("lists") ?: return emptyMap()
+        if (connectionKey()!=viewer.toString()) return emptyMap()
+        return buildMap {
+            for (i in 0 until lists.length()) {
+                val entries=lists.optJSONObject(i)?.optJSONArray("entries") ?: continue
+                for (j in 0 until entries.length()) {
+                    val media=entries.optJSONObject(j)?.optJSONObject("media") ?: continue
+                    val title=media.optJSONObject("title") ?: continue
+                    put(media.getInt("id"),listOf("english","romaji").mapNotNull { title.opt(it) as? String }.map(::searchText).toSet())
+                }
+            }
+        }
+    }
+
+    fun related(id: Int): List<AnimeTitle> {
+        require(id>0)
+        val nodes=query("""query { Media(id: $id,type: ANIME,isAdult: false) {
+          relations { nodes { id idMal type averageScore format status episodes seasonYear isAdult title { english romaji }
+          description(asHtml: false) coverImage { extraLarge large } bannerImage genres nextAiringEpisode { episode } } }
+        } }""").optJSONObject("Media")?.optJSONObject("relations")?.optJSONArray("nodes") ?: return emptyList()
+        return (0 until nodes.length()).mapNotNull { index ->
+            val media=nodes.optJSONObject(index) ?: return@mapNotNull null
+            if (media.optString("type")=="ANIME" && media.optInt("id")!=id) entry(media,"AniList") else null
+        }.distinctBy { it.id }
+    }
+
     fun disconnect() = secrets.write(CONNECTION, null)
 
     /** One lookup for the entry, numbered episode labels and (when signed in) list progress.
@@ -43,7 +101,7 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
             query (${'$'}id: Int!) {
                 $account
                 Media(id: ${'$'}id, type: ANIME, isAdult: false) {
-                    id idMal format status episodes seasonYear startDate { year } isAdult
+                    id idMal averageScore format status episodes seasonYear startDate { year } isAdult
                     title { english romaji } description(asHtml: false)
                     coverImage { large extraLarge } bannerImage genres
                     nextAiringEpisode { episode airingAt }
@@ -102,6 +160,7 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
         val status = when (row) {
             "Current", "Next Up" -> "CURRENT"
             "Rewatching" -> "REPEATING"
+            "On Hold" -> "PAUSED"
             "Plan to Watch" -> "PLANNING"
             else -> return emptyList()
         }
@@ -113,7 +172,7 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
                 pageInfo { hasNextPage }
                 mediaList(userId: ${'$'}id, type: ANIME, status: ${'$'}status, sort: UPDATED_TIME_DESC) {
                   progress updatedAt media {
-                    id idMal format status title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult studios(isMain: true) { nodes { id name } }
+                    id idMal averageScore format status title { english romaji } episodes seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult studios(isMain: true) { nodes { id name } }
                     nextAiringEpisode { episode airingAt }
                   }
                 }
@@ -144,7 +203,7 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
     fun browse(page: Int,term: String?,label: String,genre: Boolean,media: (AnimeTitle)->MediaItem,
                category: MediaItem?=null): CatalogueBatch {
         val type=category?.id?.substringBefore('/')
-        if ((type==null || type=="chart") && label in setOf("Current","Next Up","Plan to Watch","Rewatching") && term==null && !genre) {
+        if ((type==null || type=="chart") && label in setOf("Current","Next Up","Plan to Watch","Rewatching","On Hold") && term==null && !genre) {
             var next=false
             val rows=list(label,page,CataloguePager.SIZE) { next=it }
             return CatalogueBatch(rows.map(media),next,"AniList",numbered=true)
@@ -299,7 +358,7 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
                 pageInfo { hasNextPage }
                 media(type: ANIME, isAdult: false, $dates search: ${'$'}term, status: ${'$'}status, season: ${'$'}season, seasonYear: ${'$'}year,
                       sort: ${'$'}sort, genre: ${'$'}genre, tag: ${'$'}tag) {
-                  id idMal format status title { english romaji } episodes nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult studios(isMain: true) { nodes { id name } }
+                  id idMal averageScore format status title { english romaji } episodes nextAiringEpisode { episode airingAt } seasonYear description(asHtml: false) coverImage { large extraLarge } bannerImage genres isAdult studios(isMain: true) { nodes { id name } }
                 }
               }
             }
@@ -349,6 +408,7 @@ internal class AniListClient(context: Context,private val publicQuery: ((String,
                     if (id>0 && label.isNotBlank()) put(id,label)
                 }
             },
+            rating=media.optInt("averageScore").takeIf { it in 1..100 }?.div(10.0),
             format=media.opt("format") as? String,status=media.opt("status") as? String,
             year=media.optInt("seasonYear").takeIf { it in 1900..2200 }
                 ?: media.optJSONObject("startDate")?.optInt("year")?.takeIf { it in 1900..2200 },
@@ -396,7 +456,7 @@ internal class AniListActivity : ServiceScreen() {
         genres = null
         screen("Anime", "AniList and Otaku-style discovery") {
             if (client.connected) {
-                listOf("Next Up", "Current", "Rewatching", "Plan to Watch").forEach { registerList(it) }
+                listOf("Next Up", "Current", "Rewatching", "On Hold", "Plan to Watch").forEach { registerList(it) }
             }
             listOf("Airing This Season", "Airing Last Season", "Airing Next Season", "Trending This Year",
                 "Popular", "Top Rated", "Favourites").forEach { registerList(it) }
@@ -488,20 +548,9 @@ internal class AniListActivity : ServiceScreen() {
         val page=results ?: return account()
         screen(chosenList.orEmpty(),"AniList   ·   Page ${page.index+1}",focus) {
             catalogueWall(page,::turnPage) { m ->
-                val id=m.id.substringAfter("anilist:").toInt()
-                detail(AnimeTitle(id,m.title,m.description,m.subtitle,m.posterUrl,m.backdropUrl,m.tags,m.total,m.next,
-                    m.unaired,m.romaji,m.malId,m.year,m.airingAt,m.animeFormat,m.animeStatus,m.studios))
+                openTitlePage(m)
             }
             action("Back to AniList") { account() }
-        }
-    }
-
-    private fun detail(title: AnimeTitle) {
-        chosenTitle = title
-        screen(title.title, title.subtitle) {
-            if (title.description.isNotBlank()) note(title.description)
-            action(if (title.format=="MOVIE") "Open film" else "Browse AniList episodes") { startActivity(AnimeMappingActivity.request(this@AniListActivity,title)) }
-            action("Back to list") { list("anilist:${title.id}") }
         }
     }
 

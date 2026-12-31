@@ -86,7 +86,7 @@ internal class XtreamActivity : ServiceScreen() {
         if (owner==account?.scope && !configuring && current!=null && channel==null && guideStart==null && !isFinishing) {
             load("Reading saved channels…",{
                 GuideStore(applicationContext,owner).use {
-                    if (current.id==FAVOURITE_GROUP) it.favouriteChannels() else it.channels(current.id)
+                    if (current.id==FAVOURITE_GROUP) LiveDirectory.sorted(it.favouriteChannels()) else it.channels(current.id)
                 }
             }) { saved ->
                 if (group==current && channel==null && guideStart==null && saved!=channels) {
@@ -168,7 +168,7 @@ internal class XtreamActivity : ServiceScreen() {
     private fun loadChannels(selected: XtreamGroup) {
         if (selected.id == FAVOURITE_GROUP) {
             val owner=account?.scope ?: return signIn()
-            load("Reading favourites…", { GuideStore(applicationContext,owner).use { it.favouriteChannels() } }) {
+            load("Reading favourites…", { GuideStore(applicationContext,owner).use { LiveDirectory.sorted(it.favouriteChannels()) } }) {
                 group=selected
                 channels=it
                 paged=0

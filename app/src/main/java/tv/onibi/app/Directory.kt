@@ -15,7 +15,7 @@ internal object Directory {
         return Brand(name.trim(),id,null,region,icon.takeIf(logo::matches).orEmpty())
     }
 
-    fun bundled(context: Context,tv: Boolean)=CatalogueBrands.providerTiles(bundledBrands(context,tv))
+    fun bundled(context: Context,tv: Boolean)=CatalogueGroups.providers(context,tv,CatalogueBrands.providerTiles(bundledBrands(context,tv)))
 
     private fun bundledBrands(context: Context,tv: Boolean): List<Brand> {
         val format=if (tv) 't' else 'm'
@@ -43,7 +43,8 @@ internal object Directory {
         }
         if (brands.isEmpty()) throw ServiceError("No regional providers available.")
         // Some plans only appear in per-title availability, even in a fresh directory.
-        return CatalogueBrands.providerTiles(brands+if (context!=null) bundledBrands(context,tv) else emptyList())
+        val raw=CatalogueBrands.providerTiles(brands+if (context!=null) bundledBrands(context,tv) else emptyList())
+        return if (context!=null) CatalogueGroups.providers(context,tv,raw) else raw
     }
 
     fun bundledFilters(context: Context,tv: Boolean): Map<String,List<MediaItem>> {

@@ -335,6 +335,19 @@ internal class TraktClient(context: Context,private val publicRequest: ((String)
         }
     }
 
+    fun watchedIds(tv:Boolean):Set<Int> {
+        val owner=connectionKey() ?: return emptySet()
+        val kind=if (tv) "show" else "movie"
+        val data=JSONArray(get("sync/watched/$kind"+"s",expected=owner))
+        if (owner!=connectionKey()) return emptySet()
+        return buildSet {
+            for (i in 0 until data.length()) {
+                val row=data.optJSONObject(i) ?: continue
+                if (row.optInt("plays",1)>0) row.optJSONObject(kind)?.optJSONObject("ids")?.optInt("tmdb")?.takeIf { it>0 }?.let(::add)
+            }
+        }
+    }
+
     fun allowed(title: PlaybackTitle,show: Boolean=false)=title.forTrakt &&
         !AnimeIdentities(app).matches(title.imdbId,title.tmdbId,show || title.series)
 

@@ -17,9 +17,17 @@ internal object HomeCollections {
         "Trending This Year","Popular","Top Rated","Favourites")
 
     fun templates(section: String): List<MediaRow> {
-        val names=if (section.startsWith("anime-")) listOf(SEASONS,CALENDAR,STUDIOS,DECADES,YEARS)
-            else listOf(BROWSE,DECADES,YEARS,LANGUAGES,RATINGS)
+        val names=if (section.startsWith("anime-")) listOf(SEASONS,CALENDAR,DECADES)
+            else listOf(BROWSE,DECADES,LANGUAGES,RATINGS)
         return (names+SHORTCUTS).map { MediaRow(it,if (it==CALENDAR) RowStyle.LANDSCAPE else RowStyle.TILE,emptyList()) }
+    }
+
+    fun years(decade: MediaItem): List<MediaItem> {
+        val start=decade.title.removeSuffix("s").toInt()
+        val end=minOf(start+9,java.time.LocalDate.now().year)
+        return listOf(decade.copy(title="All "+decade.title)) + (end downTo start).map {
+            MediaItem("year/$it",it.toString(),"Year","Browse $it titles",ItemKind.CATEGORY)
+        }
     }
 
     private val knownLanguages by lazy {

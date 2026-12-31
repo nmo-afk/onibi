@@ -68,7 +68,7 @@ internal fun MediaRow.withCatalogue(section: String,slot: String,label: String?)
             "Anime Trending" -> "chart/Trending"
             "Airing This Season" -> "chart/$slot"
             "Current" -> if (label=="Top Rated") "chart/Top Rated" else "chart/Current"
-            "Rewatching","Next Up","Plan to Watch" -> "chart/$slot"
+            "Rewatching","Next Up","Plan to Watch","On Hold" -> "chart/$slot"
             else -> "shelf/$slot"
         }
         label=="Trending This Week" -> "chart/trending"
@@ -202,6 +202,9 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
             category?.id=="chart/popular" -> DiscoverPages { filtered }
         else -> null
     }
+    val family=category?.takeIf { discover!=null && it.catalogueRoutes.size>1 }?.let {
+        FamilyPages(it) { filtered }
+    }
     val startsAt=epochNow()
     return CataloguePager { n ->
         if (connectionKey(section)!=owner) throw ServiceError("The connection changed. Open this list again.")
@@ -210,6 +213,9 @@ internal fun ConnectedShelfLoader.collection(section: String,category: MediaItem
                 anime && category?.id=="directory/studios" -> aniList.studios(n)
                 anime && kind=="calendar" -> aniList.airing(n,startsAt,::media)
                 anime -> aniList.browse(n,query,tag,kind=="genre",::media,category)
+                family!=null && filtered -> family.read { route,page,window ->
+                    tmdb.browse(tv,page,category=category,provider=route,window=window)
+                }
                 kind=="network" && (brand?.network==null || !filtered) -> {
                     val name=category?.network ?: tag
                     val (items,more,numbered)=trakt.networkPage(name,n,brand?.region)

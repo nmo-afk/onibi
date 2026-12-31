@@ -66,6 +66,30 @@ internal class LiveImportTest {
         assertNull(StationLogos.candidate(account.base,"$address?token=sensitive"))
     }
 
+    @Test fun uhdFavouriteUsesTheOnlyMatchingProgrammeAfterImportAndKeepsItsChannel() {
+        val scope="m3u_4ktest"
+        val name="4K | UHD 3840p"
+        GuideStore(app,scope).use { db ->
+            db.clear()
+            db.saveGroups(listOf(XtreamGroup("2",name)))
+            db.replaceChannels { batch ->
+                batch.add(first.copy(name="4K | City News UHD 3840p",guideId=""))
+                batch.add(first.copy(id="8",name="4K | City News +1 UHD",guideId=""))
+            }
+            val xml="""<tv><channel id="main.gb"><display-name>City News FHD</display-name></channel>${guide("Headlines","main.gb")}</tv>"""
+            db.replaceGuide(now=time) { it.parse(xml.byteInputStream(),ZoneOffset.UTC,account.base,it.matchStations()) }
+            val channels=mutableListOf<XtreamChannel>()
+            db.eachEnabledChannel { channels.add(it) }
+            assertEquals(listOf("main.gb",""),channels.map { it.guideId })
+            LiveFavourites.set(app,scope,channels.first(),true)
+            val selected=db.favouriteChannels().single()
+            assertEquals(first.id,selected.id)
+            assertEquals(name,selected.groupName)
+            assertEquals("Headlines",db.window(selected,time,time+100).single().title)
+            LiveFavourites.set(app,scope,selected,false)
+        }
+    }
+
     @Test fun missingIdsUseUnambiguousNamesForListingsAndArtworkAndRespectCorrections() {
         GuideStore(app,"matching").use { db ->
             db.replaceChannels {

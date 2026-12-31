@@ -188,12 +188,13 @@ internal class MediaHubActivity : ServiceScreen() {
                             message("Confirm this anime match again from Anime.")
                             return
                         }
-                        startActivity(if (row.show) TraktActivity.showIntent(this@MediaHubActivity,t,t.tmdbId)
+                        if (card.isCatalogueTitle() && t.anime==null) openTitlePage(card)
+                        else startActivity(if (row.show) TraktActivity.showIntent(this@MediaHubActivity,t,t.tmdbId)
                             else TitleSourcesActivity.intent(this@MediaHubActivity,t,manual = t.anime != null && t.absolute==null))
                     }
                     if (page != "later") play()
                     else AlertDialog.Builder(this@MediaHubActivity).setTitle(label).setOnKeyListener(RemoteGuard())
-                        .setPositiveButton(if (row.show) "Episodes" else "Play") { _,_ -> play() }
+                        .setPositiveButton(if (row.show) "Episodes" else if (t.series) "Play" else "Details") { _,_ -> play() }
                         .setNeutralButton("Remove") { _,_ -> pins.toggle(t,row.show); library() }
                         .setNegativeButton("Back",null).show()
                 }

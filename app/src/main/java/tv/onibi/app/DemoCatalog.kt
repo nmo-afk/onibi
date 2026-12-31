@@ -44,7 +44,8 @@ data class MediaItem(
     val animeFormat: String? = null,
     val animeStatus: String? = null,
     val studios: Map<Int,String> = emptyMap(),
-)
+    val catalogueRoutes: List<String> = emptyList(),
+) : java.io.Serializable
 
 data class MediaRow(val title: String, val style: RowStyle, val items: List<MediaItem>)
 
@@ -259,7 +260,7 @@ object DemoCatalog {
                 poster("Anime Trending", trains, atlas, radio),
                 tile("Genres & Tags", category("otaku", "Fantasy"), category("otaku", "Adventure"),
                     category("otaku", "Slice of Life"), category("otaku", "Coming of Age")),
-                poster("Anime Most Watched", garden, atlas),
+                poster("On Hold", garden, atlas),
                 tile("Search Anime", search("anime-otaku","Search Anime")),
             ),
         )

@@ -70,6 +70,38 @@ internal class CatalogueUiTest {
         } finally { c.pause().stop().destroy() }
     }
 
+    @Test fun filmActionsShareOneRowAndShowsSkipTheExtraDetailScreen() {
+        val ctrl=Robolectric.buildActivity(android.app.Activity::class.java).create().start().resume().visible().windowFocusChanged(true)
+        val host=ctrl.get()
+        try {
+            val film=MediaItem("fixture","The ferry","2021","A long story. ".repeat(260),ItemKind.MOVIE,
+                rating=7.9,fromAccount=true)
+            val page=TitleInformation(host,TvStyle(host),film,true)
+            val tv=TvStyle(host)
+            host.setContentView(page.scroll.apply { setPadding(tv.dp(44),tv.dp(24),tv.dp(44),tv.dp(24)) })
+            page.enter()
+            loop.idleFor(120,TimeUnit.MILLISECONDS)
+            val controls=listOf("play","manual","watchlist","watched").map { key ->
+                requireNotNull(page.scroll.findViewWithTag<View>("detail:$key"))
+            }
+            assertEquals(1,controls.map { it.parent }.distinct().size)
+            assertTrue(controls.all { it.isFocusable && it.visibility==View.VISIBLE })
+            assertTrue(controls.last().right<=page.scroll.width)
+            assertTrue(page.scroll.canScrollVertically(1))
+            assertSame(controls.first(),host.window.decorView.findFocus())
+            assertTrue(host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN)))
+            host.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_DOWN))
+            loop.idleFor(500,TimeUnit.MILLISECONDS)
+            assertTrue(page.scroll.scrollY>0)
+            host.openTitlePage(film.copy(tmdbId=8))
+            assertEquals(MovieActivity::class.java.name,shadowOf(host).nextStartedActivity.component?.className)
+            host.openTitlePage(film.copy(kind=ItemKind.SHOW,tmdbId=8))
+            assertEquals(TraktActivity::class.java.name,shadowOf(host).nextStartedActivity.component?.className)
+            host.openTitlePage(film.copy(kind=ItemKind.SHOW,id="anilist:64",animeFormat="TV"))
+            assertEquals(AnimeMappingActivity::class.java.name,shadowOf(host).nextStartedActivity.component?.className)
+        } finally { ctrl.pause().stop().destroy() }
+    }
+
     @Test fun watchedMenuKeepsOpenAndLibraryForAnApplicableCard() {
         val c=Robolectric.buildActivity(MainActivity::class.java).create().start().resume().visible()
         try {
@@ -83,8 +115,10 @@ internal class CatalogueUiTest {
                 val dialog=ShadowAlertDialog.getLatestAlertDialog()
                 val list=dialog.listView
                 assertEquals(if (done) "Mark unwatched" else "Mark watched",list.getItemAtPosition(0))
-                assertEquals("Open",list.getItemAtPosition(1))
-                assertEquals("Library",list.getItemAtPosition(2))
+                assertEquals("Add to watchlist",list.getItemAtPosition(1))
+                assertEquals("Remove from watchlist",list.getItemAtPosition(2))
+                assertEquals("Open",list.getItemAtPosition(3))
+                assertEquals("Library",list.getItemAtPosition(4))
                 dialog.dismiss()
             }
         } finally { c.pause().stop().destroy() }
@@ -106,7 +140,11 @@ internal class CatalogueUiTest {
             when (section.id) {
                 "tv" -> assertTrue("Action & Adventure" in tags && "TV Movie" !in tags)
                 "movies" -> assertTrue("Action" in tags && "Reality" !in tags)
-                else -> assertEquals(listOf("Drama"),tags)
+                else -> {
+                    assertEquals(18,tags.size)
+                    assertEquals(tags.distinct(),tags)
+                    assertTrue("Drama" in tags && "Sci-Fi" in tags && "Slice of Life" in tags)
+                }
             }
         }
     }

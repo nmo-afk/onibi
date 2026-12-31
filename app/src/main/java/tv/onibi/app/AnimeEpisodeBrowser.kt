@@ -18,21 +18,28 @@ internal class AnimeEpisodeBrowser(
     private val marks: Map<Int,AnimeMark>,private val focus: Int,
     private val select: (Int)->Unit,private val jump: ()->Unit
 ) {
+    private var infoRail:InformationRail?=null
+    fun closeInformation()=infoRail?.back()==true
+    val showingInformation get()=infoRail?.visible==true
+    private fun media()=ConnectedShelfLoader(host.applicationContext).media(guide.entry)
     var optionsFor: ((Int)->Unit)?=null
     var change: ((Int,Boolean)->Unit)?=null
     private fun menu(n: Int) {
         val mark=marks[n]
         val watched=mark?.done ?: (n<=guide.watched)
-        if (change==null || n>guide.last) return jump()
+        val choices=linkedMapOf<String,()->Unit>()
+        if (change!=null && n<=guide.last) {
+            choices[WatchActions.label(watched)]={
+                WatchActions.confirm(host,"Episode $n",watched,true,false) { change?.invoke(n,!watched) }
+            }
+            choices["Play"]={ select(n) }
+            choices["Sources and episode details"]={ optionsFor?.invoke(n) ?: select(n) }
+        }
+        WatchActions.watchlist(host,media(),choices)
+        choices["Jump to episode"]=jump
         android.app.AlertDialog.Builder(host).setTitle("Episode $n").setOnKeyListener(RemoteGuard())
-            .setItems(arrayOf(WatchActions.label(watched),"Play","Sources and episode details","Jump to episode")) { _,index ->
-                when(index) {
-                    0 -> WatchActions.confirm(host,"Episode $n",watched,true,false) { change?.invoke(n,!watched) }
-                    1 -> select(n)
-                    2 -> optionsFor?.invoke(n) ?: select(n)
-                    else -> jump()
-                }
-            }.setNegativeButton("Cancel",null).show()
+            .setItems(choices.keys.toTypedArray()) { _,index -> choices.values.elementAt(index)() }
+            .setNegativeButton("Cancel",null).show()
     }
     private val options=EpisodeDisplay(host)
     private val current = guide.focus(marks)
@@ -46,8 +53,18 @@ internal class AnimeEpisodeBrowser(
         (list.adapter as? BaseAdapter)?.notifyDataSetChanged()
     }
     fun display() {
+        val season=tv.control("Season 1",selected=true).apply {
+            isFocusable=true
+            setOnClickListener { infoRail?.hide(); center(selected) }
+            setOnKeyListener { _,key,event ->
+                if (key!=KeyEvent.KEYCODE_DPAD_RIGHT) false else {
+                    if (event.action==KeyEvent.ACTION_DOWN) performClick()
+                    true
+                }
+            }
+        }
         val root = tv.column().apply {
-            setBackgroundColor(tv.background)
+            background=OnibiBackdrop()
             setPadding(tv.dp(42),tv.dp(24),tv.dp(42),tv.dp(16))
         }
         val item = guide.entry
@@ -102,13 +119,18 @@ internal class AnimeEpisodeBrowser(
             setOnItemClickListener { _,_,pos,_ -> select(pos+1) }
             setOnItemLongClickListener { _,_,pos,_ -> menu(pos+1); true }
             setOnKeyListener { _,code,event ->
-                if (code==KeyEvent.KEYCODE_MENU) {
+                if (code==KeyEvent.KEYCODE_DPAD_LEFT) {
+                    if (event.action==KeyEvent.ACTION_DOWN) season.requestFocus()
+                    true
+                } else if (code==KeyEvent.KEYCODE_MENU) {
                     if (event.action==KeyEvent.ACTION_UP) menu(selected)
                     true
                 } else false
             }
         }
-        root.addView(list,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
+        val body=tv.row()
+        infoRail=InformationRail(host,tv,body,list,::media).also { it.mount(season,options.railWidth) }
+        root.addView(body,LinearLayout.LayoutParams(MATCH_PARENT,0,1f))
         root.addView(tv.label("Select to play   ·   Menu for options   ·   Back to return",13,tv.muted),
             tv.wrap().apply { topMargin=tv.dp(8) })
         host.setContentView(root)

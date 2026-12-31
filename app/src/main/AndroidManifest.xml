@@ -39,6 +39,8 @@
         <activity android:name=".SettingsActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".DiagnosticsActivity" android:exported="false" />
         <activity android:name=".TorBoxActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".LiveBrowserActivity" android:exported="false" android:screenOrientation="landscape" />
+        <activity android:name=".MovieActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".TraktActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".TmdbActivity" android:exported="false" android:screenOrientation="landscape" />
         <activity android:name=".AniListActivity" android:exported="false" android:screenOrientation="landscape" />

@@ -21,7 +21,7 @@ internal class GuideMatcher {
         val suffix=id.substringAfterLast('.',"").lowercase()
         return region(suffix).ifEmpty {
             if (suffix.length==2 && suffix.all { it.isLetter() } && suffix !in setOf("hd","sd")) suffix
-            else region(searchText(name).removePrefix("la ").substringBefore(' '))
+            else region(searchText(name).replace(quality,"").trim().removePrefix("la ").substringBefore(' '))
         }
     }
 
@@ -61,9 +61,15 @@ internal class GuideMatcher {
 
     private companion object {
         val prefix=Regex("""^(?:(?:la )?colombia|col|co|usa?|gb|uk)\s+""")
-        val quality=Regex("""\b(?:sd|hd|fhd|uhd|hevc|h264|h265|raw|4k|8k|720p|1080p|2160p|50fps|60fps)\b""")
+        val quality=Regex("""\b(?:sd|hd|fhd|uhd|hevc|h264|h265|raw|4k|8k|ultra hd|full hd|(?:3840x)?(?:480|576|720|1080|2160|3840|4320) ?[pi]|50 ?fps|60 ?fps)\b""")
         // Preserve +1 time shifts, local editions and channel numbers.
         fun label(value: String)=searchText(value.replace("+"," plus ").replace("&"," and "))
-            .replaceFirst(prefix,"").replace(quality,"").replace(" ","")
+            .replace(quality,"").trim().replaceFirst(prefix,"").replace(" ","")
+            .let { when (it) {
+                "bbc1" -> "bbcone"
+                "bbc2" -> "bbctwo"
+                "itvone" -> "itv1"
+                else -> it
+            } }
     }
 }

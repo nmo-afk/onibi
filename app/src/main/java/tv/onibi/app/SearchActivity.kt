@@ -211,9 +211,12 @@ internal class SearchActivity : ServiceScreen() {
                 if (searchRank(query,label)>=4) return@mapNotNull null
                 Hit("recent/${t.providerId}",label,label,loader.media(TraktEntry(t,row.show,label,t.tmdbId))) {
                     if (owner == TraktClient(this).connectionKey() && AnimeBinding.permits(this,t)) {
+                        if (!t.series && t.anime==null) openTitlePage(loader.media(TraktEntry(t,row.show,label,t.tmdbId)))
+                        else {
                         val target = if (row.show) TraktActivity.showIntent(this,t,t.tmdbId)
                             else TitleSourcesActivity.intent(this,t,manual=t.anime!=null && t.absolute==null)
                         startActivity(target)
+                        }
                     } else message("Reopen search after checking this account or anime match.")
                 }
             }
@@ -329,35 +332,7 @@ internal class SearchActivity : ServiceScreen() {
         if (move) display()
     }
 
-    private fun information(m: MediaItem) {
-        val anime=m.id.substringAfter("anilist:","").toIntOrNull()
-        val series=m.kind==ItemKind.SHOW && m.animeFormat!="MOVIE"
-        val details=listOf(m.subtitle,m.tags.joinToString(" · "),m.description).filter { it.isNotBlank() }
-        AlertDialog.Builder(this).setTitle(m.title).setMessage(details.joinToString("\n\n"))
-            .setOnKeyListener(RemoteGuard()).setNegativeButton("Back",null)
-            .setPositiveButton(if (series) "Browse episodes" else "Open film") { _,_ ->
-                if (anime!=null) startActivity(AnimeMappingActivity.request(this,AnimeTitle(anime,m.title,m.description,
-                    m.subtitle,m.posterUrl,m.backdropUrl,m.tags,m.total,m.next,m.unaired,m.romaji,m.malId,
-                    m.year,m.airingAt,m.animeFormat,m.animeStatus)))
-                else openTitle(m,series)
-            }.show()
-    }
-
-    private fun openTitle(m: MediaItem,tv: Boolean) {
-        val tmdbId=m.tmdbId ?: return
-        choosing = true
-        load("Looking up the edition…",{ runCatching { tmdb.title(tmdbId,null,tv) }.getOrNull() }) { detail ->
-            choosing = false
-            display()
-            val id = detail?.imdbId
-            if (detail==null || id==null) startActivity(TitleRecoveryActivity.request(this,m))
-            else {
-                val t = PlaybackTitle(detail.title,detail.year,id,releaseYear=detail.year.toIntOrNull(),tmdbId=detail.id,released=detail.released)
-                val target = if (tv) TraktActivity.showIntent(this,t,detail.id) else TitleSourcesActivity.intent(this,t)
-                startActivity(target.withDiscovery(discoveryItem(detail,tv)))
-            }
-        }
-    }
+    private fun information(m: MediaItem) = openTitlePage(m)
 
     private fun display(changed: String?=null) {
         val waiting = results.values.count { it==null } + loading.size

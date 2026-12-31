@@ -226,13 +226,13 @@ private class SlideView(context: Context,frame: ScreensaverFrame): FrameLayout(c
         override fun onDraw(canvas: android.graphics.Canvas) {
             if (startedAt<0) return super.onDraw(canvas)
             val fraction=((android.os.SystemClock.uptimeMillis()-startedAt).toFloat()/length).coerceIn(0f,1f)
-            val scale=1f+.032f*fraction*fraction*(3f-2f*fraction)
+            val scale=1f+.125f*fraction*fraction*(3f-2f*fraction)
             val saved=canvas.save()
-            canvas.scale(scale,scale,width*.5f,height*.5f)
+            canvas.scale(scale,scale,width*frame.target.first,height*frame.target.second)
             super.onDraw(canvas)
             canvas.restoreToCount(saved)
             // One texture at a time, no bitmap copies or layout work.
-            if (fraction<1 && isAttachedToWindow) postInvalidateDelayed(40)
+            if (fraction<1 && isAttachedToWindow) postInvalidateOnAnimation()
         }
     }
     fun startMotion() {
@@ -257,7 +257,8 @@ private class SlideView(context: Context,frame: ScreensaverFrame): FrameLayout(c
         shade(GradientDrawable.Orientation.LEFT_RIGHT,0x52090810,0x29090810,0x00090810)
 
         val panel=tv.column()
-        val line=listOf(if (story.tv) "TV SERIES" else "MOVIE",story.year).filter(String::isNotEmpty).joinToString("   •   ")
+        val line=listOf(if (story.tv) "TV SERIES" else "MOVIE",story.year,
+            story.rating?.let { String.format(java.util.Locale.ROOT,"★ %.1f",it) }.orEmpty()).filter(String::isNotEmpty).joinToString("   •   ")
         panel.addView(tv.label(line,if (small) 11 else 13,tv.accent,true).apply {
             letterSpacing=.12f
             setShadowLayer(6f,0f,1f,Color.BLACK)

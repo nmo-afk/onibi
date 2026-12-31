@@ -320,7 +320,7 @@ internal class LivePlaylistActivity : ServiceScreen() {
         shownFavourites=LiveFavourites.ids(this,p.scope)
         if (mode=="favourites") {
             load("Reading favourites…",{
-                GuideStore(applicationContext,p.scope).use { it.favouriteChannels() }
+                GuideStore(applicationContext,p.scope).use { LiveDirectory.sorted(it.favouriteChannels()) }
             }) { showChannels(mode,start,p,it) }
             return
         }

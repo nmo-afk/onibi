@@ -180,7 +180,12 @@ internal class GuideStore(context: Context, val scope: String = "device") :
     fun channels(group: String? = null, offset: Int=0, limit: Int=-1,includeHidden: Boolean=false) =
         selectChannels(group,offset,limit,includeHidden,null)
 
-    private fun selectChannels(group: String?,offset: Int,limit: Int,includeHidden: Boolean,ids: Set<String>?): List<XtreamChannel> = buildList {
+    fun eachEnabledChannel(visit:(XtreamChannel)->Unit) {
+        selectChannels(null,0,-1,false,null,visit)
+    }
+
+    private fun selectChannels(group: String?,offset: Int,limit: Int,includeHidden: Boolean,ids: Set<String>?,
+                               visit:((XtreamChannel)->Unit)?=null): List<XtreamChannel> = buildList {
         val bound=ids?.takeIf { it.size<=900 }.orEmpty()
         val filter = (if (includeHidden) "" else " AND s.enabled=1") +
             (if (group == null) "" else " AND s.category=?") +
@@ -198,9 +203,10 @@ internal class GuideStore(context: Context, val scope: String = "device") :
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 val id=c.getString(0)
                 if (ids!=null && id !in ids) continue
-                add(XtreamChannel(id,c.getString(1),c.getString(2).ifEmpty { null },
+                val row=XtreamChannel(id,c.getString(1),c.getString(2).ifEmpty { null },
                     c.getString(3),c.getInt(4),c.getString(5),c.getString(6)?.ifEmpty { null },
-                    c.getString(7)?.takeIf { it.isNotEmpty() && it!=c.getString(6) },c.getString(8).orEmpty()))
+                    c.getString(7)?.takeIf { it.isNotEmpty() && it!=c.getString(6) },c.getString(8).orEmpty())
+                if (visit==null) add(row) else visit(row)
             }
         }
     }

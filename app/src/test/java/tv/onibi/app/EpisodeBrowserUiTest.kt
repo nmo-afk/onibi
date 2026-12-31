@@ -51,6 +51,27 @@ internal class EpisodeBrowserUiTest {
         idle(400)
     }
 
+    @Test fun informationAboveSeasonOneOpensInPlaceAndBackPreservesSelection() {
+        browser=SeasonBrowser(host,tv,"Crossing",listOf(SeasonDetails(1,count=12)),
+            EpisodeDisplay(host),load={ n -> browser.present(n,lines(n)) },
+            select={ opened=it.key },back={})
+        browser.information={ MediaItem("fixture","Crossing","2026","Long synopsis. ".repeat(20),ItemKind.SHOW,rating=8.1) }
+        browser.display(1)
+        idle(350)
+        key(KeyEvent.KEYCODE_DPAD_LEFT)
+        key(KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals("series:information",host.window.decorView.findFocus()?.tag)
+        key(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals("detail:watchlist",host.window.decorView.findFocus()?.tag)
+        assertTrue(browser.backToRail())
+        idle()
+        assertEquals("series:information",host.window.decorView.findFocus()?.tag)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals("1/8",browser.selected?.key)
+        assertNull(opened)
+    }
+
     @After fun close() {
         if (::browser.isInitialized) browser.close()
         ctrl.pause().stop().destroy()

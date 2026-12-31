@@ -253,6 +253,7 @@ internal fun GuideStore.replaceGuide(valid: ()->Boolean={true},now: Long=epochNo
             transaction { db ->
                 checkImport(valid)
                 batch.publishMappings(db)
+                mark(db,"guide_match_version",2L)
                 mark(db,"xml_slot",if (next==scope) 0L else 1L)
                 mark(db,"xml_rows",batch.count.toLong())
                 mark(db,"xml_selection",selection.code)

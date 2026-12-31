@@ -75,7 +75,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         focusable.clear()
         horizontalRows.clear()
         val page = tv.column().apply {
-            setBackgroundColor(tv.background)
+            background=OnibiBackdrop()
             setPadding(tv.dp(42), tv.dp(25), tv.dp(42), tv.dp(30))
         }
         val header=tv.row()
@@ -97,7 +97,7 @@ internal abstract class ServiceScreen : BrowsingActivity() {
         returnRow=null
         toolbar=focusable.take(pinned).takeWhile { it.parent===page && it !is ChannelRow }
         val fixed=if (toolbar.isEmpty()) null else tv.column().apply {
-            setBackgroundColor(tv.background)
+            background=OnibiBackdrop()
             val heading=tv.column().apply { setPadding(tv.dp(42),tv.dp(14),tv.dp(42),tv.dp(8)) }
             while (page.getChildAt(0)!==status) {
                 val child=page.getChildAt(0)

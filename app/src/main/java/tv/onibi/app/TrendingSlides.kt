@@ -6,7 +6,7 @@ import java.net.URI
 
 /** Only public, weekly trending movies and series with a landscape and a plot. */
 internal data class TrendingTitle(
-    val title: String, val tv: Boolean, val year: String, val plot: List<String>, val file: String
+    val title: String, val tv: Boolean, val year: String, val plot: List<String>, val file: String,val rating: Double?=null
 ) {
     fun images(fullHd: Boolean): List<URI> {
         val large=URI.create("https://image.tmdb.org/t/p/w1280/$file")
@@ -23,7 +23,7 @@ internal data class TrendingTitle(
             val title=item.title.trim().replace(spacing," ")
             val text=item.overview.trim().replace(spacing," ")
             if (title.isBlank() || text.isBlank()) return null
-            return TrendingTitle(title,tv,item.year,paragraphs(text),file)
+            return TrendingTitle(title,tv,item.year,paragraphs(text),file,item.rating?.takeIf { it in 0.01..10.0 })
         }
 
         // Do not ellipsize a plot. For a long description keep the same photo and
@@ -55,7 +55,23 @@ internal data class TrendingTitle(
     }
 }
 
-internal class ScreensaverFrame(val story: TrendingTitle,val photo: Bitmap)
+internal class ScreensaverFrame(val story: TrendingTitle,val photo: Bitmap) {
+    // Sample once on the slide worker. Favor a region with edges near a third of the frame.
+    val target=runCatching {
+        require(photo.width>=36 && photo.height>=24)
+        fun light(x:Int,y:Int):Int {
+            val c=photo.getPixel(x*photo.width/36,y*photo.height/24)
+            return (c shr 16 and 255)+2*(c shr 8 and 255)+(c and 255)
+        }
+        val weights=IntArray(9)
+        for (y in 2..21) for (x in 2..33) {
+            val diff=kotlin.math.abs(light(x+1,y)-light(x-1,y))+kotlin.math.abs(light(x,y+1)-light(x,y-1))
+            weights[y/8*3+x/12]+=diff
+        }
+        val best=weights.indices.maxByOrNull { weights[it] } ?: 4
+        .28f+.22f*(best%3) to .28f+.22f*(best/3)
+    }.getOrDefault(.68f to .42f)
+}
 
 internal fun interface SlideSource {
     fun next(): ScreensaverFrame?
@@ -66,15 +82,18 @@ internal class TrendingSlides(
     private val client: TmdbClient, private val fullHd: Boolean,
     private val photo: (URI,Boolean)->Bitmap?
 ) : SlideSource {
+    private var history:SlideHistory?=null
     constructor(app: Context,fullHd: Boolean):this(TmdbClient(app),fullHd,
-        { uri,offline -> TmdbArtworkView.backdrop(app,uri,offline) })
+        { uri,offline -> TmdbArtworkView.backdrop(app,uri,offline) }) { history=SlideHistory(app) }
 
     private fun feed(tv: Boolean): List<TrendingTitle> {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         return try {
             val cached=client.cachedDiscovery(tv,true)
             val records=cached.ifEmpty { client.discovery(tv,true) }
-            records.mapNotNull { TrendingTitle.from(it,tv) }.shuffled()
+            if (records.isEmpty()) return emptyList()
+            val hidden=history?.filter(tv)
+            records.filterNot { hidden?.invoke(it)==true }.mapNotNull { TrendingTitle.from(it,tv) }.shuffled()
         } catch (e: InterruptedException) {
             throw e
         } catch (_: Exception) {
@@ -113,5 +132,30 @@ internal class TrendingSlides(
             if (i==0) for (other in candidates.drop(1)) load(other,true)?.let { return it }
         }
         return null
+    }
+}
+
+/** One account-scoped snapshot for a rotation. Never send a trending title to a tracker. */
+private class SlideHistory(private val app:Context) {
+    private val marks by lazy { CardMarks(app) }
+    private val anime by lazy { AnimeIdentities(app) }
+    private val animeProgress by lazy { AnimeProgress(app).recent(true).filter { it.percent==null } }
+    private val completed by lazy { runCatching { AniListClient(app).completedAnime() }.getOrDefault(emptyMap()) }
+    private val animeIds by lazy { completed.keys+animeProgress.map { it.id } }
+    private val names by lazy { completed.values.flatten().toSet()+animeProgress.map { searchText(it.title) } }
+    fun filter(tv:Boolean):(TmdbTitle)->Boolean {
+        val client=TraktClient(app)
+        val watched=runCatching { client.watchedIds(tv) }.getOrDefault(emptySet())
+        val progress=LocalProgress(app)
+        val done=progress.latest(tv).filter { it.anime==null && progress.finished(it) }
+        val local=done.mapNotNull { it.tmdbId }.toSet()
+        val imdb=done.map { it.imdbId }.toSet()
+        return { m ->
+            val mapping=anime.mapped(m.imdbId,m.id,tv)
+            if (mapping.isNotEmpty()) mapping.any { it in animeIds }
+            else if (searchText(m.title) in names) true
+            else m.id in watched || m.id in local || m.imdbId in imdb ||
+                marks.state(discoveryItem(m,tv))?.watched==true
+        }
     }
 }

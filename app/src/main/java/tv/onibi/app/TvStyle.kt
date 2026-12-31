@@ -22,8 +22,8 @@ internal class TvStyle(val context: Context) {
     val text = Color.rgb(250, 247, 255)
     val muted = Color.rgb(188, 181, 199)
     val accent = Color.rgb(207, 188, 255)
-    private val focusColor = Color.rgb(255,212,118)
-    private val border = Color.rgb(65, 55, 83)
+    val focusColor = Color.rgb(255,212,118)
+    val border = Color.rgb(65, 55, 83)
     private val palettes = arrayOf(
         intArrayOf(0xff253848.toInt(), 0xff141825.toInt()),
         intArrayOf(0xff523349.toInt(), 0xff24162c.toInt()),

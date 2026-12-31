@@ -63,13 +63,31 @@ internal class TraktActivity : ServiceScreen() {
         val imdb = intent.getStringExtra("show_imdb")
         val title = intent.getStringExtra("show_title")
         catalogueId = intent.getIntExtra("tmdb_id", 0).takeIf { it > 0 && tmdb.connected && !client.connected }
+        val seed=catalogueTitle()
+        restoreSeason=savedInstanceState?.getInt("open_season",-1)?.takeIf { it>=0 }
+        restoreKey=savedInstanceState?.getString("open_episode")
         if ((client.connected || catalogueId != null) && imdb?.matches(Regex("tt[0-9]{6,12}")) == true && !title.isNullOrBlank()) {
-            val entry = TraktEntry(PlaybackTitle(title, "", imdb, tmdbId = intent.getIntExtra("tmdb_id",0).takeIf { it>0 }).fromRequest(intent), true, "")
-            showTitle(entry)
-            restoreSeason=savedInstanceState?.getInt("open_season",-1)?.takeIf { it>=0 }
-            restoreKey=savedInstanceState?.getString("open_episode")
-            openBrowser(entry)
+            val t=PlaybackTitle(title,"",imdb,tmdbId=intent.getIntExtra("tmdb_id",0).takeIf { it>0 }).fromRequest(intent)
+            begin(TraktEntry(t,true,seed?.description.orEmpty(),t.tmdbId))
+        } else if (seed!=null) {
+            screen(seed.title,"Looking up this edition…") { action("Back") { finish() } }
+            load("Checking the series…",{ runCatching { shelves.enrich(seed) }.getOrDefault(seed) }) { item ->
+                val t=item.playbackTitle()
+                if (t==null) {
+                    startActivity(TitleRecoveryActivity.request(this,item))
+                    finish()
+                } else begin(TraktEntry(t,true,item.description,item.tmdbId))
+            }
         } else showAccount()
+    }
+
+    private fun begin(entry:TraktEntry) {
+        selected=entry
+        screen(entry.title.title,"Opening episodes…") {
+            action("Retry") { openBrowser(entry) }
+            action("Back") { finish() }
+        }
+        openBrowser(entry)
     }
 
     private fun showAccount() {
@@ -166,7 +184,8 @@ internal class TraktActivity : ServiceScreen() {
             catalogueWall(page,::turnPage) { item ->
                 listKey=item.id
                 val title=item.playbackTitle()
-                if (title==null) startActivity(TitleRecoveryActivity.request(this@TraktActivity,item))
+                if (item.isCatalogueTitle()) openTitlePage(item)
+                else if (title==null) startActivity(TitleRecoveryActivity.request(this@TraktActivity,item))
                 else showTitle(TraktEntry(title,item.kind==ItemKind.SHOW,item.description,item.tmdbId))
             }
             action("Back to Trakt") { showAccount() }
@@ -207,8 +226,10 @@ internal class TraktActivity : ServiceScreen() {
                 { openEpisode(it,false) },::episodeOptions) {
                 cancelRequest()
                 leaveBrowser()
-                showTitle(entry)
+                if (selection==null) finish() else showCatalogue(listKey)
             }
+            val media=catalogueTitle()?.copy(imdbId=t.imdbId,tmdbId=t.tmdbId) ?: shelves.media(entry)
+            ui.information={ media }
             browser=ui
             ui.seasonMenu={ n ->
                 if (season!=n || visibleEpisodes.isEmpty()) ui.open(n,false)
@@ -217,8 +238,9 @@ internal class TraktActivity : ServiceScreen() {
                     val done=rows.isNotEmpty() && ui.seasonDone()
                     val label="Season $n"
                     android.app.AlertDialog.Builder(this).setTitle(label).setOnKeyListener(RemoteGuard())
-                        .setItems(arrayOf(WatchActions.label(done),"View episodes")) { _,index ->
-                            if (index==1) ui.open(n,true)
+                        .setItems(arrayOf(WatchActions.label(done),"Show watchlist","View episodes")) { _,index ->
+                            if (index==2) ui.open(n,true)
+                            else if (index==1) WatchActions.chooseList(this,media)
                             else WatchActions.confirm(this,label,done,false,true) {
                                 WatchActions.execute(this,{
                                     WatchActions.saveTv(applicationContext,t,data.owner,rows,!done,true) {
@@ -296,6 +318,7 @@ internal class TraktActivity : ServiceScreen() {
             options["Play"]={ openEpisode(line,false) }
             options["Choose a source"]={ openEpisode(line,true) }
         }
+        selected?.let { WatchActions.watchlist(this,shelves.media(it),options) }
         options["Jump to episode"]={ browser?.jump() }
         options["Season details"]={
             val info=browser?.seasons?.firstOrNull { it.number==season }
@@ -358,7 +381,7 @@ internal class TraktActivity : ServiceScreen() {
             browser!=null && entry!=null -> {
                 if (browser?.backToRail()==true) return
                 leaveBrowser()
-                showTitle(entry)
+                if (selection==null) finish() else showCatalogue(listKey)
             }
             entry != null -> if (selection == null) finish() else showCatalogue(listKey)
             selection != null || grant != null -> showAccount()

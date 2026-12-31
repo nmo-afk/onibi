@@ -21,7 +21,7 @@ class DemoCatalogTest {
             "anime-otaku" to listOf(
                 "Anime In Progress Episodes", "Next Up", "Current",
                 "Rewatching", "Plan to Watch", "Airing This Season",
-                "Anime Trending", "Genres & Tags", "Anime Most Watched",
+                "Anime Trending", "Genres & Tags", "On Hold",
                 "Search Anime"
             ),
         )

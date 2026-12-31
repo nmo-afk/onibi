@@ -175,6 +175,12 @@ internal class AnimeMappingActivity : ServiceScreen() {
                     intent.removeExtra(ANIME_ADVANCE)
                     beginNext(start,intent)
                 }
+                guide.film && intent.getBooleanExtra("film_start",false) -> {
+                    intent.removeExtra("film_start")
+                    intent.putExtra("return_to_film",true)
+                    number=1
+                    directAnime(true,intent.getBooleanExtra("film_manual",false))
+                }
                 guide.film || (reopen && start==saved) -> find(start)
                 else -> browse(start)
             }
@@ -247,6 +253,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         super.onRestart()
         if (!sameViewer()) return finish()
         if (returning || returnAfterPlay || continuing!=null) return
+        if (browser?.showingInformation==true) return
         if (inList) {
             browser?.let { returnToList(it.selected) }
             return
@@ -668,6 +675,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
     override fun onActivityResult(requestCode: Int,resultCode: Int,data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if (requestCode!=FIND_NEXT) return
+        if (intent.getBooleanExtra("return_to_film",false)) return finish()
         val fromList=returnAfterPlay
         returnAfterPlay=false
         if ((resultCode==PreviewActivity.RETURN_TO_BROWSE || (fromList && resultCode!=RESULT_OK)) && !guide.film) {
@@ -694,6 +702,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
 
     @Deprecated("Fire TV remote")
     override fun onBackPressed() {
+        if (browser?.closeInformation()==true) return
         continuing=null
         cancelRequest()
         when {

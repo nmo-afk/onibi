@@ -35,6 +35,8 @@ internal class SeasonBrowser(
     private val back: ()->Unit
 ) {
     fun seasonDone()=lines.any { !it.upcoming } && lines.all { it.upcoming || it.watched }
+    var information:(()->MediaItem)?=null
+    private var infoRail:InformationRail?=null
     var seasonMenu: ((Int)->Unit)?=null
     private val root=tv.column()
     private val rail=ListView(host)
@@ -103,7 +105,7 @@ internal class SeasonBrowser(
 
     fun display(initial: Int,restore: String?=null) {
         check(seasons.isNotEmpty())
-        root.setBackgroundColor(tv.background)
+        root.background=OnibiBackdrop()
         root.setPadding(tv.dp(30),tv.dp(18),tv.dp(30),tv.dp(12))
         val heading=tv.row()
         val labels=tv.column()
@@ -134,12 +136,16 @@ internal class SeasonBrowser(
         val body=tv.row()
         list(rail,railAdapter)
         list(episodes,episodeAdapter)
-        body.addView(rail,LinearLayout.LayoutParams(tv.dp(options.railWidth),-1).apply { marginEnd=tv.dp(14) })
         val panel=tv.column()
         info.gravity=Gravity.CENTER
         panel.addView(info,LinearLayout.LayoutParams(-1,0,1f))
         panel.addView(episodes,LinearLayout.LayoutParams(-1,0,1f))
-        body.addView(panel,LinearLayout.LayoutParams(0,-1,1f))
+        val media=information
+        if (media!=null) infoRail=InformationRail(host,tv,body,panel,media).also { it.mount(rail,options.railWidth) }
+        else {
+            body.addView(rail,LinearLayout.LayoutParams(tv.dp(options.railWidth),-1).apply { marginEnd=tv.dp(14) })
+            body.addView(panel,LinearLayout.LayoutParams(0,-1,1f))
+        }
         root.addView(body,LinearLayout.LayoutParams(-1,0,1f))
         val footer=tv.row()
         footer.addView(tv.label(if (actions!=null) "Left  ·  Seasons      Select  ·  Open      Menu  ·  Options"
@@ -166,7 +172,7 @@ internal class SeasonBrowser(
             when {
                 code==KeyEvent.KEYCODE_MENU && seasonMenu!=null -> pressed(event) { seasonMenu?.invoke(highlighted) }
                 code==KeyEvent.KEYCODE_DPAD_RIGHT -> pressed(event) { open(highlighted,true) }
-                code==KeyEvent.KEYCODE_DPAD_UP && rail.selectedItemPosition==0 -> pressed(event) { top() }
+                code==KeyEvent.KEYCODE_DPAD_UP && rail.selectedItemPosition==0 -> pressed(event) { cancelPreview(); infoRail?.button?.requestFocus() ?: top() }
                 code==KeyEvent.KEYCODE_DPAD_LEFT -> true
                 else -> false
             }
@@ -228,6 +234,7 @@ internal class SeasonBrowser(
         rail.setSelection(seasons.indexOfFirst { it.number==season }.coerceAtLeast(0))
     }
     fun backToRail(): Boolean {
+        if (infoRail?.back()==true) return true
         if (!episodes.hasFocus()) return false
         focusRail()
         return true
@@ -265,6 +272,7 @@ internal class SeasonBrowser(
 
     fun open(n: Int,enter: Boolean,restore: String?=null) {
         if (closed || seasons.none { it.number==n }) return
+        infoRail?.hide()
         cancelPreview()
         if (restore!=null) keyOnOpen=restore
         if (n==season && loading) { enterWhenReady=enter; return }
@@ -332,7 +340,7 @@ internal class SeasonBrowser(
             if (closed || token!=revision || !episodes.isAttachedToWindow) return@post
             val enter=enterWhenReady
             enterWhenReady=false
-            if (enter && root.hasFocus() && (!rail.hasFocus() || highlighted==n)) center(target)
+            if (enter && infoRail?.visible!=true && root.hasFocus() && (!rail.hasFocus() || highlighted==n)) center(target)
             else if (wasLoading || !episodes.hasFocus() || selected?.key==oldKey)
                 episodes.setSelectionFromTop(target,oldTop ?: ((episodes.height-tv.dp(options.height))/2).coerceAtLeast(0))
         }

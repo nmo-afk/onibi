@@ -40,71 +40,126 @@ internal object WatchActions {
         return false
     }
     fun bind(host: Activity,shell: FrameLayout,m: MediaItem,done: Boolean) {
-        if (m.released==false || m.animeStatus=="NOT_YET_RELEASED" ||
-            (m.imdbId==null && m.tmdbId==null && !m.id.startsWith("anilist:") && m.anime==null)) {
-            shell.setTag(TAG,null)
-            shell.setOnLongClickListener(null)
-            return
-        }
+        if (m.imdbId==null && m.tmdbId==null && m.animeId()==null) return
         shell.setTag(TAG,shell)
         shell.setOnLongClickListener {
-            val anime=m.anime ?: m.id.substringAfter("anilist:","").toIntOrNull()
-            val option=label(done)
+            val options=linkedMapOf<String,()->Unit>()
+            if (m.canMark()) options[label(done)]={ toggle(host,m,done) {
+                if (shell.isAttachedToWindow) CardMarks(host).draw(TvStyle(host),shell,m)
+            } }
+            watchlist(host,m,options)
+            options["Open"]={ shell.performClick() }
+            if (host is MainActivity) options["Library"]={ host.library() }
             AlertDialog.Builder(host).setTitle(m.title).setOnKeyListener(RemoteGuard())
-                .setItems(if (host is MainActivity) arrayOf(option,"Open","Library") else arrayOf(option,"Open")) { _,index ->
-                    if (index==2 && host is MainActivity) host.library()
-                    else if (index==1) shell.performClick()
-                    else confirm(host,m.title,done,anime!=null,m.kind==ItemKind.SHOW && m.absolute==null && m.animeFormat!="MOVIE") {
-                        val app=host.applicationContext
-                        val owner=TraktClient(app).connectionKey()
-                        val profile=AnimeProgress(app)
-                        val viewer=AniListClient(app).connectionKey()
-                        execute(host,{
-                            if (anime!=null) {
-                                if (!profile.current()) throw ServiceError("Account changed.")
-                                val film=m.animeFormat=="MOVIE"
-                                val n=m.absolute ?: if (film) 1 else m.total
-                                    ?.let { minOf(it,(m.unaired ?: 10001)-1) }
-                                    ?: throw ServiceError("Open the episode list to choose a released episode.")
-                                if (n !in 1..10000 || (!film && m.absolute==null && m.animeStatus!="FINISHED" && m.unaired==null))
-                                    throw ServiceError("Open the episode list to check the last aired episode.")
-                                val series=m.absolute==null && !film
-                                val operation=if (!done) "watched" else if (series) "reset" else "unwatched"
-                                if (series) profile.markSeries(anime,n,!done,m.title)
-                                else profile.mark(anime,n,!done,m.title,film)
-                                WatchDecisions(app).set(m,!done)
-                                ShelfChanges.changed(true)
-                                host.runOnUiThread { if (shell.isAttachedToWindow) CardMarks(host).draw(TvStyle(host),shell,m) }
-                                if (viewer!=null) {
-                                    AniListClient(app).syncEpisode(anime,n,viewer,operation)
-                                    ShelfChanges.changed(true)
-                                }
-                            } else {
-                                val show=m.kind==ItemKind.SHOW
-                                val t=m.playbackTitle() ?: m.tmdbId?.let { id ->
-                                    TmdbClient(app).title(id,null,show)?.imdbId?.let { m.copy(imdbId=it).playbackTitle() }
-                                        ?: TraktClient(app).lookupTmdb(id,show)
-                                } ?: throw ServiceError("Couldn’t verify the exact title.")
-                                if (!TraktClient(app).allowed(t,show) || owner!=TraktClient(app).connectionKey()) throw ServiceError("Title or account changed.")
-                                val localUpdate={
-                                    WatchDecisions(app).set(m,!done)
-                                    host.runOnUiThread { if (shell.isAttachedToWindow) CardMarks(host).draw(TvStyle(host),shell,m) }
-                                }
-                                if (show) {
-                                    val catalogue=TvEpisodes(app,t,owner,m.tmdbId,m.backdropUrl,EpisodeDisplay(app))
-                                    catalogue.open()
-                                    val aired=catalogue.seasons.filter { it.number>0 }.flatMap { catalogue.read(it.number).episodes }
-                                        .filter { it.released==true }
-                                    if (aired.isEmpty()) throw ServiceError("No released episodes confirmed.")
-                                    saveTv(app,t,owner,aired,!done,true,localUpdate)
-                                } else saveTv(app,t,owner,listOf(t),!done,false,localUpdate)
-                            }
-                        }) {
-                            if (shell.isAttachedToWindow) CardMarks(host).draw(TvStyle(host),shell,m)
-                        }
-                    }
-                }.setNegativeButton("Cancel",null).show()
+                .setItems(options.keys.toTypedArray()) { _,index -> options.values.elementAt(index)() }
+                .setNegativeButton("Cancel",null).show()
             true
+        }
+    }
+
+    fun watchlist(host: Activity,m: MediaItem,options: MutableMap<String,()->Unit>) {
+        options["Add to watchlist"]={ changeList(host,m,true) }
+        options["Remove from watchlist"]={ changeList(host,m,false) }
+    }
+
+    fun chooseList(host: Activity,m: MediaItem) {
+        val choices=linkedMapOf<String,()->Unit>()
+        watchlist(host,m,choices)
+        val t=m.playbackTitle()
+        if (t!=null && m.animeId()==null && TraktClient(host).connected && TraktClient(host).allowed(t,m.kind==ItemKind.SHOW)) {
+            val pins=WatchLater(host)
+            val show=m.kind==ItemKind.SHOW
+            val name=if (pins.contains(t,show)) "Remove from Watch later" else "Save to Watch later"
+            choices[name]={ Toast.makeText(host,pins.toggle(t,show),Toast.LENGTH_SHORT).show() }
+        }
+        AlertDialog.Builder(host).setTitle(m.title).setOnKeyListener(RemoteGuard())
+            .setItems(choices.keys.toTypedArray()) { _,i -> choices.values.elementAt(i)() }
+            .setNegativeButton("Cancel",null).show()
+    }
+
+    private fun changeList(host: Activity,m: MediaItem,add: Boolean) {
+        val app=host.applicationContext
+        val anime=m.animeId()
+        val owner=if (anime!=null) AniListClient(app).connectionKey() else TraktClient(app).connectionKey()
+        execute(host,{
+            val service=if (anime!=null) {
+                AniListClient(app).plan(anime,owner ?: throw ServiceError("Connect AniList to edit Planning."),add)
+                "AniList Planning"
+            } else {
+                val show=m.kind!=ItemKind.MOVIE
+                val client=TraktClient(app)
+                val t=m.playbackTitle() ?: m.tmdbId?.let { id ->
+                    TmdbClient(app).title(id,null,show)?.imdbId?.let { m.copy(imdbId=it).playbackTitle() }
+                        ?: client.lookupTmdb(id,show)
+                } ?: throw ServiceError("Couldn’t verify the exact title.")
+                if (client.connectionKey()!=owner || !client.allowed(t,show)) throw ServiceError("Title or account changed.")
+                if (owner==null) {
+                    val local=WatchLater(app)
+                    if (local.contains(t,show)!=add) local.toggle(t,show)
+                    if (local.contains(t,show)!=add) throw ServiceError("Check space in Watch later.")
+                    "Watch later on this device"
+                } else {
+                    if (!SyncQueue(app,owner).submit(if (add) "add" else "remove",t,show=show))
+                        throw ServiceError("Check pending changes for Trakt.")
+                    "Trakt watchlist"
+                }
+            }
+            ShelfChanges.changed(anime!=null)
+            host.runOnUiThread { Toast.makeText(host,(if (add) "Saved to " else "Removed from ")+service,Toast.LENGTH_SHORT).show() }
+        }) {}
+    }
+
+    fun toggle(host: Activity,m: MediaItem,done: Boolean,refresh: ()->Unit) {
+        if (!m.canMark()) return
+        val anime=m.animeId()
+        confirm(host,m.title,done,anime!=null,m.kind==ItemKind.SHOW && m.absolute==null && m.animeFormat!="MOVIE") {
+            val app=host.applicationContext
+            val owner=TraktClient(app).connectionKey()
+            val profile=AnimeProgress(app)
+            val viewer=AniListClient(app).connectionKey()
+            execute(host,{
+                if (anime!=null) {
+                    if (!profile.current()) throw ServiceError("Account changed.")
+                    val film=m.animeFormat=="MOVIE"
+                    val n=m.absolute ?: if (film) 1 else m.total
+                        ?.let { minOf(it,(m.unaired ?: 10001)-1) }
+                        ?: throw ServiceError("Open the episode list to choose a released episode.")
+                    if (n !in 1..10000 || (!film && m.absolute==null && m.animeStatus!="FINISHED" && m.unaired==null))
+                        throw ServiceError("Open the episode list to check the last aired episode.")
+                    val series=m.absolute==null && !film
+                    val operation=if (!done) "watched" else if (series) "reset" else "unwatched"
+                    if (series) profile.markSeries(anime,n,!done,m.title)
+                    else profile.mark(anime,n,!done,m.title,film)
+                    WatchDecisions(app).set(m,!done)
+                    ShelfChanges.changed(true)
+                    host.runOnUiThread { refresh() }
+                    if (viewer!=null) {
+                        AniListClient(app).syncEpisode(anime,n,viewer,operation)
+                        ShelfChanges.changed(true)
+                    }
+                } else {
+                    val show=m.kind==ItemKind.SHOW
+                    val t=m.playbackTitle() ?: m.tmdbId?.let { id ->
+                        TmdbClient(app).title(id,null,show)?.imdbId?.let { m.copy(imdbId=it).playbackTitle() }
+                            ?: TraktClient(app).lookupTmdb(id,show)
+                    } ?: throw ServiceError("Couldn’t verify the exact title.")
+                    if (!TraktClient(app).allowed(t,show) || owner!=TraktClient(app).connectionKey()) throw ServiceError("Title or account changed.")
+                    val localUpdate={
+                        WatchDecisions(app).set(m,!done)
+                        host.runOnUiThread { refresh() }
+                    }
+                    if (show) {
+                        val catalogue=TvEpisodes(app,t,owner,m.tmdbId,m.backdropUrl,EpisodeDisplay(app))
+                        catalogue.open()
+                        val aired=catalogue.seasons.filter { it.number>0 }.flatMap { catalogue.read(it.number).episodes }
+                            .filter { it.released==true }
+                        if (aired.isEmpty()) throw ServiceError("No released episodes confirmed.")
+                        saveTv(app,t,owner,aired,!done,true,localUpdate)
+                    } else saveTv(app,t,owner,listOf(t),!done,false,localUpdate)
+                }
+            }) {
+                refresh()
+            }
         }
     }
 
@@ -149,3 +204,6 @@ internal object WatchActions {
         if (bulk) ShelfChanges.changed(false)
     }
 }
+
+internal fun MediaItem.animeId()=anime ?: id.substringAfter("anilist:","").toIntOrNull()
+internal fun MediaItem.canMark()=released!=false && animeStatus!="NOT_YET_RELEASED"

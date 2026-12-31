@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Offline_tests_passed-blue)
-![Version](https://img.shields.io/badge/Version-1.0.7--RC8-blue)
+![Version](https://img.shields.io/badge/Version-1.0.7--RC9-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -20,7 +20,7 @@ Onibi is a personal media application for Fire TV designed around the remote. Mo
 
 Use this same link each time in Downloader to update Onibi Playback. Keep your existing app installed. Onibi Playback uses Onibi's dedicated [metadata backend](backend/README.md). For the original Onibi installation, choose the standard APK below. Use **Settings → TMDb metadata → Verify read access** to check catalogue access. The [service](https://onibi-metadata.vercel.app/api/tmdb?path=%2Fonibi%2Fstatus) is active. You can browse without entering a TMDb token on the device. Keep your app data when upgrading.
 
-[Standard APK](dist/Onibi-1.0.7-RC8.apk) · [Previous releases](https://github.com/nmo-afk/onibi/releases) · [RC5 checks and signing](docs/BUILD_1.0.7-RC5.md) · [RC4 changes and signing](docs/BUILD_1.0.7-RC4.md) · [RC3 changes and signing](docs/BUILD_1.0.7-RC3.md) · [Device checks](docs/FIRE_TV_TEST.md) · [RC2 changes and signing](docs/BUILD_1.0.7-RC2.md) · [Anime review](docs/OTAKU_AUDIT_RC2.md) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.0.7-RC9.apk) · [Previous releases](https://github.com/nmo-afk/onibi/releases) · [RC5 checks and signing](docs/BUILD_1.0.7-RC5.md) · [RC4 changes and signing](docs/BUILD_1.0.7-RC4.md) · [RC3 changes and signing](docs/BUILD_1.0.7-RC3.md) · [Device checks](docs/FIRE_TV_TEST.md) · [RC2 changes and signing](docs/BUILD_1.0.7-RC2.md) · [Anime review](docs/OTAKU_AUDIT_RC2.md) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -91,19 +91,21 @@ The TV widgets and **Browse Trakt** now share the same progress rules. **In Prog
 
 ## Streaming home
 
-Use **TV Shows**, **Movies**, **Anime**, **Live TV**, **Search** and **Settings** across the top. The three streaming tabs put unfinished titles ahead of discovery by default. Browse rows jumps directly to a shelf. Open **Settings → Home rows and order** to move or hide shelves and add personal Trakt lists.
+Use the top bar to switch between **TV Shows**, **Movies**, **Anime**, **Live TV**, **Search**, **More** and **Settings**. **More** includes Browse rows, Browse teams, section search, Refresh, TorBox and the library. Watch later is available there in TV Shows and Movies. Open **Settings → Home rows and order** to move or hide shelves and add personal Trakt lists.
 
-The **Shortcuts** tiles open files, apps, TorBox and saved titles. Menu still opens all local shortcuts. TV and movie shortcuts filter saved titles to the active section. The Anime tab includes AniList, local episode progress and most watched.
+Title shelves show a larger preview as you move between posters. Category rows and episode shortcuts leave more room for browsing. **Anime** includes On Hold from AniList. Press **Menu** on a title to change its watched or watchlist status. Connected movies and TV use Trakt. Anime uses AniList, including anime films.
 
 ## Screensaver
 
-Leave a browsing page idle for two minutes to see full-screen HD scenes from trending movies and TV shows. Each scene includes the title, year when available and synopsis. Longer plots get more reading time. Press Select or Back once to return to your previous position.
+Leave a browsing page idle for two minutes to see full-screen scenes from trending titles. Each scene gradually zooms toward a point in the artwork and shows the title, synopsis, year and available rating. Onibi checks local and connected viewing history to exclude known watched titles. Press Select or Back once to return to your previous position.
 
 Use **Settings → Screensaver → Preview now** to try it immediately. Select **Start when idle** to cycle through 1, 2, 5 or 10 minutes and Off. The screensaver runs inside Onibi while browsing. It leaves the player and Fire OS sleep settings alone.
 
 ## Episode browser
 
-For TV series, move **Left** to the season column. Highlight a season to preview it, then press **Right** or **Select** to move into the episode list. **Back** from the list returns to seasons. Use **My episode** or **Jump to episode** to skip through long lists. On Trakt and TMDb shows, **Menu** on an episode includes manual source selection.
+Selecting a show opens its seasons and episodes. Move **Left** to the season column and select **Information** above the seasons for the synopsis, ratings, watchlist and watched actions, and related titles. Highlight a season to preview it, then press **Right** or **Select** to enter the episode list. **Back** returns to seasons. On Trakt and TMDb shows, **Menu** on an episode includes manual source selection.
+
+Movies open on a single scrolling page with playback, source selection, watchlist and watched actions. Move down to browse related posters. Press **Menu** for title actions or **Select** to open the related title.
 
 Cards show progress, watched and upcoming markers, a synopsis and a thumbnail when available. AniList keeps its own numbering. Open **Settings → Episode browser** to choose the column width, row size, spoiler protection, previews, current episode focus, specials, pictures, synopses and markers.
 
@@ -111,7 +113,9 @@ Cards show progress, watched and upcoming markers, a synopsis and a thumbnail wh
 
 Spotlight expands when selected and leaves room for the shelves as you move down. Press Right through a discovery or account row to load more titles. Left from the first card reaches the last card, including **View all** on rows with a poster grid. Right from the last card wraps back. Up and Down start the destination row at its first item. Title pages have seven columns and up to seven rows. Choose **Next page** for more and **Previous page** to return.
 
-Genres, networks, providers, years, decades, languages, ratings and search load from their catalogues. **Providers** uses availability in the indicated US or GB market, with data from JustWatch via TMDb. **Networks** uses the broadcaster or commissioning service. The same brand can have different results in each row. **Browse by studio** on a matched film or series opens its studio choices. Anime also has a Studios row. Local collections can only display saved titles. Service limits, regions, account permissions and filters can affect how many titles are available.
+Select a **Decade** to browse the whole period or pick an individual year. Anime genres and tags share a shorter list. Grouped networks and providers display one card per family, with the name under the artwork. Selecting a family combines its member catalogues and removes duplicate titles across pages.
+
+**Providers** combines US and UK availability from JustWatch via TMDb, including regional and channel add-on variants. **Networks** groups broadcasters and commissioning services. These catalogues can differ even for the same brand. The December 2026 directory snapshot contains 1,876 TV network families, 243 TV providers and 262 movie providers. The network row includes families with at least one English or Spanish original-language series and keeps their other titles. Provider rows, search and personal lists have no such language filter. The snapshot excludes empty listings. New provider listings can appear as the service changes.
 
 ## Next episode and skipping
 
@@ -121,20 +125,22 @@ Use **Settings → Next episode and skipping** to change the countdown, default 
 
 ## Live TV search and guide
 
-Open **Live TV** to pick a connection or use the one already set up. Search the saved channels and programme listings for a channel number, name, team or programme title. Search uses the guide and channels saved on the device. Xtream and M3U supply live channels and listings only. Provider movies and box sets are excluded. Scheduled channels such as 24/7 movie feeds can still appear.
+Open **Live TV** for search, **Options** and the group wall. **Favourites** and **All Channels** open their guides directly. A group such as UK, US or 4K opens the categories under that playlist prefix. Choose a category for its schedule. Search looks through saved channels and programme listings. **Options** holds connection and guide controls.
+
+**24/7** collects continuous channels separately. Onibi looks up poster art using the channel title and any year in its name. If it cannot identify a unique match, the channel remains available by name. Selecting the card plays the live channel. Xtream and M3U supply live channels and listings only.
 
 - **Manage categories** is available in each connected playlist. Filter the list by typing part of a name. Toggle rows with Select, then press Right to reach **Save and refresh**. **Reset defaults** changes the draft. Save to apply it or cancel to keep the old choices.
 - **Defaults** keep US, UK, LA Colombia and nonregional categories such as 4K, 8K Sports and CS Christmas. Other recognized regions start off. Unrecognized categories start on. Asia-labelled and on-demand categories stay excluded. Mixed sports and UHD feeds use channel tags where available.
-- **Favourites** is a separate group per connection. Choose a channel from the list or search, or press Menu in the guide. Select **Add to favourites** or **Remove from favourites**. A saved favourite can stay accessible even if you turn off its group.
+- **Favourites** sorts by channel name within a connection, keeping quality variants together. Press **Menu** in the guide to add or remove a specific channel. Duplicates remain available until removed. A saved favourite can stay accessible even if you turn off its group.
 - **Daily Live TV refresh** updates the selected channels and available guide in the background. Fire OS controls the schedule. Opening Onibi checks for an overdue refresh. For M3U, Onibi reads a compatible same-server XMLTV address from the playlist header when available. You can also enter one manually. Servers may still send a complete file. Filtering happens during import, before saving channels and programmes. Supported static HTTPS logos are cached on the device.
 
-In channel lists or group lists, press **Left** to jump to the fixed controls and **Down** to return to the same row. Manual channel mappings take priority over automatic matches. On the first refresh after upgrading, Onibi imports channel details and guide matches again. An incomplete guide leaves the last working schedule in place.
+In channel lists or group lists, press **Left** to jump to the fixed controls and **Down** to return to the same row. Manual mappings take priority. During guide refresh, Onibi accounts for labels such as UHD and 3840p when matching channels to programme data. Regional, delayed or ambiguous feeds can still need manual mapping. An incomplete guide leaves the last working schedule in place.
 
 Open the **TV guide** to browse the schedule, watch a current programme or set a reminder for an upcoming listing. The Xtream **Now & next** view checks eight channels per page. Catch-up availability depends on the channel and provider.
 
 ## Current Development Status
 
-The [release notes](docs/RELEASE_1.0.md) explain the settings, saved data and remaining dependencies. The [test plan](docs/FIRE_TV_TEST.md) separates offline checks from device and account checks. Step 11.1 includes checks for the idle screensaver, poster pagination, progress markers, playback, remote navigation, live search, large playlists and guides. See the [build notes](docs/BUILD_1.0.7-step11.1.md) for the limits of the offline tests.
+RC9 updates catalogue grouping, remote navigation, title details, tracking, the screensaver and Live TV. See the [Fire TV test guide](docs/FIRE_TV_TEST.md) for checks that require a device, accounts or a playlist. The [update guide](docs/PLAYBACK_UPDATES.md) explains how builds are verified and published.
 
 ## Project Documentation
 

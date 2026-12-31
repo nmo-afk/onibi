@@ -17,20 +17,20 @@ internal class CompleteCatalogueTest {
     @Test fun everyBundledServiceKeepsItsMarketAndHboMaxPaginatesThroughTheLastTitle() {
         for (tv in listOf(true,false)) {
             val tiles=Directory.bundled(app,tv)
-            assertTrue(tiles.size>200)
+            assertEquals(if (tv) 243 else 262,tiles.size)
             assertEquals(tiles.size,tiles.distinctBy { it.id }.size)
-            val ids=tiles.flatMap { tile ->
+            val ids=tiles.flatMap { it.catalogueRoutes }.map { media(0).copy(id=it) }.flatMap { tile ->
                 val b=requireNotNull(CatalogueBrands.provider(tile))
                 b.providerIds.map { b.region to it }
             }
             assertEquals(ids.distinct(),ids)
-            val tile=tiles.single { it.title=="HBO Max" }
+            val tile=tiles.single { it.title=="HBO" }
             val max=requireNotNull(CatalogueBrands.provider(tile))
-            assertEquals(listOf(1899,384),max.providerIds)
+            assertEquals(listOf(1899,384,1825),max.providerIds)
             assertEquals("US",max.region)
             assertEquals(3186,CatalogueBrands.find("Max")?.network)
             val client=TmdbClient({null},{},{ url,_ ->
-                assertTrue(url,"with_watch_providers=1899%7C384&watch_region=US" in url)
+                assertTrue(url,"with_watch_providers=1899%7C384%7C1825&watch_region=US" in url)
                 assertFalse("with_networks=" in url)
                 val page=url.substringAfter("page=").substringBefore('&').toInt()
                 val first=(page-1)*20+1
@@ -46,6 +46,26 @@ internal class CompleteCatalogueTest {
             assertFalse(pages.last().more)
             assertSame(pages[1],pager.page(1))
         }
+    }
+
+    @Test fun mergedProviderKeepsEveryTitleAcrossMarketsAndBackNavigation() {
+        val amazon=Directory.bundled(app,true).single { it.title=="Amazon" }
+        val family=FamilyPages(amazon) { true }
+        val seen=mutableListOf<String>()
+        val pager=CataloguePager {
+            family.read { route,n,_ ->
+                seen+=route.region+n
+                val start=if (route.region=="US") 1 else 11
+                val rows=(0..19).map { media(start+(n-1)*20+it) }
+                CatalogueBatch(rows,n<5,"Fixture")
+            }
+        }
+        val pages=(0..2).map { pager.page(it) }
+        assertEquals(listOf(49,49,12),pages.map { it.items.size })
+        assertEquals((1..110).map { media(it).id }.toSet(),pages.flatMap { it.items }.map { it.id }.toSet())
+        assertSame(pages[0],pager.page(0))
+        assertEquals((1..5).flatMap { listOf("US$it","GB$it") },seen)
+        assertFalse(pages.last().more)
     }
 
     @Test fun liveDirectoriesIncludeNewNamesAfterTheFirstPageAndDoNotCrossRegions() {

@@ -8,20 +8,27 @@ import org.json.JSONArray
  * No title/fuzzy matches. Movie and series TMDB IDs are separate namespaces. */
 internal class AnimeIdentities(context: Context) {
     private val ids=hashSetOf<String>()
+    private val animeIds=hashMapOf<String,MutableSet<Int>>()
     init {
-        fun add(record: JSONObject?,series: Boolean) {
+        fun add(record: JSONObject?,series: Boolean,anime:Int?) {
+            fun remember(key:String) {
+                ids.add(key)
+                if (anime!=null && anime>0) animeIds.getOrPut(key) { hashSetOf() }.add(anime)
+            }
             if (record==null) return
-            (record.opt("id") as? String)?.takeIf { it.matches(Regex("tt[0-9]{6,12}")) }?.let(ids::add)
-            record.optInt("tmdb").takeIf { it>0 }?.let { ids.add("$series/$it") }
+            (record.opt("id") as? String)?.takeIf { it.matches(Regex("tt[0-9]{6,12}")) }?.let(::remember)
+            record.optInt("tmdb").takeIf { it>0 }?.let { remember("$series/$it") }
         }
         for ((file,field) in listOf("confirmed_anime" to "show","anime_routes" to "t")) {
-            for (value in context.getSharedPreferences(file,0).all.values) {
+            for ((key,value) in context.getSharedPreferences(file,0).all) {
                 if (value !is String) continue
                 val t=runCatching { JSONObject(value).optJSONObject(field) }.getOrNull() ?: continue
-                add(t,field=="show" || t.optInt("e")>0)
+                add(t,field=="show" || t.optInt("e")>0,key.substringBefore("/").toIntOrNull())
             }
         }
     }
+    fun mapped(imdb:String?,tmdb:Int,show:Boolean):Set<Int> =
+        animeIds["$show/$tmdb"].orEmpty()+imdb?.let { animeIds[it] }.orEmpty()
     fun matches(imdb: String?,tmdb: Int?,show: Boolean)=imdb in ids || "$show/$tmdb" in ids
     fun matches(media: JSONObject,show: Boolean): Boolean {
         val genres=media.optJSONArray("genres")

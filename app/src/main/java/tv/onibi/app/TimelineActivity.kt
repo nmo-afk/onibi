@@ -83,7 +83,16 @@ internal class TimelineActivity : ServiceScreen() {
         at = savedInstanceState?.getLong("at") ?: at
         windowStart = savedInstanceState?.getLong("windowStart") ?: windowStart
         grid = Grid()
-        setContentView(grid)
+        val playlist=intent.getBooleanExtra("playlist",false)
+        val header=liveHeader(tv,playlist) {
+            startActivity(Intent(this,LiveBrowserActivity::class.java).putExtra("playlist",playlist)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+            finish()
+        }
+        val root=tv.column().apply { background=OnibiBackdrop() }
+        root.addView(header,android.widget.LinearLayout.LayoutParams(-1,tv.dp(58)))
+        root.addView(grid,android.widget.LinearLayout.LayoutParams(-1,0,1f))
+        setContentView(root)
         grid.requestFocus()
     }
     override fun onSaveInstanceState(out: Bundle) {
@@ -125,10 +134,10 @@ internal class TimelineActivity : ServiceScreen() {
             runCatching {
                 GuideStore(applicationContext,feed.scope).use { store ->
                     when {
-                        ids!=null || starred -> store.favouriteChannels(group.id)
+                        ids!=null || starred -> LiveDirectory.sorted(store.favouriteChannels(group.id))
                         savedOnly -> store.channels(group.id)
                         else -> feed.channels(store,group)
-                    }
+                    }.let { rows -> if (intent.getBooleanExtra("ordinary",false)) rows.filterNot(LiveDirectory::continuous) else rows }
                 }
             }
         }) { result ->
@@ -389,7 +398,10 @@ internal class TimelineActivity : ServiceScreen() {
             val shift = rules.offset(c)
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN -> {
-                    if (keyCode==KeyEvent.KEYCODE_DPAD_UP && index==0 && focusNowPlaying()) return true
+                    if (keyCode==KeyEvent.KEYCODE_DPAD_UP && index==0) {
+                        window.decorView.findViewWithTag<View>("nav:live")?.requestFocus() ?: focusNowPlaying()
+                        return true
+                    }
                     val old = start
                     index = (index + when(keyCode) {
                         KeyEvent.KEYCODE_DPAD_UP -> -1

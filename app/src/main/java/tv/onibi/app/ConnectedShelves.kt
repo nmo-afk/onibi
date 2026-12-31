@@ -41,11 +41,21 @@ internal data class ConnectedShelves(
         }
         if (name in listOf("Genres","Genres & Tags","Anime Genres")) {
             val tags=catalogue.flatMap { it.tags }
-            val genres=if (name!="Genres") (tags+if (section=="anime-otaku") listOf(
-                "Action","Adventure","Comedy","Drama","Ecchi","Fantasy","Horror","Mahou Shoujo","Mecha","Music",
-                "Mystery","Psychological","Romance","Sci-Fi","Slice of Life","Sports","Supernatural","Thriller")
-                else emptyList()).distinctBy { it.lowercase() }.sorted()
-                else {
+            if (name!="Genres") {
+                // Keep AniList's genres and a small set of broad, non-spoiler themes.
+                // Prefer a real genre over a tag with the same name.
+                val themes=setOf("Isekai","School","Coming of Age","Super Power","Time Travel","Historical",
+                    "Martial Arts","Space","Military","Vampire","Survival","Cyberpunk","Detective","Samurai")
+                val directory=rows[name].orEmpty()
+                val genres=directory.filter { it.id.startsWith("genre:") }.ifEmpty {
+                    listOf("Action","Adventure","Comedy","Drama","Ecchi","Fantasy","Horror","Mahou Shoujo","Mecha",
+                        "Music","Mystery","Psychological","Romance","Sci-Fi","Slice of Life","Sports","Supernatural",
+                        "Thriller").map { MediaItem("genre:$it",it,"Genre","Browse $it titles",ItemKind.CATEGORY,listOf(it)) }
+                }
+                val choices=genres+directory.filter { it.id.startsWith("tag/") && it.title in themes }
+                return row.copy(items=choices.distinctBy { searchText(it.title) }.sortedBy { it.title.lowercase() })
+            }
+            val genres=run {
                     val tv=section?.let { it=="tv" } ?: (row.items.firstOrNull()?.id?.startsWith("movies-")!=true)
                     val extra=if (tv) listOf("Horror","History","Music","Romance","Thriller","Anime","Sport","Biography","Crime","Mini Series")
                         else listOf("Sport","Biography","Anime")
@@ -56,13 +66,13 @@ internal data class ConnectedShelves(
             val choices=genres.map {
                 MediaItem("genre:$it", it, "Browse collection", "Browse $it titles",ItemKind.CATEGORY, listOf(it))
             }
-            val combined=if (name=="Genres") {
+            val combined=run {
                 // Keep TMDb's native categories. Trakt also lists separate, more
                 // specific genres (e.g. Action, Adventure and Mini-Series).
                 val native=CatalogueBrands.genres(section=="tv").toSet()
                 (choices.filter { it.title in native }+rows[name].orEmpty()+choices)
                     .distinctBy { searchText(it.title) }.sortedBy { it.title.lowercase() }
-            } else (choices+rows[name].orEmpty()).distinctBy { it.id.lowercase() }
+            }
             return if (combined.isEmpty()) null else row.copy(items=combined)
         }
         val items = rows[name]?.takeIf { it.isNotEmpty() } ?: return null
@@ -124,10 +134,9 @@ internal class ConnectedShelfLoader(context: Context) {
             add(Feed("Anime Trending","Trending on AniList",2) { aniList.list("Trending").map(::media) })
             add(Feed(SPOTLIGHT,"Trending This Year",3) { aniList.list("Trending This Year").map(::media) })
             if (signedIn) {
-                for (label in listOf("Rewatching","Plan to Watch")) add(Feed(label) { aniList.list(label).map(::media) })
+                for (label in listOf("Rewatching","Plan to Watch","On Hold")) add(Feed(label) { aniList.list(label).map(::media) })
             } else add(Feed("Current","Top Rated") { aniList.list("Top Rated").map(::media) })
             add(Feed("Genres & Tags") { aniList.directory() })
-            add(Feed(HomeCollections.STUDIOS) { aniList.studios(1).items })
             return@buildList
         }
         val tv = section == "tv"
@@ -233,10 +242,6 @@ internal class ConnectedShelfLoader(context: Context) {
                 card(it).copy(subtitle="Episode ${it.number}",progressPercent=it.percent,progressTime=it.at,
                     absolute=it.number)
             }
-            rows["Anime Most Watched"]=history.filter { it.percent==null }.groupBy { it.id }
-                .values.sortedByDescending { it.size }.map { series ->
-                    card(series.first()).copy(subtitle="${series.size} watched here")
-                }
             val active=history.distinctBy { it.id }.mapNotNull { mark ->
                 val prior=card(mark)
                 if ((prior.progressTime ?: 0L)>mark.at) return@mapNotNull null
@@ -250,9 +255,9 @@ internal class ConnectedShelfLoader(context: Context) {
                 rows["Next Up"]=(recent.filter { it.animeFormat!="MOVIE" && (it.unaired ?: 10001)>(it.next ?: 0) }
                     .map { it.copy(subtitle="Next episode ${it.next}") }+rows["Next Up"].orEmpty()).distinctBy { it.id }
             }
-            val labels=source.labels+("Anime Most Watched" to "Most watched on this device")+
+            val labels=source.labels+
                 ("Anime In Progress Episodes" to "Continue watching")
-            val local=rows["Anime In Progress Episodes"]?.firstOrNull() ?: rows["Anime Most Watched"]?.firstOrNull()
+            val local=rows["Anime In Progress Episodes"]?.firstOrNull()
             return source.copy(rows=rows,labels=labels,spotlight=source.spotlight ?: local)
         }
         val tv = section=="tv"
@@ -402,7 +407,7 @@ internal class ConnectedShelfLoader(context: Context) {
         tags = entry.genres, fromAccount = true, posterUrl = entry.posterUrl, backdropUrl = entry.backdropUrl,
         total=entry.total,next=entry.next,unaired=entry.unaired,romaji=entry.romaji,malId=entry.malId,
         year=entry.year,airingAt=entry.airingAt,animeFormat=entry.format,animeStatus=entry.status,studios=entry.studios,
-        progressTime=entry.progressAt
+        rating=entry.rating,progressTime=entry.progressAt
     )
 
     private companion object {

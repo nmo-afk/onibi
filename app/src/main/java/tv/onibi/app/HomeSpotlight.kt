@@ -53,7 +53,15 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
         shell.addView(text, FrameLayout.LayoutParams(tv.dp(width), WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START))
     }
 
+    fun hide() {
+        pending?.let(shell::removeCallbacks)
+        pending=null
+        displayed=null
+        shell.visibility=View.GONE
+    }
+
     fun show(item: MediaItem, source: String, browsing: Boolean) {
+        shell.visibility=View.VISIBLE
         pending?.let(shell::removeCallbacks)
         pending = null
         val reserve=if (NowPlaying.summary!=null) 54 else 0
@@ -63,19 +71,19 @@ internal class HomeSpotlight(private val tv: TvStyle, background: Int) {
             val lp = shell.layoutParams
             val height = shell.resources.configuration.screenHeightDp
             val small = height < 590
-            // Leave the shortcuts and the focused shelf reachable on smaller TVs.
+            // Keep the entire focused poster and heading below the preview.
             val available=(height-reserve-if (small) 120 else 130).coerceAtLeast(150)
-            lp.height=tv.dp(if (browsing) minOf(2*(height-402).coerceIn(130,195),(available-235).coerceAtLeast(120))
+            lp.height=tv.dp(if (browsing) minOf((height*.54f).toInt(),(height-reserve-306).coerceAtLeast(135))
                 else minOf(2*(height-338).coerceIn(202,285),available))
             images.layoutParams=images.layoutParams.apply {
                 width=if (browsing) tv.dp((shell.resources.configuration.screenWidthDp-68).coerceAtLeast(2)*2/3)
                     else MATCH_PARENT
             }
             shell.layoutParams = lp
-            title.textSize = if (browsing) 27f else if (small) 32f else 39f
+            title.textSize = if (browsing) 32f else if (small) 32f else 39f
             title.maxLines = if (browsing) 1 else 2
-            summary.maxLines = if (browsing) 2 else 5
-            summary.textSize = if (browsing || small) 14f else 15f
+            summary.maxLines = if (browsing) 4 else 5
+            summary.textSize = if (small) 14f else 16f
             action.visibility = if (browsing) View.GONE else View.VISIBLE
             subtitle.visibility = if (browsing) View.GONE else View.VISIBLE
             text.setPadding(tv.dp(24), tv.dp(5), tv.dp(15), tv.dp(5))

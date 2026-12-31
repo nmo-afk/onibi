@@ -8,7 +8,7 @@ import android.view.View
 import androidx.core.graphics.PathParser
 
 /** Resolution-independent artwork for browse tiles and the corresponding spotlight. */
-internal class CollectionArt(context: Context,item: MediaItem,private val hero: Boolean=false) : View(context) {
+internal class CollectionArt(context: Context,item: MediaItem,private val hero: Boolean=false,private val centered:Boolean=false) : View(context) {
     private val key=searchText(item.title)
     private val mark=when {
         item.kind==ItemKind.SEARCH -> LENS
@@ -60,8 +60,8 @@ internal class CollectionArt(context: Context,item: MediaItem,private val hero: 
     }
     override fun onDraw(canvas: Canvas) {
         val size=if (hero) minOf(height*.58f,width*.38f) else minOf(height*.42f,width*.30f)
-        val x=if (hero) width*.65f-size/2 else height*.13f
-        val y=if (hero) (height-size)/2 else height*.10f
+        val x=if (centered) (width-size)/2 else if (hero) width*.65f-size/2 else height*.13f
+        val y=if (hero || centered) (height-size)/2 else height*.10f
         canvas.save()
         canvas.translate(x,y)
         canvas.scale(size/24f,size/24f)

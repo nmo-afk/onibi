@@ -20,14 +20,17 @@ internal class CatalogueRecoveryTest {
 
     @Test fun networkIdsSurviveDuplicateNamesAndCountriesWithoutAConnection() {
         val all=NetworkDirectory.load(app)
-        assertTrue(all.size>=5578)
+        assertEquals(1876,all.size)
         assertEquals(all.size,all.distinctBy { it.id }.size)
         assertEquals(all.size,all.distinctBy { it.title.lowercase() }.size)
         assertEquals("network/tmdb/2",all.single { it.title=="ABC" }.id)
         assertEquals("network/tmdb/18",all.single { it.title=="ABC · AU" }.id)
-        assertEquals("network/tmdb/1024",all.single { it.title=="Prime Video" }.id)
-        assertEquals("network/tmdb/3186",all.single { it.title=="HBO Max" }.id)
-        assertTrue(all.any { it.id=="network/tmdb/6783" && it.network=="Max" })
+        assertTrue("network/tmdb/1024" in all.single { it.title=="Amazon" }.catalogueRoutes)
+        val hbo=all.single { it.title=="HBO" }.catalogueRoutes
+        assertTrue(listOf(49,3186,6783).all { "network/tmdb/$it" in hbo })
+        val routes=all.flatMap { it.catalogueRoutes }
+        assertEquals(routes.size,routes.distinct().size)
+        assertTrue(all.all { it.catalogueRoutes.isNotEmpty() && it.id in it.catalogueRoutes })
         assertEquals(all.size,all.map { NetworkDirectory.brand(it)?.network }.toSet().size)
         val ids=NetworkDirectory.parsePage(JSONArray("""[{"name":"","ids":{"trakt":1,"tmdb":11}},
             {"name":"ABC","country":"au","ids":{"trakt":2,"tmdb":18}}]"""))
@@ -40,11 +43,10 @@ internal class CatalogueRecoveryTest {
             "display_priorities":{"GB":0}}]}""")
         for (tv in listOf(true,false)) {
             val list=Directory.parseProviders(live,app,tv)
-            assertTrue(list.size>300)
+            assertEquals(if (tv) 244 else 263,list.size)
             assertTrue(list.any { it.id=="provider/GB/99991" })
-            assertTrue(list.any { it.id=="provider/GB/1899" && it.title=="HBO Max · GB" })
-            assertTrue(list.any { it.id=="provider/US/1899|384" })
-            assertTrue(list.any { it.id=="provider/GB/1825" })
+            assertEquals(listOf("provider/US/1899|384|1825","provider/GB/1899|1825"),
+                list.single { it.title=="HBO" }.catalogueRoutes)
         }
     }
 

@@ -16,7 +16,7 @@ abstract class BrowsingActivity : Activity() {
     // The player has its own Activity. Never put an idle overlay over playback,
     // pairing, provider resolution or credential entry.
     internal open fun screensaverAllowed()=currentFocus !is android.widget.EditText && when (this) {
-        is MainActivity,is TimelineActivity,is SearchActivity,is TraktActivity,is AniListActivity,
+        is MainActivity,is MovieActivity,is LiveBrowserActivity,is TimelineActivity,is SearchActivity,is TraktActivity,is AniListActivity,
         is AnimeMappingActivity,is LivePlaylistActivity,is XtreamActivity,is MediaHubActivity,is LocalFilesActivity -> true
         else -> false
     }
@@ -33,7 +33,7 @@ abstract class BrowsingActivity : Activity() {
     }
 
     final override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        saver.key(event) || WatchActions.menu(currentFocus,event) || dispatchBrowseKey(event)
+        saver.key(event) || WatchActions.menu(window.decorView.findFocus(),event) || dispatchBrowseKey(event)
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean =
         saver.pointer(event) || super.dispatchTouchEvent(event)
