@@ -5,7 +5,7 @@
 **A native, remote-first media application for Fire TV.**
 
 ![Status](https://img.shields.io/badge/Status-Offline_tests_passed-blue)
-![Version](https://img.shields.io/badge/Version-1.1.0-blue)
+![Version](https://img.shields.io/badge/Version-1.1.1-blue)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?logo=kotlin&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platform-Fire_TV-232F3E)
 ![Android](https://img.shields.io/badge/Android-SDK_35-3DDC84?logo=android&logoColor=white)
@@ -20,7 +20,7 @@ Onibi is a personal media application for Fire TV designed around the remote. Mo
 
 Enter **3067054** in Downloader and install over **Onibi Playback**. Look for the installed version under ONIBI. From 1.1.0 onward, Playback checks for updates and downloads verified releases in the background. Confirm installation on Fire TV when prompted. You can also use **Settings → Check for updates** or the same Downloader code. Onibi Playback uses Onibi's dedicated [metadata backend](backend/README.md). For the original Onibi installation, choose the standard APK below. Use **Settings → TMDb metadata → Verify read access** to check catalogue access. The [service](https://onibi-metadata.vercel.app/api/tmdb?path=%2Fonibi%2Fstatus) is active. You can browse without entering a TMDb token on the device. Keep your app data when upgrading.
 
-[Standard APK](dist/Onibi-1.1.0.apk) · [Previous releases](https://github.com/nmo-afk/onibi/releases) · [RC5 checks and signing](docs/BUILD_1.0.7-RC5.md) · [RC4 changes and signing](docs/BUILD_1.0.7-RC4.md) · [RC3 changes and signing](docs/BUILD_1.0.7-RC3.md) · [Device checks](docs/FIRE_TV_TEST.md) · [RC2 changes and signing](docs/BUILD_1.0.7-RC2.md) · [Anime review](docs/OTAKU_AUDIT_RC2.md) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
+[Standard APK](dist/Onibi-1.1.1.apk) · [Previous releases](https://github.com/nmo-afk/onibi/releases) · [RC5 checks and signing](docs/BUILD_1.0.7-RC5.md) · [RC4 changes and signing](docs/BUILD_1.0.7-RC4.md) · [RC3 changes and signing](docs/BUILD_1.0.7-RC3.md) · [Device checks](docs/FIRE_TV_TEST.md) · [RC2 changes and signing](docs/BUILD_1.0.7-RC2.md) · [Anime review](docs/OTAKU_AUDIT_RC2.md) · [RC1 changes and signing](docs/BUILD_1.0.7-RC1.md) · [Step 11.1 changes and signing](docs/BUILD_1.0.7-step11.1.md) · [Step 11](docs/BUILD_1.0.7-step11.md) · [Step 8](docs/BUILD_1.0.7-step08.md) · [Step 7](docs/BUILD_1.0.7-step07.md) · [Release plan](docs/ROADMAP.md) · [Step 10.2](docs/BUILD_1.0.7-step10.2.md) · [Step 10.1](docs/BUILD_1.0.7-step10.1.md) · [Step 10](docs/BUILD_1.0.7-step10.md) · [Step 9](docs/BUILD_1.0.7-step09.md) · [Step 6](docs/BUILD_1.0.7-step06.md) · [Step 5](docs/BUILD_1.0.7-step05.md) · [Step 4](docs/BUILD_1.0.7-step04.md) · [Step 3](docs/BUILD_1.0.7-step03.md) · [Step 2](docs/BUILD_1.0.7-step02.md) · [Step 1](docs/BUILD_1.0.7-step01.md) · [Previous 1.0.6 packages](docs/BUILD_1.0.6.md) · [Guide and browsing](docs/DEVELOPMENT_1.0.6.md) · [Playback](docs/DEVELOPMENT_1.0.5.md)
 
 See the [provider handover](docs/DEVELOPMENT_1.0.4.md) and [provider inventory](docs/PROVIDER_COVERAGE.csv) for setup and unresolved work. The [previous handover](docs/DEVELOPMENT_1.0.1.md) contains the original Kodi widget comparison. The [1.0.0 notes](docs/RELEASE_1.0.md) describe the previous package.
 
@@ -127,7 +127,7 @@ Use **Settings → Next episode and skipping** to change the countdown, default 
 
 Open **Live TV** for search, **Options** and the group wall. **Favourites** and **All Channels** open their guides directly. A group such as UK, US or 4K opens the categories under that playlist prefix. Choose a category for its schedule. Search looks through saved channels and programme listings. **Options** holds connection and guide controls.
 
-**24/7** collects continuous channels separately. Onibi looks up poster art using the channel title and any year in its name. If it cannot identify a unique match, the channel remains available by name. Selecting the card plays the live channel. Xtream and M3U supply live channels and listings only.
+**24/7** groups continuous channels by folder. Folders and channels sort by name, ignoring region and quality labels. Selecting a card plays its original channel. Onibi uses title, year, origin and media type to match posters, then tries station or guide artwork when a match is unclear. If no artwork is available, the name stays visible. Xtream and M3U supply live channels and listings only.
 
 - **Manage categories** is available in each connected playlist. Filter the list by typing part of a name. Toggle rows with Select, then press Right to reach **Save and refresh**. **Reset defaults** changes the draft. Save to apply it or cancel to keep the old choices.
 - **Defaults** keep US, UK, LA Colombia and nonregional categories such as 4K, 8K Sports and CS Christmas. Other recognized regions start off. Unrecognized categories start on. Asia-labelled and on-demand categories stay excluded. Mixed sports and UHD feeds use channel tags where available.
@@ -140,7 +140,9 @@ Open the **TV guide** to browse the schedule, watch a current programme or set a
 
 ## Current Development Status
 
-In 1.1.0, highlight a section icon to switch sections. From Live TV, press **Right** twice to reach the gear, then **Select** for More, including Search and Settings. **Plan to Watch** samples up to 20 anime per load. When there are more, **View all** opens the complete alphabetical list. See the [Fire TV test guide](docs/FIRE_TV_TEST.md) for checks that require a device, accounts or a playlist. The [update guide](docs/PLAYBACK_UPDATES.md) explains how builds are verified and published.
+The top right shows the 24-hour clock, date and Liverpool temperature and conditions. Turn weather on or off under **Settings → Liverpool weather**. The app uses Kanso’s existing [Liverpool feed](https://kanso-weather-nmo.vercel.app/api/weather) with a direct [Open-Meteo](https://open-meteo.com/) fallback, without requesting device location. It refreshes every 15 minutes while the header is visible and hides readings older than two hours.
+
+Highlight a section icon to switch sections. From Live TV, press **Right** twice to reach the gear, then **Select** for More, including Search and Settings. **Plan to Watch** samples up to 20 anime per load. When there are more, **View all** opens the complete alphabetical list. See the [Fire TV test guide](docs/FIRE_TV_TEST.md) for checks that require a device, accounts or a playlist. The [update guide](docs/PLAYBACK_UPDATES.md) explains how builds are verified and published.
 
 ## Project Documentation
 

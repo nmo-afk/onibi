@@ -30,6 +30,7 @@ internal class TmdbArtworkView @JvmOverloads constructor(
     private val reader: (URI, Context) -> Bitmap? = Companion::load,
     private val onLoaded: ((Boolean) -> Unit)? = null
 ) : ImageView(context) {
+    var unavailable: (() -> Unit)? = null
     private val worker get() = if (role == ArtRole.SPOTLIGHT) featured else cards
     private var choice = 0
     private var preview = false
@@ -147,6 +148,7 @@ internal class TmdbArtworkView @JvmOverloads constructor(
             }
             retried -> {
                 failed = true
+                unavailable?.invoke()
                 if (role != ArtRole.LOGO) BrowsePerformance.unavailable++
             }
             else -> {

@@ -344,6 +344,30 @@ internal class TmdbClient(
             oversized=total>500 && path.startsWith("/discover/"))
     }
 
+    /** A single mixed search retains country, original title and type for disambiguation. */
+    fun channelPoster(hint:LiveDirectory.Poster): String? {
+        val token=currentToken()
+        val key=token?.let(::keyFor) ?: backendKey ?: throw ServiceError("Metadata unavailable")
+        val data=get(token,"/search/multi","query="+OnibiHttp.encode(hint.title))
+        val rows=data?.optJSONArray("results") ?: throw ServiceError("Invalid channel metadata")
+        val sizes=images(token,key)
+        val matches=objects(rows,20).mapNotNull { row ->
+            val tv=when(row.optString("media_type")) {
+                "tv" -> true
+                "movie" -> false
+                else -> return@mapNotNull null
+            }
+            if (row.optBoolean("adult")) return@mapNotNull null
+            val item=parseTitle(row,sizes,tv) ?: return@mapNotNull null
+            val countries=row.optJSONArray("origin_country")
+            LiveDirectory.Candidate(item,tv,if (countries==null) emptySet() else
+                (0 until countries.length()).map { countries.optString(it) }.toSet(),
+                text(row,if (tv) "original_name" else "original_title"))
+        }
+        if (token!=currentToken()) throw InterruptedException()
+        return hint.select(matches)
+    }
+
     fun search(query: String, isTv: Boolean): List<TmdbTitle> {
         val text = query.trim()
         if (text.isEmpty()) return emptyList()

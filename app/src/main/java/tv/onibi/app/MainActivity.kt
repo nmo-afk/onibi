@@ -576,14 +576,7 @@ class MainActivity : BrowsingActivity() {
         buttons.forEach { focusViews[it.tag as String]=it }
         tv.addSections(controls,buttons)
         header.addView(horizontal(controls), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        if (resources.configuration.screenWidthDp >= 900) {
-            header.addView(android.widget.TextClock(this).apply {
-                setTextColor(tv.muted)
-                textSize = 15f
-                format24Hour = "EEE  HH:mm"
-                format12Hour = "EEE  h:mm a"
-            },tv.wrap().apply { marginStart=tv.dp(10) })
-        }
+        tv.addWeather(header)
         parent.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, tv.dp(if (compactTv) 60 else 68)))
         return buttons
     }

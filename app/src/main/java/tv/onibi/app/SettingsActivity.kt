@@ -33,6 +33,11 @@ internal class SettingsActivity : ServiceScreen() {
             action("Connections and start screen","connections") {
                 startActivity(Intent(this@SettingsActivity,MediaHubActivity::class.java).putExtra("page","setup"))
             }
+            val weather=Weather.get(this@SettingsActivity)
+            action("Liverpool weather  ·  ${if (weather.enabled()) "On" else "Off"}","weather") {
+                weather.setEnabled(!weather.enabled())
+                showSettings()
+            }
             destination("Home rows and order","home_rows",HomeRowsActivity::class.java)
             action("Screensaver  ·  ${IdleScreensaver.label(IdleScreensaver.minutes(this@SettingsActivity))}","screensaver") {
                 editingScreensaver=true

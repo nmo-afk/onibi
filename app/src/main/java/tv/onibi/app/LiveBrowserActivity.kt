@@ -35,9 +35,7 @@ internal fun Activity.liveHeader(tv:TvStyle,playlist:Boolean,home:()->Unit):Line
     })
     row.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled=false; addView(options) },
         LinearLayout.LayoutParams(0,-2,1f))
-    if (resources.configuration.screenWidthDp>=900) row.addView(TextClock(this).apply {
-        setTextColor(tv.muted); textSize=16f
-    },tv.wrap())
+    tv.addWeather(row)
     return row
 }
 
@@ -53,7 +51,7 @@ internal class LiveBrowserActivity:ServiceScreen() {
     private var continuous=emptyList<XtreamChannel>()
     private var grid:GridView?=null
     private val images=Executors.newFixedThreadPool(2)
-    private val pending=mutableMapOf<String,MutableList<java.lang.ref.WeakReference<FrameLayout>>>()
+    private val pending=mutableMapOf<String,MutableList<WaitingCard>>()
     @Volatile private var imageGeneration=0
     private val metadata by lazy { TmdbClient(applicationContext) }
     private var dirty=false
@@ -66,6 +64,8 @@ internal class LiveBrowserActivity:ServiceScreen() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         feed=LiveFeed.open(this,intent) ?: return finish()
+        val legacy=getSharedPreferences("continuous_posters",0)
+        if (legacy.all.isNotEmpty()) legacy.edit().clear().apply()
         group=savedInstanceState?.getString("prefix")
         category=savedInstanceState?.getString("category")
         prefixPosition=savedInstanceState?.getInt("root") ?: 0
@@ -177,7 +177,7 @@ internal class LiveBrowserActivity:ServiceScreen() {
             }
         }
         if (category!=null) {
-            val list=continuous.filter { category=="*" || it.groupId==category }
+            val list=if (category=="*") continuous else continuous.filter { it.groupId==category }
             return list.map { c -> Tile(LiveDirectory.title(c.name,c.groupName),c) {
                 remember()
                 startActivity(liveIntent(list,c))
@@ -307,46 +307,76 @@ internal class LiveBrowserActivity:ServiceScreen() {
                 }
             }.show()
     }
+    private data class WaitingCard(val view:java.lang.ref.WeakReference<FrameLayout>,val channel:XtreamChannel)
+
+    private fun stationArtwork(card:FrameLayout,c:XtreamChannel,current:Int) {
+        if (!viewsNeedArtwork(current) || !::feed.isInitialized || !card.isAttachedToWindow ||
+            (c.logo.isNullOrBlank() && c.guideLogo.isNullOrBlank())) return
+        val app=applicationContext
+        val source=feed
+        fun applyImage(image:Bitmap) {
+            if (!viewsNeedArtwork(current) || !card.isAttachedToWindow) return
+            card.addView(ImageView(this).apply {
+                setImageBitmap(image)
+                scaleType=if (image.height>image.width) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                if (image.height<=image.width) setPadding(tv.dp(8),tv.dp(4),tv.dp(8),tv.dp(35))
+            },0,FrameLayout.LayoutParams(-1,-1))
+        }
+        StationLogos.cached(c)?.let { applyImage(it); return }
+        images.submit {
+            if (!viewsNeedArtwork(current)) return@submit
+            val image=runCatching {
+                StationLogos.load(app,source.scope,c,source.imageOrigin)
+                StationLogos.cached(c)
+            }.getOrNull()
+            if (image!=null) runOnUiThread { applyImage(image) }
+        }
+    }
+
     private fun poster(card:FrameLayout,c:XtreamChannel) {
-        // A readable fallback remains in place for channels without a unique match.
-        val fallback=tv.label(LiveDirectory.title(c.name,c.groupName),15,tv.text,true).apply {
-            gravity=Gravity.CENTER
-            maxLines=4
-            setPadding(tv.dp(8),0,tv.dp(8),tv.dp(38))
-        }
-        card.addView(fallback,FrameLayout.LayoutParams(-1,-1))
-        val query=LiveDirectory.poster(c) ?: return
-        val cache=getSharedPreferences("continuous_posters",0)
-        val key=opaque(query.toString())
-        fun draw(target:FrameLayout,url:String) {
-            val address=Artwork.address(url) ?: return
-            target.addView(TmdbArtworkView(this,Artwork(address,null)),1,FrameLayout.LayoutParams(-1,-1))
-        }
+        val query=LiveDirectory.poster(c)
         val current=imageGeneration
+        if (query==null) {
+            card.post { stationArtwork(card,c,current) }
+            return
+        }
+        // Old matches could be the wrong media type. Discard both the old URLs and day-long misses.
+        val cache=getSharedPreferences("continuous_posters_v2",0)
+        val key=opaque(query.toString())
+        fun draw(target:FrameLayout,channel:XtreamChannel,url:String?) {
+            if (!viewsNeedArtwork(current) || !target.isAttachedToWindow) return
+            val address=Artwork.address(url)
+            if (address==null) return stationArtwork(target,channel,current)
+            val art=TmdbArtworkView(this,Artwork(address,null))
+            art.unavailable={
+                if (cache.getString(key,null)==url) cache.edit().remove(key).remove("time/$key").apply()
+                stationArtwork(target,channel,current)
+            }
+            target.addView(art,0,FrameLayout.LayoutParams(-1,-1))
+        }
         card.postDelayed({
-            if (current!=imageGeneration || !card.isShown || images.isShutdown) return@postDelayed
+            if (!viewsNeedArtwork(current) || !card.isShown) return@postDelayed
             val stamp=cache.getLong("time/$key",0L)
             val cached=cache.getString(key,null)
-            if (epochNow()-stamp in 0L..(if (cached==null) 86400L else 604800L)) {
-                if (cached!=null) draw(card,cached)
+            if (LiveDirectory.fresh(stamp,cached!=null,epochNow())) {
+                draw(card,c,cached)
                 return@postDelayed
             }
             val views=pending.getOrPut(key) { mutableListOf() }
-            views.add(java.lang.ref.WeakReference(card))
+            views.add(WaitingCard(java.lang.ref.WeakReference(card),c))
             if (views.size>1) return@postDelayed
             images.submit {
                 val url=runCatching {
                     if (!viewsNeedArtwork(current) || !metadata.connected) return@runCatching null
-                    val result=query.match(metadata.search(query.title,query.tv))
-                        ?: query.match(metadata.search(query.title,!query.tv))
+                    val result=metadata.channelPoster(query)
                     cache.edit().putString(key,result).putLong("time/$key",epochNow()).apply()
                     result
                 }.getOrNull()
                 runOnUiThread {
-                    if(pending[key]!==views) return@runOnUiThread
+                    if (pending[key]!==views) return@runOnUiThread
                     pending.remove(key)
-                    if (url!=null && current==imageGeneration) views.forEach { ref ->
-                        ref.get()?.takeIf { it.isAttachedToWindow }?.let { draw(it,url) }
+                    if (current==imageGeneration) views.forEach { ref ->
+                        ref.view.get()?.let { draw(it,ref.channel,url) }
                     }
                 }
             }

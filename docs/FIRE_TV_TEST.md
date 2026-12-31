@@ -1,5 +1,12 @@
 # Fire TV test plan
 
+## 1.1.1 · Weather and 24/7
+
+1. Update 1.1.0 in place through **Settings → Check for updates** or Downloader **3067054**. Check for 1.1.1 beneath ONIBI.
+2. Focus every section, including Live TV. Check that the clock, date, weather icon, temperature and attribution fit. Turn Liverpool weather off and on and verify focus stays in the same place. Offline, the app should keep a recent reading and hide stale weather.
+3. In **All 24/7 channels** and two subfolders, compare the order, regional remakes and HD/4K variants. Open an entry, change channels and return. Check that the right station opens and Back restores the card.
+4. Check provider labels with decorative frame rates, dates, pipes and HD/RAW. Check ambiguous shows, missing images, and fast scrolling away and back. A station without usable art should show one readable title. Existing favourites must be intact.
+
 ## 1.1.0 · Installation and remote checks
 
 1. Use Downloader **3067054** to update Playback in place. Check the version under ONIBI, saved accounts and settings. Try **Settings → Check for updates**. On the next release, check **Later**, reopen the manual check and confirm the system installer. Check that playback is uninterrupted.
