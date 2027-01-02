@@ -17,14 +17,14 @@ internal class CompleteCatalogueTest {
     @Test fun everyBundledServiceKeepsItsMarketAndHboMaxPaginatesThroughTheLastTitle() {
         for (tv in listOf(true,false)) {
             val tiles=Directory.bundled(app,tv)
-            assertEquals(if (tv) 243 else 262,tiles.size)
+            assertEquals(if (tv) 32 else 262,tiles.size)
             assertEquals(tiles.size,tiles.distinctBy { it.id }.size)
             val ids=tiles.flatMap { it.catalogueRoutes }.map { media(0).copy(id=it) }.flatMap { tile ->
                 val b=requireNotNull(CatalogueBrands.provider(tile))
                 b.providerIds.map { b.region to it }
             }
             assertEquals(ids.distinct(),ids)
-            val tile=tiles.single { it.title=="HBO" }
+            val tile=if(tv) CatalogueGroups.search(app,"HBO").single { it.title=="HBO" && it.id.startsWith("provider/") } else tiles.single { it.title=="HBO" }
             val max=requireNotNull(CatalogueBrands.provider(tile))
             assertEquals(listOf(1899,384,1825),max.providerIds)
             assertEquals("US",max.region)
@@ -50,7 +50,8 @@ internal class CompleteCatalogueTest {
 
     @Test fun mergedProviderKeepsEveryTitleAcrossMarketsAndBackNavigation() {
         val amazon=Directory.bundled(app,true).single { it.title=="Amazon" }
-        val family=FamilyPages(amazon) { true }
+        assertTrue(amazon.catalogueRoutes.size>2)
+        val family=FamilyPages(amazon.copy(catalogueRoutes=amazon.catalogueRoutes.filter { it.contains("2100") })) { true }
         val seen=mutableListOf<String>()
         val pager=CataloguePager {
             family.read { route,n,_ ->

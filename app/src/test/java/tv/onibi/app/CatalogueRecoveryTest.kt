@@ -20,13 +20,13 @@ internal class CatalogueRecoveryTest {
 
     @Test fun networkIdsSurviveDuplicateNamesAndCountriesWithoutAConnection() {
         val all=NetworkDirectory.load(app)
-        assertEquals(1876,all.size)
+        assertEquals(41,all.size)
         assertEquals(all.size,all.distinctBy { it.id }.size)
         assertEquals(all.size,all.distinctBy { it.title.lowercase() }.size)
-        assertEquals("network/tmdb/2",all.single { it.title=="ABC" }.id)
-        assertEquals("network/tmdb/18",all.single { it.title=="ABC · AU" }.id)
+        assertTrue("network/tmdb/2" in all.single { it.title=="Disney & Hulu" }.catalogueRoutes)
+        assertEquals("network/tmdb/18",all.single { it.title=="Australia" }.id)
         assertTrue("network/tmdb/1024" in all.single { it.title=="Amazon" }.catalogueRoutes)
-        val hbo=all.single { it.title=="HBO" }.catalogueRoutes
+        val hbo=all.single { it.title=="Warner" }.catalogueRoutes
         assertTrue(listOf(49,3186,6783).all { "network/tmdb/$it" in hbo })
         val routes=all.flatMap { it.catalogueRoutes }
         assertEquals(routes.size,routes.distinct().size)
@@ -43,10 +43,10 @@ internal class CatalogueRecoveryTest {
             "display_priorities":{"GB":0}}]}""")
         for (tv in listOf(true,false)) {
             val list=Directory.parseProviders(live,app,tv)
-            assertEquals(if (tv) 244 else 263,list.size)
-            assertTrue(list.any { it.id=="provider/GB/99991" })
+            assertEquals(if (tv) 32 else 263,list.size)
+            assertEquals(!tv,list.any { it.id=="provider/GB/99991" })
             assertEquals(listOf("provider/US/1899|384|1825","provider/GB/1899|1825"),
-                list.single { it.title=="HBO" }.catalogueRoutes)
+                list.single { it.title==(if (tv) "Paramount & Warner" else "HBO") }.catalogueRoutes.filter { it.contains("1899") })
         }
     }
 

@@ -1287,6 +1287,13 @@ class MainActivity : BrowsingActivity() {
         bar.addView(button,tv.wrap().apply { marginStart=tv.dp(14) })
         content.addView(bar,fullWidth(WRAP_CONTENT).apply { topMargin=tv.dp(12) })
         val rows=mutableListOf<List<View>>(listOf(field,button))
+        if (section.id=="tv" && current.wall!=null) {
+            CatalogueGroups.search(applicationContext,current.query).forEachIndexed { i,item ->
+                val match=bind(tv.control(item.directoryLabel()),"search:brand:$i") { select(item) }
+                content.addView(match,tv.wrap().apply { topMargin=tv.dp(8) })
+                rows+=listOf(match)
+            }
+        }
         val focus=current.wall?.let {
             wall(content,rows,current,it) {
                 shelfLoader.collection(section.id,null,current.query,sectionMedia().filter { m ->
@@ -1442,7 +1449,14 @@ class MainActivity : BrowsingActivity() {
         }
         card.clipToOutline=true
         tv.focusOutline(wrapper,12)
-        val fallback=CollectionArt(this,item,centered=true)
+        val fallback=if (section.id!="tv") CollectionArt(this,item,centered=true)
+            else tv.label(item.title.uppercase(),24,tv.text,true).apply {
+                gravity=Gravity.CENTER
+                typeface=android.graphics.Typeface.create("sans-serif-black",android.graphics.Typeface.BOLD)
+                maxLines=2
+                setPadding(tv.dp(8),tv.dp(6),tv.dp(8),tv.dp(6))
+                setAutoSizeTextTypeUniformWithConfiguration(11,28,1,android.util.TypedValue.COMPLEX_UNIT_SP)
+            }
         card.addView(fallback,FrameLayout.LayoutParams(MATCH_PARENT,MATCH_PARENT))
         val art=CatalogueBrands.logo(item)
         if (art.choices.isNotEmpty()) card.addView(TmdbArtworkView(this,art,ArtRole.LOGO,onLoaded={

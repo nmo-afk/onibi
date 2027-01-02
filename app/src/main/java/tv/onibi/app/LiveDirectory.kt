@@ -18,7 +18,7 @@ internal object LiveDirectory {
     private val spaces=Regex("""\s+""")
     private val film=Regex("""\b(?:films?|movies?|cinema|cine|peliculas)\b""")
     private val series=Regex("""\b(?:series|tv|shows?|sitcoms?|episodes?)\b""")
-    private val unsafe=Regex("""(?i)://|www\.|[?@=&]|[\u0000-\u001f]""")
+    private val unsafe=Regex("""(?i)://|www\.|[@=\\%]|[?](?=\S)|[\u0000-\u001f]""")
     private val tmdbId=Regex("""(?i)^tmdb[:/](tv|movie)[:/]([1-9]\d{0,8})$""")
 
     fun continuous(value:String)=around.containsMatchIn(value)
@@ -94,38 +94,83 @@ internal object LiveDirectory {
         searchText(title(c.name,c.groupName).replace("+"," plus ")) to c
     }.sortedBy { it.first }.map { it.second }
 
+    // A repeated badge is unsuitable. Two qualities of the same show may share its poster.
+    fun sharedArtwork(channels:List<XtreamChannel>):Set<String> {
+        val owners=hashMapOf<String,String>()
+        val shared=hashSetOf<String>()
+        for (channel in channels) {
+            val logos=listOfNotNull(channel.logo,channel.guideLogo).filter(String::isNotBlank)
+            if (logos.isEmpty()) continue
+            val owner=nameKey(title(channel.name,channel.groupName))
+            for (url in logos) if (owners.getOrPut(url) { owner }!=owner) shared+=url
+        }
+        return shared
+    }
+
     data class Candidate(val item:TmdbTitle,val tv:Boolean,val countries:Set<String> = emptySet(),val original:String?=null)
+    private val groupSuffix=Regex("""(?i)\s+(?:movies|films|collection|filmography|marathon)$""")
+    private val cartoons=Regex("""\b(cartoon|cartoons|animation|animated|anime)\b""")
+    private val thematic=Regex("""^(?:box office(?: \d+)*|all time best(?: \d+)?|(?:19|20)?\d0s(?: movies| films)?|anime tv|cartoon box|movies|tv|cinema|amc plus)$""")
+    private val aliases=mapOf("aew dynamite" to "All Elite Wrestling: Dynamite",
+        "austin and ally" to "Austin & Ally","daisy jones and the six" to "Daisy Jones & the Six",
+        "drake and josh" to "Drake & Josh","fairly oddparents" to "The Fairly OddParents",
+        "blow breeze" to "Windy Mi Poong")
+    fun nameKey(value:String)=searchText(value.replace("&"," and "))
     data class Poster(val title:String,val year:String?,val tv:Boolean,val country:String?=null,
-                      val explicitRegion:Boolean=false,val mixed:Boolean=false,val id:Int?=null) {
+                      val explicitRegion:Boolean=false,val mixed:Boolean=false,val id:Int?=null,
+                      val collection:Boolean=false,val animation:Boolean=false) {
         fun match(items:List<TmdbTitle>)=select(items.map { Candidate(it,tv) })
-        fun select(items:List<Candidate>):String? {
-            val key=searchText(title)
+        fun select(items:List<Candidate>)=resolve(items)?.item?.posterUrl
+        fun resolve(items:List<Candidate>):Candidate? {
+            val key=nameKey(title)
+            fun rank(c:Candidate):Int {
+                val names=listOfNotNull(c.item.title,c.original).map(::nameKey)
+                if (key in names) return 0
+                if (key.length>=3 && names.any { it.removePrefix("the ")==key.removePrefix("the ") }) return 1
+                return 2
+            }
             val same=items.filter { c ->
-                (id==null || id==c.item.id) && (year==null || year==c.item.year) &&
-                    (searchText(c.item.title)==key || c.original?.let(::searchText)==key)
+                (id==null || id==c.item.id) && (year==null || year==c.item.year) && rank(c)<2
             }.distinctBy { Triple(it.tv,it.item.id,it.item.year) }
             val primary=same.filter { it.tv==tv }
-            // An unresolved series is never a reason to pick the film of the same name.
             val pool=if (primary.isEmpty() && mixed && id==null) same else primary
-            val regional=if (country==null) emptyList() else pool.filter { country in it.countries }
-            val matches=when {
-                regional.isNotEmpty() && (pool.size>1 || explicitRegion) -> regional
-                explicitRegion && pool.any { it.countries.isNotEmpty() } -> emptyList()
-                else -> pool
+            val best=pool.minOfOrNull(::rank) ?: return null
+            val exact=pool.filter { rank(it)==best }
+            val regional=if (country==null) emptyList() else exact.filter { country in it.countries }
+            var matches=when {
+                regional.isNotEmpty() && (exact.size>1 || explicitRegion) -> regional
+                explicitRegion && exact.any { it.countries.isNotEmpty() } -> emptyList()
+                else -> exact
             }
-            return matches.singleOrNull()?.item?.posterUrl
+            if (matches.size>1 && animation) {
+                matches=matches.filter { "Animation" in it.item.genres }.ifEmpty { matches }
+            }
+            // An empty duplicate mustn't prevent a match. Leave genuine remakes unresolved.
+            if (matches.size>1) matches=matches.filter { it.item.posterUrl!=null || it.item.backdropUrl!=null }
+            return matches.singleOrNull()
         }
     }
     fun poster(c:XtreamChannel):Poster? {
-        if (unsafe.containsMatchIn(c.name)) return null
+        if (unsafe.containsMatchIn(Normalizer.normalize(c.name,Normalizer.Form.NFKC))) return null
         val label=clean(c.name,c.groupName)
         val stamp=year.find(label.text)?.groupValues?.get(1)
         val query=label.text.replace(year,"").tidy()
         if (query.length !in 2..120 || '/' in query || query.none { it.isLetterOrDigit() }) return null
         val kind=searchText(c.groupName)
         val identity=tmdbId.matchEntire(c.guideId)
-        val tv=identity?.let { it.groupValues[1].equals("tv",true) } ?: !film.containsMatchIn(kind)
-        return Poster(query,stamp,tv,label.country,label.explicit,tv && !series.containsMatchIn(kind),
-            identity?.groupValues?.get(2)?.toIntOrNull())
+        val key=nameKey(query.replace("+"," plus "))
+        if (identity==null && (thematic.matches(key) || query.startsWith("###"))) return null
+        val collection=identity==null && groupSuffix.containsMatchIn(query)
+        val name=when {
+            identity!=null -> query
+            collection -> query.replace(groupSuffix,"").trim()
+            key.startsWith("cocomelon ") -> "CoComelon"
+            key=="crossover" && "disney" in kind -> "The Crossover"
+            else -> aliases[key] ?: query
+        }
+        if (name.length<2) return null
+        val tv=identity?.let { it.groupValues[1].equals("tv",true) } ?: (!collection && !film.containsMatchIn(kind))
+        return Poster(name,stamp,tv,label.country,label.explicit,tv && !series.containsMatchIn(kind),
+            identity?.groupValues?.get(2)?.toIntOrNull(),collection,cartoons.containsMatchIn(kind))
     }
 }

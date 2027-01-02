@@ -1,5 +1,13 @@
 # Fire TV test plan
 
+## 1.1.2 · TV directories and 24/7 artwork
+
+1. Update Playback over 1.1.1 using Downloader **3067054** or **Settings → Check for updates**. Confirm 1.1.2 under ONIBI. Check saved favourites, connected accounts, audio and subtitle settings.
+2. Open TV Shows. With both rows enabled, count 41 Networks and 32 Providers in A–Z order. Check wraparound, open Turner and Amazon, and browse at least two full 7×7 pages. Check Previous page restores the same posters.
+3. Search for TNT, FX, Sky Living and HBO Max. Try the combined card and original listing. Switch between those results and title search, then go back. Netflix should be available in Providers and via exact network search.
+4. Check that TV Shows and Movies have no Original languages row, including row settings. Movie provider choices and Anime lists should be unchanged.
+5. Visit All 24/7 channels and individual folders. Try a series, a film collection, an actor, a numbered movie channel and an ambiguous name. Check for a readable title and artwork even offline. A repeated service badge should never replace a themed cover. Scroll quickly, then open a channel and come back. Check selection, artwork and playback still refer to the same channel.
+
 ## 1.1.1 · Weather and 24/7
 
 1. Update 1.1.0 in place through **Settings → Check for updates** or Downloader **3067054**. Check for 1.1.1 beneath ONIBI.

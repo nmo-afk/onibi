@@ -8,7 +8,6 @@ internal object HomeCollections {
     const val YEARS="Years"
     const val STUDIOS="Studios"
     const val DECADES="Decades"
-    const val LANGUAGES="Original languages"
     const val RATINGS="Content ratings"
     const val SEASONS="Anime seasons and charts"
     const val CALENDAR="Airing next"
@@ -18,7 +17,7 @@ internal object HomeCollections {
 
     fun templates(section: String): List<MediaRow> {
         val names=if (section.startsWith("anime-")) listOf(SEASONS,CALENDAR,DECADES)
-            else listOf(BROWSE,DECADES,LANGUAGES,RATINGS)
+            else listOf(BROWSE,DECADES,RATINGS)
         return (names+SHORTCUTS).map { MediaRow(it,if (it==CALENDAR) RowStyle.LANDSCAPE else RowStyle.TILE,emptyList()) }
     }
 
@@ -30,9 +29,6 @@ internal object HomeCollections {
         }
     }
 
-    private val knownLanguages by lazy {
-        Locale.getISOLanguages().mapTo(hashSetOf()) { Locale(it).getDisplayLanguage(Locale.ENGLISH) }
-    }
     private fun language(item: MediaItem) = item.language?.let { code ->
         Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH).takeIf { it.isNotBlank() }
     }
@@ -83,7 +79,6 @@ internal object HomeCollections {
                     it.copy(subtitle=label,reason=label)
                 }
             }
-            LANGUAGES -> choices("language",knownLanguages.sorted())
             RATINGS -> choices("certificate",if (section=="movies" || section==null && items.any { it.kind==ItemKind.MOVIE })
                 listOf("G","PG","PG-13","R","NC-17","NR") else listOf("TV-Y","TV-Y7","TV-G","TV-PG","TV-14","TV-MA"))
             DECADES -> choices("decade",(year/10*10 downTo 1900 step 10).map { "${it}s" })

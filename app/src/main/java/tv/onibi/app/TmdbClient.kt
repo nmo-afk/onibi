@@ -344,28 +344,86 @@ internal class TmdbClient(
             oversized=total>500 && path.startsWith("/discover/"))
     }
 
-    /** A single mixed search retains country, original title and type for disambiguation. */
-    fun channelPoster(hint:LiveDirectory.Poster): String? {
+    fun channelPoster(hint:LiveDirectory.Poster):String? = channelArtwork(hint).firstOrNull()
+
+    /** Only public title text goes to search. Load extra images for a resolved
+     * identity on demand, never once per card during a normal scroll. */
+    fun channelArtwork(hint:LiveDirectory.Poster,failed:String?=null):List<String> {
         val token=currentToken()
         val key=token?.let(::keyFor) ?: backendKey ?: throw ServiceError("Metadata unavailable")
-        val data=get(token,"/search/multi","query="+OnibiHttp.encode(hint.title))
-        val rows=data?.optJSONArray("results") ?: throw ServiceError("Invalid channel metadata")
         val sizes=images(token,key)
-        val matches=objects(rows,20).mapNotNull { row ->
-            val tv=when(row.optString("media_type")) {
-                "tv" -> true
-                "movie" -> false
-                else -> return@mapNotNull null
-            }
-            if (row.optBoolean("adult")) return@mapNotNull null
-            val item=parseTitle(row,sizes,tv) ?: return@mapNotNull null
+        fun searchTitle(value:String):List<JSONObject> {
+            val data=get(token,"/search/multi","query="+OnibiHttp.encode(value))
+            val rows=data?.optJSONArray("results") ?: throw ServiceError("Invalid channel metadata")
+            return objects(rows,20).filterNot { it.optBoolean("adult") }
+        }
+        fun candidate(row:JSONObject,type:String):LiveDirectory.Candidate? {
+            if (type!="tv" && type!="movie" || row.optBoolean("adult")) return null
+            val tv=type=="tv"
+            val item=parseTitle(row,sizes,tv) ?: return null
             val countries=row.optJSONArray("origin_country")
-            LiveDirectory.Candidate(item,tv,if (countries==null) emptySet() else
+            return LiveDirectory.Candidate(item,tv,if (countries==null) emptySet() else
                 (0 until countries.length()).map { countries.optString(it) }.toSet(),
                 text(row,if (tv) "original_name" else "original_title"))
         }
+        var rows=searchTitle(hint.title)
+        val alternate=hint.title.replace(Regex("""(?i)\s+and\s+""")," & ")
+        if (rows.isEmpty() && hint.id==null && alternate!=hint.title) rows=searchTitle(alternate)
+        val candidates=rows.mapNotNull { candidate(it,it.optString("media_type")) }
+        var match=hint.resolve(candidates)
+        var info:JSONObject?=null
+        if (match==null && hint.id!=null) {
+            val type=if (hint.tv) "tv" else "movie"
+            info=details(token,type,hint.id,true)
+            match=info?.let { candidate(it,type) }?.let { hint.resolve(listOf(it)) }
+        }
+        if (match==null) {
+            if (hint.year!=null || hint.id!=null || hint.explicitRegion) return emptyList()
+            // Several films can have the same title. Only use the collection
+            // itself for a marathon if the franchise name also matches exactly.
+            if (hint.collection) {
+                val name=LiveDirectory.nameKey(hint.title)
+                val movies=candidates.filter { !it.tv && LiveDirectory.nameKey(it.item.title)==name }
+                    .distinctBy { it.item.id }
+                for (movie in movies.take(2)) {
+                    val record=details(token,"movie",movie.item.id,true) ?: continue
+                    if (record.optBoolean("adult")) continue
+                    val series=record.optJSONObject("belongs_to_collection") ?: continue
+                    val label=LiveDirectory.nameKey(series.optString("name")).removeSuffix(" collection")
+                    if (label!=name) continue
+                    if (token!=currentToken()) throw InterruptedException()
+                    val covers=listOfNotNull(imageUrl(sizes.posterSize,text(series,"poster_path")),
+                        imageUrl(sizes.backdropSize,text(series,"backdrop_path"))).filterNot { it==failed }
+                    if (covers.isNotEmpty()) return covers
+                }
+            }
+            val person=rows.filter {
+                it.optString("media_type")=="person" && it.optString("known_for_department")=="Acting" &&
+                    LiveDirectory.nameKey(it.optString("name"))==LiveDirectory.nameKey(hint.title)
+            }.distinctBy { it.optInt("id") }.singleOrNull() ?: return emptyList()
+            return listOfNotNull(imageUrl("w342",text(person,"profile_path"))).filterNot { it==failed }
+        }
+        val item=match.item
+        if (info==null && (hint.collection || item.posterUrl==null || failed!=null)) {
+            info=try {
+                details(token,if(match.tv) "tv" else "movie",item.id,true)
+                    ?.takeUnless { it.optBoolean("adult") }
+            } catch (e:ServiceError) {
+                if(item.posterUrl==null && item.backdropUrl==null) throw e
+                null
+            }
+        }
         if (token!=currentToken()) throw InterruptedException()
-        return hint.select(matches)
+        val series=info?.optJSONObject("belongs_to_collection")
+        val posters=info?.optJSONObject("images")?.optJSONArray("posters")
+        return buildList {
+            if (hint.collection && series!=null) imageUrl(sizes.posterSize,text(series,"poster_path"))?.let(::add)
+            item.posterUrl?.let(::add)
+            if (posters!=null) objects(posters,50).filter { it.optString("iso_639_1") in listOf("en","es","","null") }
+                .mapNotNull { imageUrl(sizes.posterSize,text(it,"file_path")) }.take(3).forEach { add(it) }
+            if (series!=null) imageUrl(sizes.posterSize,text(series,"poster_path"))?.let(::add)
+            item.backdropUrl?.let(::add)
+        }.distinct().filterNot { it==failed }
     }
 
     fun search(query: String, isTv: Boolean): List<TmdbTitle> {

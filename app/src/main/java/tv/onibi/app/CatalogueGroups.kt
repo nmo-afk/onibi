@@ -28,7 +28,98 @@ internal object CatalogueGroups {
             first.copy(title=row.name,description="Browse shows from "+row.name,
                 logoUrl=entries.firstNotNullOfOrNull { it.logoUrl },catalogueRoutes=entries.map { it.id })
         }
-        return ordered(cards)
+        return merge(app,'n',cards)
+    }
+
+    // Eligibility belongs to the whole family. Evaluate the measured snapshot
+    // locally instead of sending thousands of requests from a Fire Stick.
+    internal data class Family(val title:String,val members:List<String>)
+    private val families=mutableMapOf<Char,List<Family>>()
+    @Synchronized internal fun families(app:Context,type:Char)=families.getOrPut(type) {
+        app.resources.openRawResource(R.raw.tv_families).bufferedReader().useLines { lines ->
+            lines.filter { it.firstOrNull()==type }.mapNotNull { line ->
+                val f=line.split('\t')
+                val qualifies=f[2].toInt()>=100 && (type=='t' || (f[3].toInt()>=15 && f[4].toInt()>=40))
+                if (qualifies) Family(f[1],f.drop(5)) else null
+            }.toList()
+        }
+    }
+
+    private fun merge(app:Context,type:Char,cards:List<MediaItem>): List<MediaItem> {
+        val members=cards.associateBy { it.title }
+        return families(app,type).mapNotNull { group ->
+            val entries=group.members.mapNotNull(members::get)
+            val lead=entries.firstOrNull() ?: return@mapNotNull null
+            // Interleave members before regional variants on the first page.
+            val routes=buildList {
+                for (i in 0 until entries.maxOf { it.catalogueRoutes.size })
+                    for (entry in entries) entry.catalogueRoutes.getOrNull(i)?.let(::add)
+            }.distinct()
+            val source=if (type=='n') "Networks" else "TV providers · US & UK · JustWatch"
+            lead.copy(title=group.title,description="$source  ·  "+entries.take(4).joinToString(" · ") { it.title }+
+                if (entries.size>4) "  +${entries.size-4}" else "",catalogueRoutes=routes,
+                logoUrl=if (lead.title==group.title) lead.logoUrl else CatalogueBrands.find(group.title)?.image)
+        }.sortedBy { it.title.lowercase() }
+    }
+
+    // Exact searches expose the original listing as well as its merged family.
+    private fun key(s:String)=searchText(s.replace("+"," plus ").replace("&"," and ")).replace(" ","")
+    private data class Alias(val type:Char,val row:Row)
+    private var index:Map<String,List<Alias>>?=null
+    @Synchronized private fun aliases(app:Context):Map<String,List<Alias>> {
+        index?.let { return it }
+        val all=mutableMapOf<String,MutableList<Alias>>()
+        for (type in "nt") {
+            val targets=mutableMapOf<String,Alias>()
+            for (row in rows(app,type).filter { it.name!="-" }) {
+                val alias=Alias(type,row)
+                all.getOrPut(key(row.name)) { mutableListOf() }.add(alias)
+                for (id in row.routes) {
+                    if(type=='n') targets[id]=alias
+                    else id.substringAfter('/').split('|').forEach { targets[id.take(3)+it]=alias }
+                }
+            }
+            val resource=if (type=='n') R.raw.network_directory else R.raw.provider_directory
+            app.resources.openRawResource(resource).bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    val f=line.split('\t')
+                    val target=targets[if(type=='n') f[1] else f[0]+"/"+f[1]] ?: return@forEach
+                    val name=key(if(type=='n') f[3] else f[2])
+                    all.getOrPut(name) { mutableListOf() }.add(target)
+                }
+            }
+        }
+        for ((alias,name) in listOf("Max" to "HBO","HBO Max" to "HBO","Prime Video" to "Amazon",
+            "Amazon Prime Video" to "Amazon","Prime" to "Amazon","FX" to "FXNow","FOX" to "FOX One")) {
+            val targets=all[key(name)].orEmpty().toList()
+            all.getOrPut(key(alias)) { mutableListOf() }.addAll(targets)
+        }
+        return all.mapValues { it.value.distinct() }.also { index=it }
+    }
+
+    fun search(app:Context,text:String):List<MediaItem> {
+        val term=key(text)
+        if (term.isEmpty()) return emptyList()
+        val hits=aliases(app)[term].orEmpty()
+        return buildList {
+            for (type in "nt") {
+                val matches=hits.filter { it.type==type }.map { it.row }
+                val names=matches.map { it.name }.toSet()
+                val parents=families(app,type).filter { key(it.title)==term || it.members.any(names::contains) }
+                val cards=if (parents.isEmpty()) emptyList() else if (type=='n') NetworkDirectory.load(app) else Directory.bundled(app,true)
+                addAll(cards.filter { card -> parents.any { it.title==card.title } })
+                for (m in matches) {
+                    val network=type=='n'
+                    val prefix=if(network) "network/tmdb/" else "provider/"
+                    val routes=m.routes.map { prefix+it }
+                    if(cards.any { it.catalogueRoutes==routes }) continue
+                    val label=if (parents.any { it.title==m.name }) m.name+" only" else m.name
+                    add(MediaItem(routes.first(),label,if(network) "Network" else "TV provider",
+                        if(network) "Shows from ${m.name}" else "US & UK listings · JustWatch",
+                        ItemKind.CATEGORY,network=if(network) m.name else null,catalogueRoutes=routes))
+                }
+            }
+        }.distinctBy { it.catalogueRoutes }
     }
 
     private fun ordered(cards:List<MediaItem>):List<MediaItem> {
@@ -66,7 +157,7 @@ internal object CatalogueGroups {
             if (at<0) cards.add(brand.copy(name=title,provider=fresh.first(),otherIds=fresh.drop(1)).tile(false).copy(catalogueRoutes=listOf(id)))
             else cards[at]=cards[at].let { it.copy(catalogueRoutes=it.catalogueRoutes+id) }
         }
-        return ordered(cards)
+        return if (tv) merge(app,'t',cards) else ordered(cards)
     }
     private val addOn=Regex("""\s+(?:amazon|apple tv|roku premium) channel$""",RegexOption.IGNORE_CASE)
 }
@@ -88,3 +179,6 @@ internal class FamilyPages(private val tile:MediaItem,dates:()->Boolean) {
         return result.copy(more=members.isNotEmpty(),numbered=true,source=source+" · "+tile.title)
     }
 }
+
+internal fun MediaItem.directoryLabel() =
+    (if (id.startsWith("network/")) "Network" else "TV provider") + "  ·  " + title

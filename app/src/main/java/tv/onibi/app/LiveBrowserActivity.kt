@@ -50,6 +50,8 @@ internal class LiveBrowserActivity:ServiceScreen() {
     private var directory=emptyMap<String,List<XtreamGroup>>()
     private var continuous=emptyList<XtreamChannel>()
     private var grid:GridView?=null
+    private val illustrations by lazy { ContinuousCover.decode(resources) }
+    private var sharedLogos=emptySet<String>()
     private val images=Executors.newFixedThreadPool(2)
     private val pending=mutableMapOf<String,MutableList<WaitingCard>>()
     @Volatile private var imageGeneration=0
@@ -64,8 +66,10 @@ internal class LiveBrowserActivity:ServiceScreen() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         feed=LiveFeed.open(this,intent) ?: return finish()
-        val legacy=getSharedPreferences("continuous_posters",0)
-        if (legacy.all.isNotEmpty()) legacy.edit().clear().apply()
+        for (name in listOf("continuous_posters","continuous_posters_v2")) {
+            val legacy=getSharedPreferences(name,0)
+            if (legacy.all.isNotEmpty()) legacy.edit().clear().apply()
+        }
         group=savedInstanceState?.getString("prefix")
         category=savedInstanceState?.getString("category")
         prefixPosition=savedInstanceState?.getInt("root") ?: 0
@@ -108,9 +112,12 @@ internal class LiveBrowserActivity:ServiceScreen() {
                 val names=store.savedGroups().associateBy { it.id }
                 val index=LiveDirectory.Index(names)
                 store.eachEnabledChannel(index::add)
-                index.folders() to index.nonstop
+                val channels=index.nonstop
+                val shared=LiveDirectory.sharedArtwork(channels)
+                Triple(index.folders(),channels,shared)
             }
-        }) { (groups,nonstop) ->
+        }) { (groups,nonstop,shared) ->
+            sharedLogos=shared
             dirty=false
             directory=groups
             continuous=nonstop
@@ -264,7 +271,15 @@ internal class LiveBrowserActivity:ServiceScreen() {
                         if (posters || theme!=null) setBackgroundColor(0xcd0a0b17.toInt())
                         setSingleLine(false)
                     }
-                    tile.c?.let { poster(v,it) }
+                    tile.c?.let {
+                        v.background=ContinuousCover(illustrations,tile.name,it.groupName)
+                        v.outlineProvider=object:ViewOutlineProvider() {
+                            override fun getOutline(view:View,outline:Outline) {
+                                outline.setRoundRect(0,0,view.width,view.height,tv.dp(14).toFloat())
+                            }
+                        }
+                        poster(v,it)
+                    }
                     val align=if (posters || theme!=null) Gravity.BOTTOM else Gravity.CENTER
                     v.addView(title,FrameLayout.LayoutParams(-1,-2,align))
                     return v
@@ -312,22 +327,25 @@ internal class LiveBrowserActivity:ServiceScreen() {
     private fun stationArtwork(card:FrameLayout,c:XtreamChannel,current:Int) {
         if (!viewsNeedArtwork(current) || !::feed.isInitialized || !card.isAttachedToWindow ||
             (c.logo.isNullOrBlank() && c.guideLogo.isNullOrBlank())) return
+        // A repeated provider badge (or a flag) must not cover the illustration.
+        val channel=c.copy(logo=c.logo?.takeUnless(sharedLogos::contains),
+            guideLogo=c.guideLogo?.takeUnless(sharedLogos::contains))
+        if (channel.logo.isNullOrBlank() && channel.guideLogo.isNullOrBlank()) return
         val app=applicationContext
         val source=feed
         fun applyImage(image:Bitmap) {
-            if (!viewsNeedArtwork(current) || !card.isAttachedToWindow) return
+            if (!viewsNeedArtwork(current) || !card.isAttachedToWindow || image.height<=image.width) return
             card.addView(ImageView(this).apply {
                 setImageBitmap(image)
-                scaleType=if (image.height>image.width) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                if (image.height<=image.width) setPadding(tv.dp(8),tv.dp(4),tv.dp(8),tv.dp(35))
+                scaleType=ImageView.ScaleType.CENTER_CROP
             },0,FrameLayout.LayoutParams(-1,-1))
         }
-        StationLogos.cached(c)?.let { applyImage(it); return }
+        StationLogos.cached(channel)?.let { applyImage(it); return }
         images.submit {
             if (!viewsNeedArtwork(current)) return@submit
             val image=runCatching {
-                StationLogos.load(app,source.scope,c,source.imageOrigin)
-                StationLogos.cached(c)
+                StationLogos.load(app,source.scope,channel,source.imageOrigin)
+                StationLogos.cached(channel)
             }.getOrNull()
             if (image!=null) runOnUiThread { applyImage(image) }
         }
@@ -340,17 +358,31 @@ internal class LiveBrowserActivity:ServiceScreen() {
             card.post { stationArtwork(card,c,current) }
             return
         }
-        // Old matches could be the wrong media type. Discard both the old URLs and day-long misses.
-        val cache=getSharedPreferences("continuous_posters_v2",0)
+        val cache=getSharedPreferences("continuous_posters_v3",0)
         val key=opaque(query.toString())
-        fun draw(target:FrameLayout,channel:XtreamChannel,url:String?) {
+        fun store(urls:List<String>) {
+            cache.edit().putString(key,urls.takeIf { it.isNotEmpty() }?.joinToString("\n"))
+                .putLong("time/$key",epochNow()).apply()
+        }
+        fun draw(target:FrameLayout,channel:XtreamChannel,urls:List<String>,expanded:Boolean=false) {
             if (!viewsNeedArtwork(current) || !target.isAttachedToWindow) return
-            val address=Artwork.address(url)
-            if (address==null) return stationArtwork(target,channel,current)
+            val address=Artwork.address(urls.firstOrNull()) ?: return stationArtwork(target,channel,current)
             val art=TmdbArtworkView(this,Artwork(address,null))
             art.unavailable={
-                if (cache.getString(key,null)==url) cache.edit().remove(key).remove("time/$key").apply()
-                stationArtwork(target,channel,current)
+                if (viewsNeedArtwork(current) && target.isAttachedToWindow) {
+                    target.removeView(art)
+                    if (expanded) {
+                        val rest=urls.drop(1)
+                        store(rest)
+                        draw(target,channel,rest,true)
+                    } else images.submit {
+                        if (!viewsNeedArtwork(current)) return@submit
+                        val more=runCatching { metadata.channelArtwork(query,urls.first()) }.getOrDefault(emptyList())
+                        val remaining=(more+urls.drop(1)).distinct().take(4)
+                        store(remaining)
+                        runOnUiThread { draw(target,channel,remaining,true) }
+                    }
+                }
             }
             target.addView(art,0,FrameLayout.LayoutParams(-1,-1))
         }
@@ -359,24 +391,22 @@ internal class LiveBrowserActivity:ServiceScreen() {
             val stamp=cache.getLong("time/$key",0L)
             val cached=cache.getString(key,null)
             if (LiveDirectory.fresh(stamp,cached!=null,epochNow())) {
-                draw(card,c,cached)
+                draw(card,c,cached?.lines().orEmpty())
                 return@postDelayed
             }
             val views=pending.getOrPut(key) { mutableListOf() }
             views.add(WaitingCard(java.lang.ref.WeakReference(card),c))
             if (views.size>1) return@postDelayed
             images.submit {
-                val url=runCatching {
+                val urls=runCatching {
                     if (!viewsNeedArtwork(current) || !metadata.connected) return@runCatching null
-                    val result=metadata.channelPoster(query)
-                    cache.edit().putString(key,result).putLong("time/$key",epochNow()).apply()
-                    result
+                    metadata.channelArtwork(query).also(::store)
                 }.getOrNull()
                 runOnUiThread {
                     if (pending[key]!==views) return@runOnUiThread
                     pending.remove(key)
                     if (current==imageGeneration) views.forEach { ref ->
-                        ref.view.get()?.let { draw(it,ref.channel,url) }
+                        ref.view.get()?.let { draw(it,ref.channel,urls.orEmpty()) }
                     }
                 }
             }

@@ -63,6 +63,8 @@ internal class SearchActivity : ServiceScreen() {
     private val catalogues=linkedMapOf<String,CataloguePager>()
     private val posters=mutableMapOf<String,PosterPage>()
     private val loading=mutableSetOf<String>()
+    private var directoryHits=emptyList<MediaItem>()
+    private val directoryPages=mutableSetOf<String>()
     private var selected=""
     private var marks: CardMarks?=null
     private val results = linkedMapOf<String,List<Hit>?>()
@@ -189,8 +191,20 @@ internal class SearchActivity : ServiceScreen() {
                 }
             }
         }
+        directoryPages.clear()
+        directoryHits=emptyList()
         if (!liveOnly && online) {
             if (!animeOnly && tmdb.connected) {
+                val phrase=term
+                jobs+=workerPool.submit {
+                    val matches=CatalogueGroups.search(applicationContext,phrase)
+                    runOnUiThread {
+                        if (generation==version && !isFinishing && matches.isNotEmpty()) {
+                            directoryHits=matches
+                            if (!choosing) display()
+                        }
+                    }
+                }
                 catalogues["TV series"]=loader.collection("tv",null,term)
                 catalogues["Movies"]=loader.collection("movies",null,term)
             }
@@ -343,9 +357,22 @@ internal class SearchActivity : ServiceScreen() {
         screen("Results for “$term”",if (waiting>0) "Still searching $waiting sections…" else "Choose a result or change the search.",
             restore ?: currentFocus?.tag as? String) {
             action("Change search") { edit() }
+            directoryHits.forEachIndexed { i,match ->
+                val label=match.directoryLabel()
+                action(label,"brand/$i") {
+                    directoryPages.add(label)
+                    catalogues.getOrPut(label) { loader.collection("tv",match,null) }
+                    selected=label
+                    when {
+                        label in errors -> requestPage(label,failedPage[label] ?: 0)
+                        label in posters || label in loading -> display(label)
+                        else -> requestPage(label,0)
+                    }
+                }
+            }
             if (catalogues.isNotEmpty()) {
                 val tabs=tv.row()
-                val buttons=catalogues.keys.map { name ->
+                val buttons=catalogues.keys.filter { it !in directoryPages }.map { name ->
                     val count=posters[name]
                     val badge=when {
                         name in loading -> "…"
@@ -366,6 +393,7 @@ internal class SearchActivity : ServiceScreen() {
                 addView(tabs,tv.wrap().apply { topMargin=tv.dp(10) })
                 if (selected in errors) note("$selected · Unavailable. Select the tab to retry.")
                 if (page!=null) {
+                    if (selected in directoryPages) note(selected)
                     note("${page.source}   ·   Page ${page.index+1}"+if (page.items.isEmpty()) "   ·   No matches" else "")
                     posterWall(this,tv,requireNotNull(marks),page.items) { card,m ->
                         register(card,tag(m))
