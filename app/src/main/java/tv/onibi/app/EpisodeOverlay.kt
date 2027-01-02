@@ -20,6 +20,9 @@ internal class EpisodeState {
     var offered=false
     var dismissed: Segment?=null
     var advanced=false
+    // Capture the entry state before the first progress write. Finishing an episode
+    // for the first time must not turn the current play into a rewatch.
+    var replay:Boolean?=null
     private var savedDuration=0L
     private var rememberedIntro: Segment?=null
     private var fromCommunity=false

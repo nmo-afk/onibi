@@ -1232,7 +1232,8 @@ internal class TitleSourcesActivity : ServiceScreen() {
             val next=runCatching { org.json.JSONObject(successor).decodeTitle() }.getOrNull()
             reset()
             if (next!=null && currentViewer() && stillValid() && follows(title,next,next.season!=title.season) &&
-                AnimeBinding.permits(this,next) && !LocalProgress(this,accountKey).finished(next)) {
+                AnimeBinding.permits(this,next) && (data.getBooleanExtra(REPLAY_HANDOFF,false) ||
+                    !LocalProgress(this,accountKey).finished(next))) {
                 val manual=intent.getBooleanExtra("manual",false)
                 startActivity(Companion.intent(this,next,manual).carryDiscovery(intent)
                     .putExtra(RUN_NUMBER,data.getIntExtra(RUN_NUMBER,1).coerceIn(1,10000)))

@@ -1,5 +1,13 @@
 # Onibi — Changelog
 
+## 1.1.3 · 2 January 2027
+
+- File 24/7 titles by the word after a leading “The”. Keep every feed and its original playback identity.
+- Resolve provider prefixes, dates, corrected spellings, collections and people. Fit wide logos inside portrait cards. Retire the stock illustrations. Press Menu on an ambiguous feed to choose a specific edition or restore automatic selection.
+- Restore the heading when scrolling back to the first row in Settings and other shared menus. Open TV and anime series on Information and keep single-season buttons one row tall.
+- Retry missing related-title art by its own ID. Allow synopsis scrolling without a related row. Account for additional UHD resolution labels in guide matching.
+- During rewatch, offer the next episode in sequence even if watched. Preserve progress and the viewing check. Close completed episodes when no handoff or decision remains.
+
 ## 1.0.7 RC8 · 29 December 2026
 
 - Halve the original width and height of Up Next. Scale all actions inside the popup, including Skip Outro. Keep standalone skip buttons at their usual size.

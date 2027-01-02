@@ -37,6 +37,8 @@ internal class SeasonBrowser(
     fun seasonDone()=lines.any { !it.upcoming } && lines.all { it.upcoming || it.watched }
     var information:(()->MediaItem)?=null
     private var infoRail:InformationRail?=null
+    var startOnInformation=false
+    val showingInformation get()=infoRail?.visible==true
     var seasonMenu: ((Int)->Unit)?=null
     private val root=tv.column()
     private val rail=ListView(host)
@@ -214,7 +216,9 @@ internal class SeasonBrowser(
         rail.requestFocusFromTouch()
         rail.setSelection(at)
         keyOnOpen=restore
-        open(seasons[at].number,true)
+        val showInfo=startOnInformation && infoRail!=null
+        open(seasons[at].number,!showInfo)
+        if (showInfo) infoRail?.startOnInformation()
     }
 
     private fun pressed(event: KeyEvent,block: ()->Unit): Boolean {

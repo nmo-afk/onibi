@@ -59,6 +59,7 @@
 !/dist/Onibi-1.1.0.apk
 !/dist/Onibi-1.1.1.apk
 !/dist/Onibi-1.1.2.apk
+!/dist/Onibi-1.1.3.apk
 
 /backend/.vercel/
 /backend/.env*

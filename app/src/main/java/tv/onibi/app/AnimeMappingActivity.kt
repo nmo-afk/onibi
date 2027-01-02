@@ -80,6 +80,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
 
     private fun Intent.episodeMetadata(run: Int)=apply {
         putExtra(RUN_NUMBER,run)
+        putExtra(REPLAY_EPISODE,!guide.film && (progress[number]?.done ?: (number<=guide.watched)))
         if (guide.refreshed) {
             val next=number+1
             putExtra("anilist_next",if (!guide.film && guide.released(next)==true) next else 0)
@@ -91,7 +92,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
     }
 
     private fun beginNext(n: Int,request: Intent) {
-        if (!sameViewer() || guide.film || guide.released(n)!=true || progress[n]?.done==true) {
+        if (!sameViewer() || guide.film || guide.released(n)!=true ||
+            (progress[n]?.done==true && !request.getBooleanExtra(REPLAY_HANDOFF,false))) {
             browse(n)
             return
         }
@@ -104,7 +106,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         continuing=null
         if (!sameViewer() || guide.film || guide.released(number)!=true ||
             request.getIntExtra("next_number",0)!=number || request.getIntExtra("id",0)!=anime ||
-            progress[number]?.done==true || isFinishing) return false
+            (progress[number]?.done==true && !request.getBooleanExtra(REPLAY_HANDOFF,false)) || isFinishing) return false
         val run=request.getIntExtra(RUN_NUMBER,1).coerceIn(1,10000)
         val manual=request.getBooleanExtra("manual",false)
         if (route!=null && !request.getBooleanExtra(DIRECT_ADVANCE,false)) {
@@ -132,7 +134,8 @@ internal class AnimeMappingActivity : ServiceScreen() {
         val saved = savedInstanceState?.getInt("number",0)?.takeIf { it>0 }
         val reopen = savedInstanceState?.getBoolean("detail")==true
         val requested = intent.getIntExtra("requested_episode",0).takeIf { savedInstanceState==null && it in 1..10000 }
-        readGuide(saved ?: requested,reopen || requested!=null)
+        readGuide(saved ?: requested,reopen || requested!=null,
+            savedInstanceState?.getBoolean("show_information") ?: (requested==null))
     }
 
     private val descriptions=java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -140,7 +143,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
         descriptions.shutdownNow()
         super.onDestroy()
     }
-    private fun readGuide(saved: Int?,reopen: Boolean=false) {
+    private fun readGuide(saved: Int?,reopen: Boolean=false,information:Boolean=false) {
         screen(name,"AniList  ·  Checking episode numbers and your progress…") { note("Back cancels.") }
         load("Opening AniList…",{
             val fresh = runCatching { account.guide(anime,viewer) }.getOrNull()
@@ -182,12 +185,12 @@ internal class AnimeMappingActivity : ServiceScreen() {
                     directAnime(true,intent.getBooleanExtra("film_manual",false))
                 }
                 guide.film || (reopen && start==saved) -> find(start)
-                else -> browse(start)
+                else -> browse(start,information)
             }
         }
     }
 
-    private fun browse(at: Int?=null) {
+    private fun browse(at: Int?=null,information:Boolean=false) {
         if (!sameViewer()) return finish()
         current=null
         visible=null
@@ -217,6 +220,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
                     }) {}
                 }
             }
+            ui.startOnInformation=information
             ui.display()
         }
     }
@@ -273,6 +277,7 @@ internal class AnimeMappingActivity : ServiceScreen() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("number",browser?.selected ?: number)
         outState.putBoolean("detail",!inList && current!=null)
+        outState.putBoolean("show_information",inList && browser?.showingInformation==true)
         super.onSaveInstanceState(outState)
     }
 

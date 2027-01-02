@@ -88,12 +88,10 @@ internal class Release112DirectoryTest {
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun offlineCoversAreFullyDrawnAndStableForUnmatchedChannels() {
-        val sheet=ContinuousCover.decode(app.resources)
         val examples=listOf("80s Movies","Box Office 2022 6","All Time Best 3","Comedy","Anime TV",
             "Cartoon Box","Holiday","Horror","Action","Wrestling","Movies")
-        for ((i,title) in examples.withIndex()) assertEquals(i,ContinuousCover.theme(title,""))
         fun render(title:String): Bitmap {
-            val view=ContinuousCover(sheet,title,"")
+            val view=ContinuousCover(title,"channel-1")
             return Bitmap.createBitmap(120,170,Bitmap.Config.ARGB_8888).also { bitmap ->
                 view.setBounds(0,0,bitmap.width,bitmap.height)
                 view.draw(Canvas(bitmap))

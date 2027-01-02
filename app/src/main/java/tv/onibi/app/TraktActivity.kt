@@ -45,7 +45,8 @@ internal class TraktActivity : ServiceScreen() {
     }
 
     override fun onSaveInstanceState(out: Bundle) {
-        if (intent.hasExtra("show_imdb")) browser?.let {
+        if (intent.hasExtra("show_imdb") || catalogueTitle()!=null) browser?.let {
+            out.putBoolean("show_information",it.showingInformation)
             out.putInt("open_season",it.season)
             out.putString("open_episode",it.selected?.key ?: returnEpisode)
         }
@@ -58,6 +59,7 @@ internal class TraktActivity : ServiceScreen() {
         super.onDestroy()
     }
 
+    private var restoreInformation:Boolean?=null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val imdb = intent.getStringExtra("show_imdb")
@@ -66,6 +68,7 @@ internal class TraktActivity : ServiceScreen() {
         val seed=catalogueTitle()
         restoreSeason=savedInstanceState?.getInt("open_season",-1)?.takeIf { it>=0 }
         restoreKey=savedInstanceState?.getString("open_episode")
+        restoreInformation=savedInstanceState?.takeIf { it.containsKey("show_information") }?.getBoolean("show_information")
         if ((client.connected || catalogueId != null) && imdb?.matches(Regex("tt[0-9]{6,12}")) == true && !title.isNullOrBlank()) {
             val t=PlaybackTitle(title,"",imdb,tmdbId=intent.getIntExtra("tmdb_id",0).takeIf { it>0 }).fromRequest(intent)
             begin(TraktEntry(t,true,seed?.description.orEmpty(),t.tmdbId))
@@ -252,6 +255,8 @@ internal class TraktActivity : ServiceScreen() {
                 }
             }
             val restored=restoreSeason?.takeIf { n -> data.seasons.any { it.number==n } }
+            ui.startOnInformation=restoreInformation ?: (restored==null && !intent.getBooleanExtra("episode_entry",false))
+            restoreInformation=null
             ui.display(restored ?: initial,restoreKey.takeIf { restored!=null })
             restoreSeason=null
             restoreKey=null
@@ -295,7 +300,8 @@ internal class TraktActivity : ServiceScreen() {
         val title=episode(line)?.takeIf { it.released!=false } ?: return
         if (returnEpisode!=null) return
         returnEpisode=title.providerId
-        startActivity(TitleSourcesActivity.intent(this,title,manual).carryDiscovery(intent))
+        startActivity(TitleSourcesActivity.intent(this,title,manual).carryDiscovery(intent)
+            .putExtra(REPLAY_EPISODE,line.watched))
     }
 
     private fun episodeOptions(line: EpisodeLine) {
@@ -393,6 +399,7 @@ internal class TraktActivity : ServiceScreen() {
         private const val GET_DEVICE_CODE = "trakt:get-code"
 
         fun showIntent(context: Context, title: PlaybackTitle, tmdbId: Int? = null) = Intent(context, TraktActivity::class.java)
+            .putExtra("episode_entry",title.episode!=null)
             .copyIdentity(title.copy(tmdbId=tmdbId ?: title.tmdbId)).putExtra("tmdb_id", tmdbId ?: title.tmdbId ?: 0).putExtra("show_title", title.title).putExtra("show_imdb", title.imdbId)
     }
 }

@@ -1,5 +1,15 @@
 # Fire TV test plan
 
+## 1.1.3 · Remote, artwork and episode endings
+
+1. Update Playback in place. Confirm 1.1.3, saved favourites, watchlists, playback preferences and account connections.
+2. Tap and hold Down from Settings to Search. Tap and hold Up until Check for updates is focused. Confirm the heading and helper text are completely visible. Repeat in display settings, row editors, source lists and signed-in grids. Check Back from the middle of each list and repeat after a guide refresh.
+3. Open TV and anime series from Home, search, categories, related titles and personal lists. Expect Information, a visible synopsis and a normal-sized Season 1 button. Test one season, many seasons, long names, larger text, Jump, Resume, My episode and Back.
+4. Check The Simpsons under S in both 24/7 views. For duplicate, numbered and regional entries compare the channel ID, actual programme and settled poster. Test first load, a return visit and fast scrolling. Choose an edition via Menu, confirm only the selected feed changes, then restore automatic artwork. Select should still play the original stream.
+5. Play watched episode 8 with 9 and 10 watched and 11 new. Expect each successor in order. Try the prompt, the remote Next key and the on-screen button. Confirm existing history stays intact. Verify TV updates Trakt and anime updates only AniList.
+6. Check the finale, no successor, a slow lookup, autoplay off, Cancel, the fifth-episode viewing check, a deliberate pause and a backward seek. Check that a natural end returns to the right row unless a handoff or decision is active.
+7. Refresh the guide and compare identically scheduled HD and UHD feeds. Check US and UK variants, local feeds, +1 shifts and any manual corrections independently.
+
 ## 1.1.2 · TV directories and 24/7 artwork
 
 1. Update Playback over 1.1.1 using Downloader **3067054** or **Settings → Check for updates**. Confirm 1.1.2 under ONIBI. Check saved favourites, connected accounts, audio and subtitle settings.

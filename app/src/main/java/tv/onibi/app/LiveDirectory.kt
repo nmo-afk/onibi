@@ -7,7 +7,7 @@ import java.util.Locale
 internal object LiveDirectory {
     const val ALL_DAY="24/7"
     private val around=Regex("""(?i)(?<!\d)24\s*(?:[/|x×-]|\s)\s*7(?!\d)""")
-    private val quality=Regex("""(?i)\b(?:[48]k|(?:full|ultra)\s*hd|[uf]?hd|sd|hevc|raw|h[.]?26[45]|(?:3840x)?(?:480|576|720|1080|2160|3840|4320)\s*[pi]|(?:24|25|30|50|60)\s*fps)\b""")
+    private val quality=Regex("""(?i)\b(?:[48]k|(?:full|ultra)\s*hd|[uf]?hd|sd|hevc|raw|h[.]?26[45]|3840 *[x×] *2160(?: *[pi])?|(?:3840x)?(?:480|576|720|1080|2160|3840|4320)\s*[pi]|(?:24|25|30|50|60)\s*fps)\b""")
     private const val REGIONS="(?:la\\s+)?colombia|co|col|uk|gb|usa?|ca|es|au"
     private val region=Regex("""(?i)^($REGIONS)\s*(?:[|:·-]\s*|\s+)""")
     private val origin=Regex("""(?i)(?:\s*[\[(]($REGIONS)[\])]|[\s·|-]+(?-i:(UK|USA?|GB|AU)))$""")
@@ -79,7 +79,9 @@ internal object LiveDirectory {
         value=number.replaceFirst(value,"").tidy()
         var suffix:String?=null
         repeat(3) {
-            val token=origin.find(value)
+            val token=origin.find(value)?.takeUnless {
+                value.equals("This Is Us",true) || value.equals("The Last of Us",true)
+            }
             if (token!=null && token.range.first>0) {
                 suffix=token.groupValues.drop(1).first { it.isNotEmpty() }
                 value=value.removeRange(token.range).tidy()
@@ -90,8 +92,10 @@ internal object LiveDirectory {
     }
 
     fun title(raw:String,group:String="")=clean(raw,group).text.ifBlank { raw }
+    private val leadingThe=Regex("""(?i)^the\s+(?=\S)""")
     fun sorted(rows:List<XtreamChannel>):List<XtreamChannel> = rows.map { c ->
-        searchText(title(c.name,c.groupName).replace("+"," plus ")) to c
+        val label=title(c.name,c.groupName)
+        searchText(label.replaceFirst(leadingThe,"").replace("+"," plus ")) to c
     }.sortedBy { it.first }.map { it.second }
 
     // A repeated badge is unsuitable. Two qualities of the same show may share its poster.
@@ -118,7 +122,8 @@ internal object LiveDirectory {
     fun nameKey(value:String)=searchText(value.replace("&"," and "))
     data class Poster(val title:String,val year:String?,val tv:Boolean,val country:String?=null,
                       val explicitRegion:Boolean=false,val mixed:Boolean=false,val id:Int?=null,
-                      val collection:Boolean=false,val animation:Boolean=false) {
+                      val collection:Boolean=false,val animation:Boolean=false,
+                      val profile:Int?=null,val director:Boolean=false,val franchise:String?=null) {
         fun match(items:List<TmdbTitle>)=select(items.map { Candidate(it,tv) })
         fun select(items:List<Candidate>)=resolve(items)?.item?.posterUrl
         fun resolve(items:List<Candidate>):Candidate? {
@@ -145,10 +150,34 @@ internal object LiveDirectory {
             if (matches.size>1 && animation) {
                 matches=matches.filter { "Animation" in it.item.genres }.ifEmpty { matches }
             }
+            // An exact original name can distinguish an unrelated, translated title.
+            // Two editions with the same original title remain ambiguous.
+            if (matches.size>1 && matches.all { !it.original.isNullOrBlank() }) {
+                val originals=matches.filter { nameKey(requireNotNull(it.original))==key }
+                if (originals.size==1 && originals[0].item.posterUrl!=null) matches=originals
+            }
             // An empty duplicate mustn't prevent a match. Leave genuine remakes unresolved.
             if (matches.size>1) matches=matches.filter { it.item.posterUrl!=null || it.item.backdropUrl!=null }
             return matches.singleOrNull()
         }
+    }
+    fun safeTitle(s:String)=s.length in 2..120 && s.any { it.isLetterOrDigit() } && '/' !in s &&
+        !unsafe.containsMatchIn(Normalizer.normalize(s,Normalizer.Form.NFKC))
+    private val nonTitle=Regex("""(?i)(?:no (?:information|program(?:me)?|data|listings?).*|tba|to be announced|live|off air|unknown|paid programming)""")
+    fun programme(c:XtreamChannel,programme:String,original:Poster?=null):Poster? {
+        if (!safeTitle(programme) || nonTitle.matches(programme.trim()) || programme.none { it.isLetter() } ||
+            nameKey(programme)==nameKey(title(c.name,c.groupName))) return null
+        // This is a programme, not the station or a collection named after it.
+        val name=programme.replace(episode,"").trim()
+        val hint=poster(c.copy(name=name,guideId="",groupName="")) ?: return null
+        if (hint.profile!=null) return null
+        if (original!=null && original.profile==null && !original.collection) {
+            // An episode name such as "Pilot" cannot identify the parent show.
+            if (nameKey(hint.title)!=nameKey(original.title) || hint.year==null || original.year!=null) return null
+            return original.copy(year=hint.year)
+        }
+        return if (hint.franchise==null) hint else
+            Poster(name.replace(year,"").trim(),hint.year,false,collection=false)
     }
     fun poster(c:XtreamChannel):Poster? {
         if (unsafe.containsMatchIn(Normalizer.normalize(c.name,Normalizer.Form.NFKC))) return null
@@ -159,18 +188,22 @@ internal object LiveDirectory {
         val kind=searchText(c.groupName)
         val identity=tmdbId.matchEntire(c.guideId)
         val key=nameKey(query.replace("+"," plus "))
-        if (identity==null && (thematic.matches(key) || query.startsWith("###"))) return null
-        val collection=identity==null && groupSuffix.containsMatchIn(query)
+        if (identity==null && (thematic.matches(key) || query.startsWith("##") || ChannelLabels.service(query))) return null
+        val suffix=identity==null && groupSuffix.containsMatchIn(query)
+        val filmFolder=film.containsMatchIn(kind)
+        val showFolder=series.containsMatchIn(kind)
+        val hint=ChannelLabels.parse(if (suffix) query.replace(groupSuffix,"").trim() else query,
+            stamp,filmFolder,showFolder,identity!=null) ?: return null
         val name=when {
-            identity!=null -> query
-            collection -> query.replace(groupSuffix,"").trim()
             key.startsWith("cocomelon ") -> "CoComelon"
             key=="crossover" && "disney" in kind -> "The Crossover"
-            else -> aliases[key] ?: query
+            else -> aliases[key] ?: hint.name
         }
         if (name.length<2) return null
-        val tv=identity?.let { it.groupValues[1].equals("tv",true) } ?: (!collection && !film.containsMatchIn(kind))
-        return Poster(name,stamp,tv,label.country,label.explicit,tv && !series.containsMatchIn(kind),
-            identity?.groupValues?.get(2)?.toIntOrNull(),collection,cartoons.containsMatchIn(kind))
+        val collection=(suffix || hint.franchise!=null) && hint.profile==null
+        val tv=identity?.let { it.groupValues[1].equals("tv",true) } ?: (!collection && !filmFolder && !hint.film)
+        return Poster(name,hint.year,tv,label.country,label.explicit,tv && !showFolder,
+            identity?.groupValues?.get(2)?.toIntOrNull(),collection,cartoons.containsMatchIn(kind),
+            hint.profile,hint.director,hint.franchise)
     }
 }

@@ -75,6 +75,42 @@ internal class EpisodeBrowserUiTest {
         assertNull(opened)
     }
 
+    @Test fun freshSeriesStartsOnInformationAndALateSeasonCannotStealIt() {
+        browser=SeasonBrowser(host,tv,"Crossing",listOf(SeasonDetails(1,count=12)),
+            EpisodeDisplay(host),load={},select={ opened=it.key },back={})
+        browser.information={ MediaItem("fixture","Crossing","2026","Synopsis",ItemKind.SHOW) }
+        browser.startOnInformation=true
+        browser.display(1)
+        idle(350)
+        browser.present(1,lines(1))
+        idle(200)
+        assertEquals("series:information",host.window.decorView.findFocus()?.tag)
+        assertTrue(host.window.decorView.findViewWithTag<android.view.View>("detail:watchlist").isShown)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals("1/8",browser.selected?.key)
+    }
+
+    @Test fun animeOpensOnInformationWithOneCompactRowAndRestoresEpisode() {
+        val entry=AnimeTitle(51,"Crossing","Synopsis","TV",null,null,emptyList(),total=24,next=8,
+            year=2022,format="TV",status="FINISHED")
+        val anime=AnimeEpisodeBrowser(host,tv,AnimeGuide(entry,refreshed=true),emptyMap(),8,{},{})
+        anime.startOnInformation=true
+        anime.display()
+        idle(400)
+        assertTrue(anime.showingInformation)
+        val button=host.window.decorView.findFocus()
+        assertEquals("series:information",button.tag)
+        val rail=button.parent as android.widget.LinearLayout
+        assertEquals(tv.dp(51),rail.getChildAt(1).height)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertFalse(anime.showingInformation)
+        assertEquals(tv.dp(51),rail.getChildAt(1).height)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        idle(200)
+        assertEquals(8,anime.selected)
+    }
+
     @After fun close() {
         if (::browser.isInitialized) browser.close()
         ctrl.pause().stop().destroy()

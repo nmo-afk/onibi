@@ -123,7 +123,25 @@ internal abstract class ServiceScreen : BrowsingActivity() {
             }
             apply()
         }
-        val scroll = ScrollView(this).apply {
+        // ScrollView only reveals the focused rectangle. The non-focusable title and
+        // description above row one otherwise remain out of reach on a D-pad.
+        val first=focusable.firstOrNull { it !in toolbar }
+        val topRow=horizontalRows[first] ?: listOfNotNull(first)
+        val scroll = object:ScrollView(this) {
+            override fun requestChildFocus(child:View,focused:View) {
+                super.requestChildFocus(child,focused)
+                if (focused in topRow) post {
+                    // A held key or a deferred restore may already have moved elsewhere.
+                    if (isAttachedToWindow && focused.hasFocus() && scrollY!=0) {
+                        val rect=Rect(0,0,focused.width,focused.height)
+                        offsetDescendantRectToMyCoords(focused,rect)
+                        if (rect.bottom<=height) scrollTo(0,0)
+                    }
+                }
+            }
+        }.apply {
+            // D-pad repeats must not leave a pending animation that re-clips the header.
+            isSmoothScrollingEnabled = false
             isFocusable = false
             isVerticalScrollBarEnabled = false
             addView(page, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))

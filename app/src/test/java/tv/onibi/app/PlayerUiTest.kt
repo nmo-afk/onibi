@@ -682,6 +682,78 @@ internal class PlayerUiTest {
         assertEquals(0,releases)
     }
 
+    private fun replay(anime:Boolean) {
+        start(anime=anime)
+        if (anime) for (n in 8..10) AnimeProgress(app).mark(51,n,true,"Crossing",false)
+        else {
+            LocalProgress(app).mark(cur,true)
+            LocalProgress(app).mark(after,true)
+        }
+        elapsed=true
+        baseTime=SystemClock.elapsedRealtime()
+        loop.idleFor(2100,TimeUnit.MILLISECONDS)
+        at(80)
+        (f("episodeJob").get(a) as? Future<*>)?.get(5,TimeUnit.SECONDS)
+        loop.idle()
+        at(30)
+        assertTrue(overlay.hasNext)
+        if (anime) send(KEYCODE_MEDIA_NEXT) else end()
+        assertTrue(ep.advanced)
+        assertEquals(1,releases)
+        val handoff=if (anime) shadowOf(a).nextStartedActivity else shadowOf(a).resultIntent
+        assertTrue(handoff.getBooleanExtra(REPLAY_HANDOFF,false))
+        if (anime) {
+            assertEquals(9,ep.following?.number)
+            assertEquals(true,AnimeProgress(app).read(51)[10]?.done)
+        } else {
+            advanced()
+            assertTrue(LocalProgress(app).finished(after))
+        }
+    }
+
+    @Test fun creditsAdvanceIntoWatchedEpisodeOnTvReplay() = replay(false)
+    @Test fun remoteNextAdvancesIntoWatchedAnimeWithoutRegressingHistory() = replay(true)
+
+    @Test fun repeatChainReachesFirstNewEpisodeWithoutChangingTheNormalNextUpRules() {
+        val rows=(8..11).map { cur.copy(episode=it) }
+        val local=LocalProgress(app)
+        local.remember(rows)
+        rows.take(3).forEach { local.mark(it,true) }
+        assertNull(NextEpisodeLookup(app,null).tv(rows[0]))
+        rows.dropLast(1).forEach { row ->
+            val next=NextEpisodeLookup(app,null,true).tv(row)?.tv
+            assertEquals(row.episode!!+1,next?.episode)
+        }
+        assertFalse(local.finished(rows.last()))
+        assertFalse(follows(rows[0],rows[1].copy(released=false)))
+        assertFalse(follows(rows[0],rows[1].copy(tmdbId=222)))
+        assertTrue(follows(rows[0],rows[1].copy(season=2,episode=1),true))
+    }
+
+    @Test fun completedFinaleReleasesOnlyOnce() {
+        start(preload=true)
+        ep.following=null
+        end()
+        loop.idleFor(15,TimeUnit.SECONDS)
+        assertTrue(a.isFinishing)
+        assertFalse(ep.advanced)
+        assertEquals(1,releases)
+    }
+
+    @Test fun naturalEndBoundsAStalledLookupAndIgnoresLateWork() {
+        start()
+        elapsed=true
+        baseTime=SystemClock.elapsedRealtime()
+        loop.idleFor(2100,TimeUnit.MILLISECONDS)
+        f("episodeJob").set(a,java.util.concurrent.FutureTask<Unit> {})
+        end()
+        assertFalse(a.isFinishing)
+        loop.idleFor(5,TimeUnit.SECONDS)
+        assertTrue(a.isFinishing)
+        assertFalse(ep.advanced)
+        assertEquals(1,releases)
+    }
+
     @Test fun unavailableNextKeepsTheCurrentFile() {
         start(preload=true)
         ep.following=null

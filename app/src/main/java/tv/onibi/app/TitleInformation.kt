@@ -150,7 +150,7 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
                     if(event.action==KeyEvent.ACTION_DOWN) rail.requestFocus()
                     true
                 }
-                code==KeyEvent.KEYCODE_DPAD_DOWN && relatedFirst!=null -> {
+                code==KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if(event.action==KeyEvent.ACTION_DOWN) {
                         val bottom=scroll.scrollY+scroll.height-scroll.paddingTop-scroll.paddingBottom
                         if (synopsis.bottom>bottom+tv.dp(10)) scroll.scrollBy(0,minOf(scroll.height/2,synopsis.bottom-bottom))
@@ -246,6 +246,49 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
             load(pager,0,false)
         }
     }
+    private fun relatedPoster(shell:FrameLayout,m:MediaItem) {
+        val supplied=Artwork.forItem(m,false)
+        val art=TmdbArtworkView(host,supplied)
+        shell.addView(art,FrameLayout.LayoutParams(-1,-1))
+        // Resolve only a visible, missing card by its own ID. Never reuse the parent artwork.
+        var tried=false
+        fun recover() {
+            if (tried || host.isFinishing || !shell.isShown || !shell.isAttachedToWindow) return
+            tried=true
+            worker.submit {
+                val other=runCatching {
+                    val id=m.animeId()
+                    val full=if (id==null) api.enrich(m,true)
+                        else api.media(api.aniList.guide(id,api.aniList.connectionKey()).entry)
+                    Artwork.forItem(full,false).choices.filterNot { it in supplied.choices }
+                }.getOrNull().orEmpty()
+                if (other.isNotEmpty()) host.runOnUiThread {
+                    if (shell.isAttachedToWindow && art.parent===shell && !host.isFinishing) {
+                        val index=shell.indexOfChild(art)
+                        shell.removeView(art)
+                        shell.addView(TmdbArtworkView(host,Artwork(other.first(),other.getOrNull(1))),
+                            index,FrameLayout.LayoutParams(-1,-1))
+                    }
+                }
+            }
+        }
+        art.unavailable={ recover() }
+        if (supplied.first==null || Artwork.address(m.posterUrl)==null) {
+            val listener=android.view.ViewTreeObserver.OnScrollChangedListener {
+                if (!tried && shell.getGlobalVisibleRect(android.graphics.Rect())) recover()
+            }
+            shell.addOnAttachStateChangeListener(object:View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v:View) {
+                    v.viewTreeObserver.addOnScrollChangedListener(listener)
+                    v.post { listener.onScrollChanged() }
+                }
+                override fun onViewDetachedFromWindow(v:View) {
+                    v.viewTreeObserver.removeOnScrollChangedListener(listener)
+                }
+            })
+        }
+    }
+
     private fun load(pager:CataloguePager,index:Int,focus:Boolean) {
         val page=runCatching { pager.page(index) }.getOrNull()
         host.runOnUiThread {
@@ -281,7 +324,7 @@ internal class TitleInformation(private val host: Activity,private val tv: TvSty
                 tv.outlineClip(shell,10)
                 tv.focusOutline(shell,10)
                 shell.addView(tv.label(m.title,13,tv.text,true).apply { gravity=Gravity.CENTER },FrameLayout.LayoutParams(-1,-1))
-                shell.addView(TmdbArtworkView(host,Artwork.forItem(m,false)),FrameLayout.LayoutParams(-1,-1))
+                relatedPoster(shell,m)
                 shell.setOnClickListener { host.openTitlePage(m) }
                 marks.draw(tv,shell,m)
                 if (relatedFirst==null) relatedFirst=shell
@@ -309,11 +352,13 @@ internal class InformationRail(private val host: Activity,private val tv: TvStyl
     val visible get()=page?.scroll?.visibility==View.VISIBLE
     private var leave:()->Unit={}
     private var update:(Boolean)->Unit={}
-    fun mount(rail:View,width:Int,changed:(Boolean)->Unit={}) {
+    // A list fills the column. A standalone anime season is just one row.
+    fun mount(rail:View,width:Int,singleSeason:Boolean=false,changed:(Boolean)->Unit={}) {
         update=changed
         val side=tv.column()
         side.addView(button,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=tv.dp(8) })
-        side.addView(rail,LinearLayout.LayoutParams(-1,0,1f))
+        side.addView(rail,if (singleSeason) LinearLayout.LayoutParams(-1,tv.dp(51))
+            else LinearLayout.LayoutParams(-1,0,1f))
         body.addView(side,LinearLayout.LayoutParams(tv.dp(width),-1).apply { marginEnd=tv.dp(14) })
         body.addView(episodes,LinearLayout.LayoutParams(0,-1,1f))
         fun show():TitleInformation {
@@ -356,7 +401,17 @@ internal class InformationRail(private val host: Activity,private val tv: TvStyl
             prior?.onFocusChange(v,f)
         }
     }
+    private var openedOnInfo=false
+    fun startOnInformation() {
+        // The root can still be in touch mode while setContentView is laying out.
+        button.post {
+            if (!button.isAttachedToWindow) return@post
+            openedOnInfo=true
+            button.requestFocusFromTouch()
+        }
+    }
     fun hide() {
+        openedOnInfo=false
         if (!visible) return
         episodes.visibility=View.VISIBLE
         page?.scroll?.visibility=View.GONE
@@ -365,6 +420,7 @@ internal class InformationRail(private val host: Activity,private val tv: TvStyl
     }
     fun back():Boolean {
         if (!visible) return false
+        if (button.hasFocus() && openedOnInfo) return false
         if (button.hasFocus()) leave() else button.requestFocus()
         return true
     }

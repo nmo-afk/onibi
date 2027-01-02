@@ -61,9 +61,9 @@ internal class GuideMatcher {
 
     private companion object {
         val prefix=Regex("""^(?:(?:la )?colombia|col|co|usa?|gb|uk)\s+""")
-        val quality=Regex("""\b(?:sd|hd|fhd|uhd|hevc|h264|h265|raw|4k|8k|ultra hd|full hd|(?:3840x)?(?:480|576|720|1080|2160|3840|4320) ?[pi]|50 ?fps|60 ?fps)\b""")
+        val quality=Regex("""\b(?:sd|hd|fhd|uhd|hevc|h264|h265|raw|4k|8k|ultra hd|full hd|3840 *[x×] *2160(?: *[pi])?|(?:3840x)?(?:480|576|720|1080|2160|3840|4320) ?[pi]|50 ?fps|60 ?fps)\b""")
         // Preserve +1 time shifts, local editions and channel numbers.
-        fun label(value: String)=searchText(value.replace("+"," plus ").replace("&"," and "))
+        fun label(value: String)=searchText(value.replace("×","x").replace("+"," plus ").replace("&"," and "))
             .replace(quality,"").trim().replaceFirst(prefix,"").replace(" ","")
             .let { when (it) {
                 "bbc1" -> "bbcone"

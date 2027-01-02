@@ -52,9 +52,12 @@ internal class AnimeEpisodeBrowser(
         guide=updated
         (list.adapter as? BaseAdapter)?.notifyDataSetChanged()
     }
+    var startOnInformation=false
     fun display() {
         val season=tv.control("Season 1").apply {
             isFocusable=true
+            setSingleLine()
+            ellipsize=TextUtils.TruncateAt.END
             setOnClickListener { infoRail?.hide(); center(selected) }
             setOnKeyListener { _,key,event ->
                 if (key==KeyEvent.KEYCODE_DPAD_UP) {
@@ -132,7 +135,7 @@ internal class AnimeEpisodeBrowser(
             }
         }
         val body=tv.row()
-        infoRail=InformationRail(host,tv,body,list,::media).also { it.mount(season,options.railWidth) { visible ->
+        infoRail=InformationRail(host,tv,body,list,::media).also { it.mount(season,options.railWidth,singleSeason=true) { visible ->
             bar.visibility=if(visible) View.GONE else View.VISIBLE
             root.getChildAt(root.childCount-1)?.visibility=if (visible) View.GONE else View.VISIBLE
         } }
@@ -140,7 +143,10 @@ internal class AnimeEpisodeBrowser(
         root.addView(tv.label("Select to play   ·   Menu for options   ·   Back to return",13,tv.muted),
             tv.wrap().apply { topMargin=tv.dp(8) })
         host.setContentView(root)
-        center(focus)
+        if (startOnInformation) {
+            list.setSelection(focus.coerceIn(1,count)-1)
+            infoRail?.startOnInformation()
+        } else center(focus)
     }
 
     private fun center(n: Int) {

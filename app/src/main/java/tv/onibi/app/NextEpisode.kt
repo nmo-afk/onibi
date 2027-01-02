@@ -3,6 +3,8 @@ package tv.onibi.app
 import android.content.Context
 import android.content.SharedPreferences
 
+internal const val REPLAY_EPISODE="replay_episode"
+internal const val REPLAY_HANDOFF="replay_handoff"
 internal const val RUN_NUMBER="episode_run"
 internal const val ANIME_ADVANCE="continue_anime"
 internal const val DIRECT_ADVANCE="continue_native"
@@ -53,7 +55,8 @@ internal fun follows(current: PlaybackTitle,next: PlaybackTitle,finale: Boolean=
 }
 
 /** Metadata only. No source, magnet, file, stream URL or TorBox client is used by this resolver. */
-internal class NextEpisodeLookup(private val app: Context,private val owner: String?) {
+internal class NextEpisodeLookup(private val app: Context,private val owner: String?,
+                                 private val replay:Boolean=false) {
     private val progress=LocalProgress(app,owner)
     private val trakt=TraktClient(app)
     private val tmdb=TmdbClient(app)
@@ -67,7 +70,7 @@ internal class NextEpisodeLookup(private val app: Context,private val owner: Str
         if (id<=0 || n !in 1 until 10000 || AniListClient(app).connectionKey()!=viewer) return null
         val next=n+1
         if (verified!=null && verified!=next) return null
-        if (AnimeProgress(app).read(id)[next]?.done==true) return null
+        if (!replay && AnimeProgress(app).read(id)[next]?.done==true) return null
         val guide=if (verified==null) AniListClient(app).guide(id,viewer) else null
         if (guide!=null && (guide.film || guide.released(next)!=true)) return null
         checkViewer()
@@ -85,7 +88,7 @@ internal class NextEpisodeLookup(private val app: Context,private val owner: Str
         val name=Edition.name(current)
         val show=PlaybackTitle(name,"",current.imdbId,releaseYear=current.releaseYear,tmdbId=current.tmdbId)
         fun target(next: PlaybackTitle,finale: Boolean=false): FollowingEpisode? {
-            if (!follows(current,next,finale) || progress.finished(next) || !AnimeBinding.permits(app,next)) return null
+            if (!follows(current,next,finale) || (!replay && progress.finished(next)) || !AnimeBinding.permits(app,next)) return null
             return FollowingEpisode(name,"S${next.season} E${next.episode}   ·   ${next.title}",tv=next)
         }
 
